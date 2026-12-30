@@ -145,6 +145,8 @@ async function checkEngineMenu(page,selected){
 async function checkPersonalSettings(page){
   const {click,shown,shot,button}=ui(page)
   const settings=page.locator('dialog.settingsDialog')
+  const sidebarBackground=()=>page.locator('.sidebar').evaluate(el=>getComputedStyle(el).backgroundImage)
+  assert.equal(await sidebarBackground(),'none')
   const toggle=name=>page.getByRole('switch',{name,exact:true})
   const pick=async(name,value)=>{
     const select=settings.getByLabel(name,{exact:true})
@@ -191,6 +193,8 @@ async function checkPersonalSettings(page){
   await settings.locator('.prefName button').waitFor({state:'hidden'})
   await click('深色')
   await page.locator('html[data-theme=dark]').waitFor()
+  const dark=await sidebarBackground()
+  assert.match(dark,/linear-gradient\(/)
   await shot('settings-dark')
   await toggle('新会话插画').click()
   await settings.locator('[aria-label="新会话插画"][aria-checked=true]').waitFor()
@@ -210,11 +214,13 @@ async function checkPersonalSettings(page){
   assert.ok(await page.locator('.inputPanel').evaluate(panel=>
     getComputedStyle(panel,'::before').backgroundImage.startsWith('url("data:image/')))
   await page.locator('html[data-theme=dark]').waitFor()
+  assert.equal(await sidebarBackground(),dark)
   await click('设置')
   assert.equal(await page.getByLabel('启动时打开').inputValue(),'chat')
   await click('恢复默认偏好')
   await click('确认恢复')
   await page.locator('html[data-theme=light]').waitFor()
+  assert.equal(await sidebarBackground(),'none')
   assert.equal(await page.locator('.inputPanel').evaluate(panel=>getComputedStyle(panel,'::before').backgroundImage),'none')
   assert.equal(await settings.getByLabel('默认引擎').inputValue(),'auto')
   assert.equal(await settings.getByLabel('显示名称').inputValue(),'小林')

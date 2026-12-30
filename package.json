@@ -1,7 +1,7 @@
 {
   "name": "bullbear",
   "productName": "BullBear",
-  "version": "1.1.12",
+  "version": "1.1.13",
   "private": true,
   "description": "BullBear 个人工作台",
   "main": "build/host/desktop.js",

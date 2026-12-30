@@ -11,11 +11,16 @@
 }
 
 .sidebar {
-  --muted: light-dark(#60697a, #a6afbd);
+  --muted: light-dark(#60697a, #b2acbf);
   --hover: light-dark(#474a8010, #e8e4ff0d);
-  --selection: light-dark(#e5e9f0, #2a2f3a);
+  --selection: light-dark(#e5e9f0, #e3dcff18);
   background: var(--sidebar);
   box-shadow: inset -1px 0 var(--control-line);
+}
+[data-theme='dark'] .sidebar {
+  background-image:
+    radial-gradient(ellipse 125% 75% at 0% 29%, #4d173438, transparent 92%),
+    linear-gradient(153deg, #25192f, #201a31 38%, #1a1d28 70%, #141928);
 }
 :root.native .shell:not(.collapsed) .work {
   border-left: 0;
