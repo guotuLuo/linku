@@ -1144,6 +1144,93 @@ async function checkFollowUps(page){
   assert.equal(await page.locator('.queue').count(),0)
   assert.equal(await page.locator('dialog[open]').count(),0)
 }
+// Repeat the same desktop-project writes under the portable and installed EXEs.
+// Only the test workspace and synthetic loopback messages are shared between launches.
+async function dshResumeWrite(exe,actions){
+  const os=require('node:os')
+  const desktop=fs.realpathSync.native(path.join(os.homedir(),'Desktop'))
+  const base=fs.mkdtempSync(path.join(desktop,'bb-write-'))
+  const repo=path.join(base,'dsh-chatbot')
+  const demo=path.join(repo,'demo')
+  const first=path.join(demo,'sample_quick_sort.py')
+  const second=path.join(demo,'sample_debounce.js')
+  const data=require('../build/host/data.js').seed()
+  const fixture='能看到当前项目吗'
+  const py='def sample(values):\n    return sorted(values)\n'
+  const js='export const sample = () => true\n'
+  for(const index of Object.keys(actions))delete actions[index]
+  for(const index of [2,5]){
+    actions[index]=['write',{file_path:'demo\\sample_quick_sort.py',content:py}]
+    actions[index+1]=['write',{file_path:'demo\\sample_debounce.js',content:js}]
+  }
+  const file=path.join(root,'store','workspace.json')
+  let previous
+  try{
+    fs.mkdirSync(demo,{recursive:true})
+    data.projects.push({id:'demo',name:'dsh-chatbot',dir:repo,git:false})
+    data.lastProjectId='demo'
+    fs.mkdirSync(path.dirname(file),{recursive:true})
+    fs.writeFileSync(file,JSON.stringify(data))
+    const portable=portableLauncher(require('../package.json').version)
+    assert.ok(fs.readFileSync(portable).equals(fs.readFileSync(exe)),'Expected identical launchers for this comparison')
+    for(const [phase,target] of [['portable',portable],['installed',exe]]){
+      fs.rmSync(path.join(root,'WebView2','EBWebView','DevToolsActivePort'),{force:true})
+      const app=await windowsApp(target)
+      const page=await app.firstWindow()
+      page.setDefaultTimeout(13000)
+      try{
+        const {click,button,shot}=ui(page)
+        await page.locator('.startChat h1').getByText('dsh-chatbot').waitFor()
+        const send=async (text,n,grant=false)=>{
+          await page.getByLabel('输入问题').fill(text)
+          await click('发送')
+          if(grant)await click('允许本会话编辑')
+          const row=page.locator('.exchange').nth(n)
+          await row.locator('.prose,.failedTurn').waitFor({timeout:25000})
+          assert.equal(await row.locator('.failedTurn').count(),0)
+          return row
+        }
+        if(phase==='portable'){
+          await click('选择引擎')
+          await page.locator('.agentMenu button').filter({hasText:'DSH'}).click()
+          await page.locator('.modelToggle span').filter({hasText:'lab-base'}).waitFor()
+          await send(fixture,0,true)
+        }else{
+          await page.locator('.sidebar .thread').filter({hasText:fixture}).first().click()
+          await page.locator('.exchange').nth(1).waitFor()
+          if(await button('编码').getAttribute('aria-pressed')!=='true')await click('编码')
+        }
+        const row=await send('写俩代码我看看',phase==='portable'?1:2,phase==='installed')
+        const summary=row.locator('.toolSummary')
+        await summary.waitFor()
+        if(await summary.getAttribute('aria-expanded')==='false')await summary.click()
+        const t=JSON.parse(fs.readFileSync(file,'utf8')).threads.find(t=>t.title===fixture)
+        const last=t.pairs.at(-1)
+        assert.equal(last.write,true)
+        const statuses=last.tools.filter(x=>x.label==='更改文件').map(x=>x.status)
+        console.log('Desktop project',phase,'session',t.dshSession?.storage,'write flags',statuses,'files',fs.existsSync(first),fs.existsSync(second))
+        await shot('desktop-write-'+phase)
+        if(phase==='portable'){
+          previous=t.dshSession
+          if(fs.existsSync(first))fs.unlinkSync(first)
+          if(fs.existsSync(second))fs.unlinkSync(second)
+        }else{
+          assert.equal(t.dshSession.id,previous.id)
+          assert.equal(t.pairs.length,3)
+          assert.deepEqual(statuses,['done','done'])
+          assert.equal(fs.readFileSync(first,'utf8').trim(),py.trim())
+          assert.equal(fs.readFileSync(second,'utf8').trim(),js.trim())
+          console.log('Old DSH session resumed without changing ID. Both original file names and contents verified.')
+        }
+      }catch(e){await ui(page).shot('desktop-write-error');throw e}finally{await app.close()}
+    }
+  }finally{
+    if(path.dirname(base)===desktop&&path.basename(base).startsWith('bb-write-')&&fs.realpathSync.native(base)===base){
+      for(const name of [first,second])if(fs.existsSync(name))fs.unlinkSync(name)
+      for(const dir of [demo,repo,base])if(fs.existsSync(dir)&&!fs.readdirSync(dir).length)fs.rmdirSync(dir)
+    }
+  }
+}
 async function dshLoopback(exe){
   const received=[],shellOffered=[],toolReplies=[]
   const actions={
@@ -1190,6 +1277,12 @@ async function dshLoopback(exe){
       {id:'llm-pi-ai',config:{providers:{lab:provider}}}
     ]))
     process.env.DSH_HOME=home
+    if(process.argv.includes('--dsh-resume-write')){
+      assert.ok(process.argv.includes('--installed')&&process.argv.includes('--normal-exe'))
+      await dshResumeWrite(exe,actions)
+      assert.equal(received.length,7)
+      return
+    }
     // Exercise project edits outside the source tree, independently of the test workspace.
     const repository=path.join(outside||root,'demo-repository')
     await testDesktop(exe,true,repository)
@@ -1831,12 +1924,16 @@ async function testPortable(exe){
     assert.equal(code,0,'Portable launcher shutdown')
   }
 }
+function portableLauncher(version){
+  const suffix=process.env.BULLBEAR_VERSIONED==='1'?version+'-':''
+  return path.resolve('release/BullBear-'+suffix+'win-x64/BullBear.exe')
+}
 async function main(){
   try{
     const version=require('../package.json').version
     const exe=process.argv.includes('--installed')?
       path.join(process.env.LOCALAPPDATA,'Programs','BullBear',version,'BullBear.exe'):
-      path.resolve('release/BullBear-'+(process.env.BULLBEAR_VERSIONED==='1'?version+'-':'')+'win-x64/BullBear.exe')
+      portableLauncher(version)
     if(process.argv.includes('--web-exe'))await testPortable(exe)
     else if(process.argv.includes('--folder-picker'))await testFolderPicker(exe)
     else if(process.argv.includes('--folder-layout'))await testFolderLayout(exe)
