@@ -1,15 +1,17 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import os from 'node:os'
+import { pathToFileURL } from 'node:url'
 import * as yaml from 'yaml'
 import type { Config, HarnessSession } from './types'
 import { sessionScope, writableHome } from './codex-runtime'
-import { directoryKey, copyHarnessSession } from './native-project'
+import { directoryKey, copyHarnessSession, validHarnessId, harnessMedia } from './native-project'
 import type { NativeSession } from '../shared/contracts'
 
 interface HarnessModel {
   id: string
   name?: string
+  input?: string[]
   contextWindow?: number
   maxTokens?: number
 }
@@ -18,6 +20,7 @@ interface HarnessProvider {
   apiKeyEnv?: string
   api?: string
   baseURL?: string
+  defaultInput?: string[]
   models?: HarnessModel[]
 }
 interface HarnessEntry {
@@ -57,12 +60,12 @@ export function desktopSettings() {
   }
 }
 
-export function linkDsh(store: string, prior: NativeSession, dir: string, config: Config) {
+export function linkDsh(store: string, prior: NativeSession, dir: string, config: Config, threadId: string) {
   const home = dshHome()
   const scope = sessionScope(home, { ...config, id: JSON.stringify([config.id, directoryKey(dir)]) })
   if (prior.storage !== 'local' || prior.scope !== scope) throw Error('DSH 配置或项目已变化。')
   try {
-    copyHarnessSession(store, home, scope, prior.id, dir)
+    copyHarnessSession(store, home, scope, prior.id, dir, threadId)
   } catch {
     throw Error('无法关联本机 DSH，请检查原有会话并从「BullBear 工作台」快捷方式启动。')
   }
@@ -71,7 +74,7 @@ export function linkDsh(store: string, prior: NativeSession, dir: string, config
 function sessionRoot(home: string, options: HarnessSession, projectDir: string, config: Partial<Config>) {
   const scope = sessionScope(home, { ...config, id: JSON.stringify([config.id, directoryKey(projectDir)]) })
   const old = options.existing
-  if (old && (old.scope !== scope || !/^session-[a-zA-Z0-9-]{1,100}$/.test(old.id)))
+  if (old && (old.scope !== scope || !validHarnessId(old.id)))
     throw Error('DSH 项目或配置已变化，请切回原配置。')
   const accessible = (folder: string) => {
     try {
@@ -92,12 +95,35 @@ function sessionRoot(home: string, options: HarnessSession, projectDir: string, 
   return { root, scope, storage }
 }
 
+// ACP resume restores the previous turn's permission and model. Like --permission-mode
+// in headless, reapply the host's selection before admitting a project prompt. This
+// Cordis plugin is static: no user text, provider settings or filenames enter its source.
+const sessionGuard = `
+import { realpathSync } from 'node:fs'
+export const name = 'bullbear-session'
+export const inject = ['permissionPresets', 'agentDefaultModel']
+export function apply(ctx) {
+  ctx.on('agent/created', ({agent}) => {
+    const {session} = agent
+    if (session.header.origin === 'subagent') return
+    const mode = process.env.DSH_PERMISSION_MODE
+    const presets = ctx.get('permissionPresets')
+    if (realpathSync.native(session.header.cwd) !== realpathSync.native(process.cwd()) ||
+        presets.resolve(mode).sandbox !== mode) throw Error('Unexpected DSH workspace or preset')
+    presets.set(session, mode)
+    agent.model.select(ctx.get('agentDefaultModel').currentSelection())
+  })
+  ctx.provide('bullbearSession', true)
+}
+`
+
 // Even --dump-config rewrites profiles/headless/cordis.yml. Give the launcher its own
 // writable home and let it apply the original user layers in their normal order.
 export function dshRuntime(
   dir: string,
   options?: {
     config: Partial<Config>
+    imageTurn?: boolean
     disablePowerShell?: boolean
     session?: HarnessSession
     projectDir?: string
@@ -115,9 +141,26 @@ export function dshRuntime(
   ].filter((file) => fs.existsSync(file))
   if (options) {
     const extra: object[] = dshPatch(options.config) || []
+    if (options.imageTurn) {
+      const { provider, model, base } = options.config
+      if (!provider || !(model || base)) throw Error('无法确定 DSH 图片模型，请刷新配置并选择模型。')
+      const inject = ['acpAppStartup']
+      if (persistence) {
+        const guard = path.join(dir, 'session.mjs')
+        fs.writeFileSync(guard, sessionGuard, { mode: 0o600, flag: 'wx' })
+        extra.push({ insert: [{ id: 'bullbear-session', name: pathToFileURL(guard).href }] })
+        inject.push('bullbearSession')
+      }
+      extra.push({ id: 'acp', inject, config: { provider, model: model || base } })
+    }
     // Share just the session store, keeping the headless runtime and patches disposable.
     if (persistence && options.session) {
       extra.push({ id: 'session-persistence-jsonl', config: { root: persistence.root } })
+      // Future headless turns must resolve the same image references as ACP.
+      const dshHome = persistence.storage === 'native'
+        ? home
+        : harnessMedia(options.session.store, options.session.threadId)
+      extra.push({ id: 'attachment-local', config: { dshHome } })
       extra.push({
         id: 'system-prompt',
         config: {
@@ -171,9 +214,14 @@ export function dshPatch(config: Partial<Config>) {
     throw Error('DSH 桌面供应商配置不兼容，请检查接口地址和密钥环境变量')
   }
   const item = Array.isArray(source.models) ? source.models.find((m) => m?.id === model) : undefined
+  const input = item?.input ?? source.defaultInput
   const selected = {
     id: model,
     name: typeof item?.name === 'string' ? item.name : model,
+    input:
+      Array.isArray(input) && input.length && input.every((v) => v === 'text' || v === 'image')
+        ? input
+        : undefined,
     contextWindow: typeof item?.contextWindow === 'number' ? item.contextWindow : undefined,
     maxTokens: typeof item?.maxTokens === 'number' ? item.maxTokens : undefined,
   }

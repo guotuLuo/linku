@@ -486,7 +486,7 @@ function catalog(installed: Installed, accounts: Project[]) {
     async select(engine: Engine, id = 'default', model = '', serviceTier?: ServiceTier): Promise<Config> {
       if (model !== '' && !modelName(model)) throw Error('请输入有效的模型 ID')
       if (serviceTier && engine !== 'Codex') throw Error('当前引擎不支持 Codex 快速模式')
-      if (id === 'default' && !model && engine !== 'Codex')
+      if (id === 'default' && !model && engine === 'OpenCode')
         return { id, label: engine + ' 默认配置', model: '' }
       const r = (await rows(engine)).find((x) => x.id === id)
       if (!r) throw Error('找不到选中的配置，请重新选择')

@@ -134,9 +134,41 @@ function equalFiles(a: string, b: string) {
   }
 }
 
+// Headless prefixes session IDs, whereas DSH's ACP bridge issues bare UUIDs.
+export function validHarnessId(id: unknown): id is string {
+  return typeof id === 'string' &&
+    /^(?:session-[a-zA-Z0-9-]{1,100}|[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12})$/i.test(id)
+}
+
+// A local fallback can hold several conversations for one project. Keep their
+// image stores separate so linking one session never copies another's pictures.
+export function harnessMedia(store: string, threadId: string) {
+  if (!/^[a-zA-Z0-9-]{1,100}$/.test(threadId)) throw Error('无效的会话标识')
+  return path.join(store, 'dsh-media', threadId)
+}
+
+function copyHarnessImages(store: string, home: string, threadId: string) {
+  const dirs = ['attachments', 'v1', 'objects']
+  if (!fs.existsSync(path.join(harnessMedia(store, threadId), ...dirs))) return
+  const source = dirs.reduce((dir, part) => childDir(dir, part), childDir(childDir(store, 'dsh-media'), threadId))
+  const target = dirs.reduce((dir, part) => childDir(dir, part, true), home)
+  for (const bucket of fs.readdirSync(source)) {
+    if (!/^[0-9a-f]{2}$/.test(bucket)) throw Error('图片存储格式不匹配')
+    const folder = childDir(source, bucket)
+    for (const hash of fs.readdirSync(folder)) {
+      if (!/^[0-9a-f]{64}$/.test(hash) || !hash.startsWith(bucket)) throw Error('无效的图片引用')
+      const file = path.join(folder, hash)
+      const stat = fs.lstatSync(file)
+      if (!stat.isFile() || stat.size > 52_428_800 || createHash('sha256').update(fs.readFileSync(file)).digest('hex') !== hash)
+        throw Error('图片校验失败')
+      copyRecord(file, path.join(childDir(target, bucket, true), hash))
+    }
+  }
+}
+
 // Keep the native DSH directory name and its own compressed record intact.
-export function copyHarnessSession(store: string, home: string, scope: string, id: string, dir: string) {
-  if (!/^[0-9a-f]{64}$/.test(scope) || !/^session-[a-zA-Z0-9-]{1,100}$/.test(id)) throw Error('无效标识')
+export function copyHarnessSession(store: string, home: string, scope: string, id: string, dir: string, threadId: string) {
+  if (!/^[0-9a-f]{64}$/.test(scope) || !validHarnessId(id)) throw Error('无效标识')
   const root = childDir(childDir(store, 'dsh-sessions'), scope)
   const name = 'session.v4.jsonl.zstd'
   const folder = fs
@@ -164,6 +196,7 @@ export function copyHarnessSession(store: string, home: string, scope: string, i
   } finally {
     fs.closeSync(fd)
   }
+  copyHarnessImages(store, home, threadId)
   const dest = childDir(childDir(childDir(home, 'sessions', true), folder.name, true), id, true)
   copyRecord(file, path.join(dest, name))
 }

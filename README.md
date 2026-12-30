@@ -1,12 +1,17 @@
 # BullBear · 个人工作台
 
-Windows x64 1.1.13 测试版。请先退出旧窗口并解压完整目录。应用未签名，适合在允许使用的测试机器上验证。新版可以继续读取 0.1 至 1.1.12 的本机工作区。首次升级前请备份整个数据目录。
+Windows x64 1.1.14 测试版。请先退出旧窗口并解压完整目录。应用未签名，适合在允许使用的测试机器上验证。新版可以继续读取 0.1 至 1.1.13 的本机工作区。首次升级前请备份整个数据目录。
 
 双击安装版 **BullBear.exe** 或 **BullBear 工作台** 快捷方式启动。请先退出旧版本，否则重复启动会激活原窗口。工作台优先使用本机安装的 Node.js 22.18 或更新版本和 WebView2，也可以通过 BULLBEAR_NODE 指定 node.exe 的绝对路径。
 
 未找到系统 Node.js 时，EXE 可以使用内置运行时。在 Electron 初始化时遇到 0x80000003 或系统工作区不可写时，启动器会改用 Microsoft Edge WebView2 打开同一个桌面工作台。该模式需要本机已安装 WebView2 运行时，支持项目和账号目录选择。应用不会关闭浏览器沙箱。Windows 如果显示发布者确认，请遵循公司对未签名程序的要求。
 
 如果桌面窗口无法打开，可在个人可写目录中解压，双击 **BullBear-Web.cmd**，用本机默认浏览器打开工作台。保持命令行窗口开启，按回车退出。便携浏览器版默认将会话保存在与 `BullBear-win-x64` 文件夹同级的 `BullBear-Web-Data` 目录。该目录包含个人数据，请勿共享。浏览器版不导入桌面会话，不能通过系统对话框添加项目或账号目录。
+
+## 1.1.14 DSH 图片输入
+
+- DSH 可以在个人会话和项目中发送图片，支持图片与文本混发、排队、编辑和重试。需要支持 ACP 图片输入的 DeepSeek Harness 和已声明图片能力的模型。
+- 发送前核对当前模型。模型不支持图片时会提示，不会自动切换供应商或丢弃图片后只发送文字。
 
 ## 1.1.13 深色侧栏
 
@@ -28,7 +33,7 @@ Windows x64 1.1.13 测试版。请先退出旧窗口并解压完整目录。应�
 
 在个人会话里粘贴至少 2,000 个字符、至少 40 行，或粘贴后正文会超过 4,000 字符时，整段粘贴内容会单独放进 TXT 或 Markdown 附件。输入框保留原来的问题。点附件可以查看全文、复制、切换换行，也可以在发送前编辑副本，原文件保持不变。
 
-点击输入框左下角的「输入选项 → 添加文件或图片」、拖放或粘贴文件。每条消息最多 8 个附件。文本、代码、日志和 CSV 等按文本发送，合计最多 128,000 字符，实际可用长度取决于所选模型。PDF、Office 文档和压缩包请先提取需要的文字。PNG、JPEG、WebP 每张最多 4 MB，每条最多 4 张、合计 8 MB。图片需要 Codex 或 OpenCode 配合支持图片的模型，当前 DSH 通道只接收文字。
+点击输入框左下角的「输入选项 → 添加文件或图片」、拖放或粘贴文件。每条消息最多 8 个附件。文本、代码、日志和 CSV 等按文本发送，合计最多 128,000 字符，实际可用长度取决于所选模型。PDF、Office 文档和压缩包请先提取需要的文字。PNG、JPEG、WebP 每张最多 4 MB，每条最多 4 张、合计 8 MB。Codex、OpenCode 和 DSH 都需要配合支持图片的模型。
 
 点击缩略图即可在整个窗口查看，滚轮缩放，拖动平移，双击切换大小，方向键切换附件，Esc 退出。只有卡片右侧的 × 会移除待发送附件。含附件的消息可以排队和原位编辑，暂不支持本轮引导。发送后可从原会话重新打开，失败重试沿用当时的附件。旧版本只记录了图片数量，无法补回原图。
 
@@ -48,7 +53,7 @@ Windows x64 1.1.13 测试版。请先退出旧窗口并解压完整目录。应�
 
 ## Windows 安装版
 
-在允许安装的机器上，解压后运行 PowerShell 脚本 `Install-BullBear.ps1 -UpdateShortcut`。脚本按版本安装到 `%LOCALAPPDATA%\Programs\BullBear\1.1.13`，逐个校验文件，将解压目录旁的「BullBear 工作台」快捷方式指向安装版 EXE。不要求管理员权限，不修改 Windows 安全设置。开发版可用 `./scripts/windows/install.ps1 -Source ./release/BullBear-1.1.12-win-x64 -UpdateShortcut` 安装。
+在允许安装的机器上，解压后运行 PowerShell 脚本 `Install-BullBear.ps1 -UpdateShortcut`。脚本按版本安装到 `%LOCALAPPDATA%\Programs\BullBear\1.1.14`，逐个校验文件，将解压目录旁的「BullBear 工作台」快捷方式指向安装版 EXE。不要求管理员权限，不修改 Windows 安全设置。开发版可用 `./scripts/windows/install.ps1 -Source ./release/BullBear-1.1.14-win-x64 -UpdateShortcut` 安装。
 
 如果原解压目录旁已有本人的 `BullBear-Desktop-Data`，安装版通过安装根目录内的 `portable-root.txt` 沿用它。请保留该数据目录。安装不会迁移、合并或覆盖会话。工作区缺失时先恢复原目录。启动前设置的 BULLBEAR_DATA 仍优先。
 
@@ -62,7 +67,7 @@ Windows x64 1.1.13 测试版。请先退出旧窗口并解压完整目录。应�
 
 - 在输入框的「输入选项」菜单里关闭「保存并续接」后，该轮不会进入原生会话。DSH 项目外对话和客服草稿继续使用临时目录。
 - 当原生目录不可写时，新会话保存在工作台独立目录。切换到可写入口后，在「会话详情」点击「关联到本机」并确认，复制选中会话的原生记录，保留原件和 ID。关联本身不会发送提问或覆盖同名文件。旧版 DSH 使用的临时会话已清理，无法找回原 ID，开启上下文后下次追问会建立新记录，带入最近五轮有效文字。
-- 原生 Codex 项目功能需要支持项目接口的 App Server，旧版本可能只能保留原生会话。DSH 使用 headless 的 --session-id 续接，模型配置仍按每轮单独载入。
+- 原生 Codex 项目功能需要支持项目接口的 App Server，旧版本可能只能保留原生会话。DSH 用 headless 的 --session-id 或 ACP 的 session/resume 续接项目会话。
 
 ## 1.1.5 消息队列
 
@@ -146,7 +151,7 @@ Windows 工作台的「打开文件夹」和「关联目录」默认在主窗口
 
 新建会话切到 DSH 时，优先使用桌面端选中的供应商和模型。默认读取 %USERPROFILE%\.dsh\profiles\desktop\cordis.patch.yml 中的 agent-default-model 和 llm-pi-ai 配置。已设置 DSH_HOME 时使用该目录。点模型菜单右上角的刷新按钮可以重新读取。旧版会话沿用 headless，切换供应商会新建会话。
 
-DSH 使用 headless 运行。纯对话和项目只读任务使用 read-only，确认编码任务后本轮使用 workspace-write。临时配置目录只为本次运行服务。BullBear 只把选中模型所需的接口设置与凭据引用交给 DSH，由 DSH 的凭据组件解析登录信息。临时会话不再额外调用模型生成标题。桌面端界面设置不会加载。此版本支持使用密钥环境变量或 DSH 凭据引用的配置，不会复制内联密钥或自定义认证请求头。
+DSH 普通文字请求使用 headless，带图请求通过本机 ACP 标准输入发送图片。桌面配置中所选模型的 input 需要包含 image。项目开启原生历史时，DSH 会保存会话及图片，删除 BullBear 会话不会删除 DSH 的副本。未关联项目历史的图片请求使用临时目录。纯对话和项目只读任务使用 read-only，确认编码任务后本轮使用 workspace-write。临时配置目录只为本次运行服务。BullBear 只把选中模型所需的接口设置与凭据引用交给 DSH，由 DSH 的凭据组件解析登录信息。临时会话不再额外调用模型生成标题。桌面端界面设置不会加载。此版本支持使用密钥环境变量或 DSH 凭据引用的配置，不会复制内联密钥或自定义认证请求头。
 
 ## 项目与最近
 
@@ -255,7 +260,7 @@ npm run smoke -- --exe --node-desktop
 
 加上 `--queue-steer` 可单独验证 Codex 在本轮收到引导，以及编辑中的队首在保存后只执行一次。
 
-运行 `npm run smoke -- --attachments` 验证多文件选择、长文本粘贴、编辑、缩放和回看。打包后用 `npm run smoke -- --normal-exe --codex-loopback --attachments` 检查 Codex 发到本机模拟接口的完整文字和图片。
+运行 `npm run smoke -- --attachments` 验证多文件选择、长文本粘贴、编辑、缩放和回看。打包后用 `npm run smoke -- --normal-exe --codex-loopback --attachments` 检查 Codex 发到本机模拟接口的完整文字和图片。运行 `npm run smoke -- --normal-exe --dsh-loopback --attachments` 检查 DSH 的独立图片、项目续聊、权限和原生历史。
 
 运行 npm run smoke -- --exe --normal-exe --folder-picker 可交互验证 Windows 原生文件夹选择器。先选中终端显示的测试目录，再依次取消项目和账号目录选择。测试会检查含中文和空格的路径及取消结果。
 

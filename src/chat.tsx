@@ -341,6 +341,7 @@ function Details({
             <section className="fields">
               <p>
                 {local ? '将这条会话复制到本机 ' + thread.engine + '，保留原件。' : ''}
+                {local && thread.engine === 'DSH' && thread.pairs.some((p) => p.imageCount) ? '会话图片会一起复制。' : ''}
                 {thread.engine === 'Codex' ? '会话将按文件夹归入已有或新建的项目。' : ''}后续消息沿用原会话
                 ID。
               </p>
@@ -471,7 +472,6 @@ export function PrivateChat({
   const message =
     text.trim() ||
     (attachments.length === 1 && attachments[0].type !== 'text' ? '请分析这张图片' : '请分析附件')
-  const invalidImage = engine === 'DSH' && attachments.some((f) => f.type !== 'text')
   const [transfer, moveTo] = useState<number>()
   const [reviewing, review] = useState<number>(),
     [dev, setDev] = useState(false),
@@ -566,7 +566,6 @@ export function PrivateChat({
   }
   const queue = async (steer = false) => {
     if (!thread || !ready || sending || editing) return
-    if (invalidImage) return setNotice('DSH 当前只接收文字，请移除图片或切换引擎')
     if (steer && attachments.length) return setNotice('含附件的消息请按 Enter 排队')
     setSending(true)
     try {
@@ -663,7 +662,6 @@ export function PrivateChat({
       setNotice('请重新附加图片后发送')
       return
     }
-    if (!retry && invalidImage) return setNotice('DSH 当前命令行只接收文字，请移除图片或选择支持图片的引擎')
     if (write && !granted && !decision) {
       setConfirm({ retry })
       return

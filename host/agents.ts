@@ -7,7 +7,8 @@ import { usage, toolEvent, harnessTools } from './workspace'
 import { projectTurn } from './project-codex'
 import { chatDirectory, prepareCodex } from './codex-runtime'
 import { dshRuntime } from './dsh'
-import { copyRollout, directoryKey } from './native-project'
+import { dshImages } from './dsh-images'
+import { copyRollout, directoryKey, validHarnessId } from './native-project'
 
 import { createInterface } from 'node:readline'
 import { engines, efforts, type Engine, type Effort, type Usage } from '../shared/contracts'
@@ -69,7 +70,7 @@ function invocation(
   name: Engine,
   out: string,
   effort: Effort = 'default',
-  { config = {}, project, write = false, patch, dshSession }: RunOptions = {}
+  { config = {}, project, write = false, patch, dshSession, images }: RunOptions = {}
 ) {
   const { model, provider, profile } = config
   switch (name) {
@@ -111,17 +112,20 @@ function invocation(
         'json',
         ...(model ? ['--model', provider ? provider + '/' + model : model] : []),
       ]
-    case 'DSH':
+    case 'DSH': {
+      const patches = (patch ? [patch].flat() : []).flatMap((file) => ['--patch', file])
+      if (images?.length) return ['--profile', 'acp', ...patches]
       return [
         '--profile',
         'headless',
-        ...(patch ? (Array.isArray(patch) ? patch : [patch]).flatMap((file) => ['--patch', file]) : []),
+        ...patches,
         '--permission-mode',
         project && write ? 'workspace-write' : 'read-only',
         ...(project && dshSession?.existing ? ['--session-id', dshSession.existing.id] : []),
         '--json',
         '-',
       ]
+    }
     default:
       throw Error('未知引擎')
   }
@@ -230,16 +234,19 @@ function run(
     let patch
     let persistence: ReturnType<typeof dshRuntime>['persistence']
     let cwd = dir
+    const imageTurn = name === 'DSH' && !!images?.length
     if (name === 'DSH') {
       try {
         const runtime = dshRuntime(dir, {
           config,
+          imageTurn,
           disablePowerShell,
           session: dshSession,
           projectDir: project?.dir,
         })
         persistence = runtime.persistence
         env.DSH_HOME = runtime.home
+        if (imageTurn) env.DSH_PERMISSION_MODE = project && write ? 'workspace-write' : 'read-only'
         patch = runtime.patches
         cwd = path.join(dir, 'work')
         fs.mkdirSync(cwd)
@@ -265,7 +272,7 @@ function run(
         spec.exe,
         [
           ...(spec.prefix || []),
-          ...invocation(name, output, effort, { config, project, write, patch, dshSession }),
+          ...invocation(name, output, effort, { config, project, write, patch, dshSession, images }),
           ...attachments,
         ],
         {
@@ -341,7 +348,7 @@ function run(
     signal?.addEventListener('abort', cancel, { once: true })
     if (signal?.aborted) cancel()
     let dshId: string | undefined
-    if (!codex) {
+    if (!codex && !imageTurn) {
       const harness = harnessTools()
       const totals: Usage = { input: 0, output: 0, cached: 0, reasoning: 0, total: 0 }
       createInterface({ input: cp.stdout }).on('line', (line) => {
@@ -360,8 +367,7 @@ function run(
         if (name === 'DSH' && persistence && dshSession && project && x.type === 'session') {
           const id = x.sessionId
           if (
-            !id ||
-            !/^session-[a-zA-Z0-9-]{1,100}$/.test(id) ||
+            !validHarnessId(id) ||
             typeof x.cwd !== 'string' ||
             directoryKey(x.cwd) !== directoryKey(project.dir) ||
             (dshSession.existing && id !== dshSession.existing.id) ||
@@ -402,7 +408,7 @@ function run(
         return
       }
       if (events) events.data(s)
-      else stdout += s
+      else if (!imageTurn) stdout += s
     })
     if (events && cp.stderr) {
       let rest = ''
@@ -417,10 +423,17 @@ function run(
         if (!done && rest) events.diagnostic(rest)
       })
     }
+    let imageError: (() => string) | undefined
+    let imageResult: { text: string; error?: string } | undefined
     cp.on('error', () => finish('', '无法启动 ' + name + '，请检查安装路径'))
     cp.on('close', (code) => {
       closed = true
       clearTimeout(timer)
+      if (imageTurn) {
+        finish(imageResult?.text || '', imageResult?.error || imageError?.())
+        cleanup()
+        return
+      }
       const error = events && !done ? events.finish() : ''
       let answer = ''
       if (!done && code === 0)
@@ -435,8 +448,32 @@ function run(
       )
       cleanup()
     })
-    cp.stdin.on('error', () => {})
-    cp.stdin.end(input, 'utf8')
+    const stdin = cp.stdin
+    stdin.on('error', () => {})
+    if (imageTurn && images && !done) {
+      imageError = dshImages(stdin, cp.stdout, {
+        cwd: project?.dir || cwd,
+        provider: config.provider!,
+        model: config.model || config.base!,
+        previous: dshSession?.existing?.id,
+        bind(id) {
+          if (persistence && dshSession)
+            dshSession.bind({ id, scope: persistence.scope, storage: persistence.storage })
+        },
+        input,
+        images,
+        signal,
+        progress,
+        complete(text, error) {
+          if (done || imageResult) return
+          imageResult = { text, error }
+          // EOF lets DSH flush the session before we release the queue.
+          stdin.end()
+          clearTimeout(timer)
+          timer = setTimeout(kill, 6000)
+        },
+      })
+    } else if (!done) stdin.end(input, 'utf8')
   })
 }
 export { engines, detect, run, invocation, extract, efforts }

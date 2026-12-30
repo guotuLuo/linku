@@ -113,7 +113,7 @@ test('attachments survive restart, reach only the selected engine and are remove
   assert.equal((await own('attachment', { id: fileIds[0] })).data, sampleText.data)
   assert.equal((await own('attachment', { id: fileIds[1] })).data, sampleImage.data)
   await assert.rejects(own('private', { ...plain, fileIds: [fileIds[1]] }), /409/)
-  await assert.rejects(own('private', { ...plain, engine: 'DSH', fileIds }), /422/)
+  await assert.rejects(own('private', { engine: 'DSH', question: '测试', fileIds: [...fileIds].reverse() }), /409/)
   assert.equal(calls.length, 0)
   const phone = await pair('mobile', 'file-check')
   assert.ok(!(await phone('state')).draftFiles)
@@ -138,7 +138,7 @@ test('attachments survive restart, reach only the selected engine and are remove
   assert.deepEqual(fs.readdirSync(path.join(dir, 'attachments')), [])
   await assert.rejects(own('attachment', { id: fileIds[0] }), /404/)
 })
-test('queued files follow the message through cancel, edit, automatic dispatch and retry', async (t) => {
+for (const engine of ['OpenCode', 'DSH']) test(engine + ' queued files follow the message through cancel, edit, automatic dispatch and retry', async (t) => {
   const calls = []
   const { own, dir } = await fixture(
     t,
@@ -150,7 +150,7 @@ test('queued files follow the message through cancel, edit, automatic dispatch a
         })
       })
   )
-  const { id } = await own('private', { ...plain, engine: 'OpenCode' })
+  const { id } = await own('private', { ...plain, engine })
   const key = 'thread:' + id
   const queue = (action, body = {}) => own('queue', { id, action, ...body })
   const read = () => getThread(own, id)
@@ -181,7 +181,7 @@ test('queued files follow the message through cancel, edit, automatic dispatch a
   calls[1].bad(Error('失败测试'))
   await until(async () => (await read()).pairs[1].status === 'error')
   const last = (await read()).pairs.at(-1)
-  await own('private', { engine: 'OpenCode', id, retry: true, previousAt: last.at })
+  await own('private', { engine, id, retry: true, previousAt: last.at })
   assert.equal(calls[2].prompt, calls[1].prompt)
   assert.deepEqual(calls[2].images, calls[1].images)
   calls[2].ok('好')

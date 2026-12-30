@@ -1,7 +1,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { randomUUID } from 'node:crypto'
-import { fileLimits, type Attachment, type Engine, type Upload } from '../shared/contracts'
+import { fileLimits, type Attachment, type Upload } from '../shared/contracts'
 import type { Workspace } from './types'
 import { privateEntry, visiblePart } from './workspace'
 
@@ -64,17 +64,11 @@ function decode(input: Upload) {
   return { file, bytes }
 }
 
-export function validateEngine(engine: Engine, files?: Attachment[]) {
-  if (engine === 'DSH' && files?.some((f) => f.type !== 'text'))
-    fail('当前 DSH 通道只接收文字，请移除图片或切换引擎')
-}
-
 // A request must name precisely the draft visible at submission. Never take an arbitrary file ID
 // supplied by a client, or pick up a local draft when the request came from a linked device.
-export function selectedFiles(engine: Engine, files: Attachment[] = [], ids: unknown) {
+export function selectedFiles(files: Attachment[] = [], ids: unknown) {
   if (!Array.isArray(ids) || files.length !== ids.length || files.some((f, i) => f.id !== ids[i]))
     fail('附件已变化，请核对后再发送', 409)
-  validateEngine(engine, files)
   return files.length ? files : undefined
 }
 

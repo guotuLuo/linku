@@ -93,6 +93,7 @@ export interface SessionOptions {
 }
 export interface HarnessSession {
   store: string
+  threadId: string
   instructions: string
   existing?: NativeSession
   bind: (session: NativeSession) => void

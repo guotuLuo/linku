@@ -1196,6 +1196,16 @@ async function checkStoredLink(exe,engine){
     assert.equal(read()[key].id,old[key].id)
     assert.equal(read()[key].storage,'native')
     if(engine==='Codex')assert.ok(read()[key].projectId)
+    if(engine==='DSH'&&process.argv.includes('--attachments')){
+      await click('关闭详情')
+      await click('只读')
+      await page.getByLabel('输入问题').fill('验证图片关联后的原会话')
+      await click('发送')
+      const answer=page.locator('.exchange').nth(old.pairs.length).locator('.prose,.failedTurn')
+      await answer.waitFor({timeout:22000})
+      assert.match(await answer.innerText(),/Local DSH reply lab-base/)
+      assert.equal(read()[key].id,old[key].id)
+    }
     console.log('Packaged '+engine+' project migration retained the native session ID')
   }catch(e){
     await ui(await app.firstWindow()).shot('windows-link-error')
@@ -1498,6 +1508,8 @@ async function dshResumeWrite(exe,actions){
   }
 }
 async function dshLoopback(exe){
+  const withImages=process.argv.includes('--attachments')
+  const imageCounts=[]
   const received=[],shellOffered=[],toolReplies=[]
   const actions={
     3:['write',{file_path:'check.ts',content:'export const active = true\n'}],
@@ -1513,6 +1525,10 @@ async function dshLoopback(exe){
       res.writeHead(401);res.end();return
     }
     const {model,tools,messages}=JSON.parse(Buffer.concat(body).toString())
+    if(withImages){
+      const parts=messages.flatMap(m=>Array.isArray(m.content)?m.content:[])
+      imageCounts.push(parts.filter(p=>p.type==='image_url'&&p.image_url?.url?.startsWith('data:image/png;base64,iVBOR')).length)
+    }
     received.push(model)
     if(received.length===11)await new Promise(resolve=>setTimeout(resolve,3200))
     shellOffered.push(!!tools?.some(t=>t.function.name==='pwsh'))
@@ -1536,7 +1552,7 @@ async function dshLoopback(exe){
     fs.mkdirSync(profile,{recursive:true})
     const provider={api:'openai-completions',apiKeyEnv:'BULLBEAR_TEST_REFERENCE',
       baseURL:'http://127.0.0.1:'+server.address().port+'/v1',displayName:'Desk',
-      models:['lab-base','lab-alt'].map(id=>({id,name:id}))}
+      models:['lab-base','lab-alt'].map(id=>({id,name:id,input:withImages&&id==='lab-base'?['text','image']:undefined}))}
     fs.writeFileSync(path.join(home,'.credentials.yaml'),JSON.stringify({version:1,refs:{BULLBEAR_TEST_REFERENCE:'temporary-dsh-key'}}))
     fs.writeFileSync(path.join(profile,'cordis.patch.yml'),JSON.stringify([
       {id:'agent-default-model',config:{provider:'lab',model:'lab-base'}},
@@ -1553,6 +1569,10 @@ async function dshLoopback(exe){
     const repository=path.join(outside||root,'demo-repository')
     await testDesktop(exe,true,repository)
     assert.deepEqual(received,['lab-alt',...Array(12).fill('lab-base')])
+    if(withImages){
+      assert.deepEqual(imageCounts.slice(0,7),[0,1,1,1,1,1,2])
+      console.log('Packaged DSH: standalone PNG, project image, headless follow-up and second image in the same session OK')
+    }
     assert.equal(shellOffered[4],true)
     assert.ok(shellOffered.slice(6).every(v=>!v))
     assert.match(toolReplies[1],/hello\.txt/)
@@ -1573,8 +1593,9 @@ async function dshLoopback(exe){
       await checkStoredLink(exe,'DSH')
       const linked=require('../build/host/history.js').readHistory('DSH')
       assert.equal(linked.rows.length,1)
-      assert.equal(linked.rows[0].count,6)
-      assert.equal(received.length,13)
+      assert.equal(linked.rows[0].count,withImages?7:6)
+      assert.equal(received.length,withImages?14:13)
+      if(withImages)assert.equal(imageCounts.at(-1),2)
     }
     console.log('Packaged DSH chat: explicit and inherited model replies OK, source profile unchanged')
   }finally{
@@ -2033,11 +2054,13 @@ async function testDesktop(target,loopback=false,repository=path.join(root,'demo
               await page.locator('.modelOptions button').filter({hasText:'跟随配置'}).click()
             }
             assert.equal(await page.locator('.modelToggle span').innerText(),model)
+            if(i&&process.argv.includes('--attachments'))await addDshImage(page)
             await page.getByLabel('输入问题').fill('Local fixture '+i)
             await click('发送')
             const answer=page.locator('.exchange').nth(i).locator('.prose,.failedTurn')
             await answer.waitFor({timeout:22000})
             assert.match(await answer.innerText(),new RegExp('Local DSH reply '+model))
+            if(i&&process.argv.includes('--attachments'))await capture('windows-dsh-image')
             const active=page.locator('.recentThreads .thread.selected span')
             assert.equal(await active.innerText(),'Local fixture 0')
             assert.equal(await page.locator('.recentThreads .thread').filter({hasText:'Local fixture'}).count(),1)
@@ -2063,6 +2086,7 @@ async function testDesktop(target,loopback=false,repository=path.join(root,'demo
       await click('关闭代码变更')
       if(loopback){
         assert.equal(await page.locator('.enginePick').innerText(),'DSH')
+        if(process.argv.includes('--attachments'))await addDshImage(page)
         await page.getByLabel('输入问题').fill('新建 check.ts，导出一个值为 true 的常量 active')
         await click('发送')
         await shown('允许 DSH 编辑此项目？')
@@ -2088,6 +2112,7 @@ async function testDesktop(target,loopback=false,repository=path.join(root,'demo
         await click('输入选项')
         await click('使用 PowerShell')
         await ui(page).button('恢复 PowerShell').waitFor()
+        if(process.argv.includes('--attachments'))await addDshImage(page)
         await page.getByLabel('输入问题').fill('用文件工具查找、读取和新建文件')
         await click('发送')
         const last=page.locator('.exchange').nth(2)
@@ -2284,6 +2309,10 @@ async function testPortable(exe){
 function portableLauncher(version){
   const suffix=process.env.BULLBEAR_VERSIONED==='1'?version+'-':''
   return path.resolve('release/BullBear-'+suffix+'win-x64/BullBear.exe')
+}
+async function addDshImage(page){
+  await page.locator('.inputPanel input[type=file]').setInputFiles('build/host/web/icon-180.png')
+  await page.locator('.draftList .fileThumb img').waitFor()
 }
 async function main(){
   try{

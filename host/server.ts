@@ -12,7 +12,7 @@ import fs from 'node:fs'
 import crypto from 'node:crypto'
 import { engines, detect, run } from './agents'
 import { seed } from './data'
-import { attachmentStore, selectedFiles, validateEngine } from './attachments'
+import { attachmentStore, selectedFiles } from './attachments'
 import { catalog, codexHome } from './catalog'
 import { projectRoot, checkedFolder, isGitRoot, changes, projectContent } from './workspace'
 
@@ -952,7 +952,7 @@ async function start({
         const attachments =
           b.fileIds === undefined
             ? undefined
-            : selectedFiles(thread.engine, state.draftFiles?.[key], b.fileIds)
+            : selectedFiles(state.draftFiles?.[key], b.fileIds)
         items.push({
           id: id(),
           at: Date.now(),
@@ -1012,7 +1012,7 @@ async function start({
           if (b.action === 'edit') {
             const updated = clean(b.text, 4000)
             if (item.edit)
-              item.attachments = selectedFiles(thread.engine, item.edit.attachments, b.fileIds ?? [])
+              item.attachments = selectedFiles(item.edit.attachments, b.fileIds ?? [])
             item.text = updated
           }
           delete item.edit
@@ -1232,7 +1232,7 @@ async function start({
       try {
         checkedFolder(project.dir)
         if (thread.engine === 'DSH' && dsh) {
-          linkDsh(dir, dsh, project.dir, config)
+          linkDsh(dir, dsh, project.dir, config, thread.id)
           thread.dshSession = { ...dsh, storage: 'native' }
           commit()
           return {}
@@ -1541,7 +1541,6 @@ async function start({
       requireThat(
         Array.isArray(images) &&
           images.length <= 4 &&
-          (!images.length || b.engine !== 'DSH') &&
           images.every(
             (u) =>
               typeof u === 'string' &&
@@ -1596,9 +1595,8 @@ async function start({
           ? pending.attachments
           : b.fileIds === undefined
             ? undefined
-            : selectedFiles(t.engine, state.draftFiles?.[key], b.fileIds)
+            : selectedFiles(state.draftFiles?.[key], b.fileIds)
       requireThat(!images.length || !attachments, '不能混用两种附件格式', 422)
-      validateEngine(t.engine, attachments)
       const content = files.message(attachments)
       const inputs = images.length ? images : content.images
       const context = b.context !== false && !(retry && last?.context === false)
@@ -1632,7 +1630,7 @@ async function start({
         ? write
           ? '在当前工作目录内完成编码任务。先检查相关文件，按要求直接修改文件，保留无关改动。说明实际改动和验证结果。不得访问上级目录或其他工作区。'
           : '仅在当前文件夹内只读分析，不要修改文件。'
-        : '当前为独立的文字会话，无需读取本机文件、调用工具或执行命令。'
+        : '当前为独立会话，无需读取本机文件、调用工具或执行命令。'
       const dshProject = !!project && t.engine === 'DSH'
       const disablePowerShell = dshProject && t.dshPowerShell === false
       const toolGuide = dshProject
@@ -1650,6 +1648,7 @@ async function start({
         dshProject && context && policy.history !== false
           ? {
               store: dir,
+              threadId: t.id,
               existing: t.dshSession,
               instructions: '请用中文回答。' + instruction + toolGuide,
               bind(value) {
