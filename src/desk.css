@@ -104,7 +104,6 @@
 }
 .miniMenu.extras {
   max-height: min(405px, calc(100dvh - 174px));
-  scrollbar-gutter: stable;
 }
 .cmdList {
   background: var(--paper);

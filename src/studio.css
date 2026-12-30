@@ -215,7 +215,7 @@
  .quotaStrip .limitLabel{flex-wrap:wrap}
  .modelPopup .profileStrip{max-height:70px}
  .byline .modelTag{max-width:39%}
- .miniMenu.extras,.miniMenu.agentMenu{max-width:calc(100vw - 96px)}
+ .miniMenu.agentMenu{max-width:calc(100vw - 96px)}
  .chatColumn .inputActions .popupBase .levelMenu{right:-36px}
  .threadActions{gap:0}
 }

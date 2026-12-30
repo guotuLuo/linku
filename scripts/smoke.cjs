@@ -143,6 +143,30 @@ async function checkEngineMenu(page,selected){
     if(row.right!==null)assert.ok(row.right>=10&&row.right<=20,'Engine status stays at the right edge')
   }
 }
+async function checkInputOptions(page){
+  const menu=page.locator('.miniMenu.extras')
+  const {rows,width,inside}=await menu.evaluate(el=>{
+    const box=el.getBoundingClientRect()
+    const rows=Array.from(el.querySelectorAll('button'),button=>{
+      const icons=button.querySelectorAll('svg')
+      const range=document.createRange()
+      range.selectNodeContents([...button.childNodes].find(node=>node.nodeType===Node.TEXT_NODE&&node.textContent.trim()))
+      const label=range.getBoundingClientRect(),icon=icons[0].getBoundingClientRect()
+      const check=icons[1]?.getBoundingClientRect()
+      return {icon:icon.left-box.left,text:label.left-box.left,right:check&&box.right-check.right,
+        checked:button.getAttribute('aria-pressed')==='true',fits:label.right+6<=(check?.left??box.right)}
+    })
+    return {rows,width:box.width,inside:box.left>=0&&box.right<=innerWidth&&el.scrollWidth<=el.clientWidth}
+  })
+  assert.ok(inside&&rows.length>=4,'Input menu fits the viewport without horizontal scrolling')
+  for(const row of rows){
+    assert.ok(row.icon===rows[0].icon&&row.icon<22,'Input icons align on the left')
+    assert.ok(row.text===rows[0].text&&row.text-row.icon>=20&&row.fits,'Input labels align and clear the checkmark')
+    assert.equal(row.right!==undefined,row.checked)
+    if(row.checked)assert.ok(Math.abs(row.right-row.icon)<1,'Checkmarks align at the right inset')
+  }
+  return width
+}
 async function checkPersonalSettings(page){
   const {click,shown,shot,button}=ui(page)
   const settings=page.locator('dialog.settingsDialog')
@@ -463,6 +487,14 @@ async function testUI(){
     assert.equal(await fast.count(),0)
     await page.keyboard.press('Escape')
     await click('新建个人会话')
+    await click('输入选项')
+    const optionsWidth=await checkInputOptions(page)
+    for(let i=0;i<2;i++){
+      await click('保存并续接 Codex 会话')
+      await click('输入选项')
+      assert.equal(await checkInputOptions(page),optionsWidth,'Toggling context keeps input menu width')
+    }
+    await page.keyboard.press('Escape')
     await click('选择引擎')
     await shot('engine-menu')
     await checkEngineMenu(page,'Codex')
@@ -471,6 +503,12 @@ async function testUI(){
       await page.getByPlaceholder('发消息给 '+name+'…').waitFor()
       assert.equal(await effort.count(),0)
       assert.equal(await page.locator('.modelToggle .fastIndicator').count(),0)
+      await click('输入选项')
+      await checkInputOptions(page)
+      await page.setViewportSize({width:320,height:775})
+      await checkInputOptions(page)
+      await page.keyboard.press('Escape')
+      await page.setViewportSize({width:1190,height:775})
       await click('选择引擎')
       await checkEngineMenu(page,name)
     }
@@ -751,6 +789,10 @@ async function testUI(){
       await page.locator('.exchange').nth(2).locator('.prose').waitFor()
       assert.equal(current.write,true)
       if(name==='DSH'){
+        await click('输入选项')
+        await checkInputOptions(page)
+        await page.keyboard.press('Escape')
+        console.log('Input menu: aligned icons, labels and checkmarks for all three engines and narrow windows OK')
         await question.fill('暂缓输出')
         await question.press('Enter')
         await page.locator('.exchange').nth(3).waitFor()
@@ -2153,6 +2195,7 @@ async function testDesktop(target,loopback=false,repository=path.join(root,'demo
         await click('发送')
         await page.locator('.exchange').nth(1).locator('.prose').waitFor({timeout:22000})
         await click('输入选项')
+        await checkInputOptions(page)
         await click('使用 PowerShell')
         await ui(page).button('恢复 PowerShell').waitFor()
         if(process.argv.includes('--attachments'))await addDshImage(page)

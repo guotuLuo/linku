@@ -240,9 +240,9 @@ button.copyAction[data-result=failed],.blockTools button.copyAction[data-result=
 .miniMenu>button{display:flex;flex:0 0 auto}
 .miniMenu>small{padding:5px 10px;font-size:12px}
 .miniMenu button{width:100%;padding:6px 9px;justify-content:flex-start;font-size:13px;gap:9px}
-.miniMenu button>svg:last-child,.miniMenu button small{margin-left:auto}
+.miniMenu button>.lucide-check,.miniMenu button small{margin-left:auto}
 .miniMenu button small{font-size:11px}
-.miniMenu.extras{width:206px}
+.miniMenu.extras>button{display:grid;grid-template-columns:16px 1fr 16px}
 .miniMenu.agentMenu{min-width:190px}
 .fileNotice{color:var(--muted);font-size:12px}
 .composerarea{padding-bottom:22px}
