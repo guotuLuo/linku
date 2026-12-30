@@ -28,6 +28,10 @@ async function checkSplit(page,primary,secondary,capture){
   await input.fill('主会话的草稿')
   await secondary.click({button:'right'})
   await page.getByRole('menuitem',{name:'在右侧打开'}).waitFor()
+  // The pending scroll event for a row just brought into view must not instantly close its menu.
+  await page.locator('.navbody').dispatchEvent('scroll')
+  await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>resolve(true))))
+  assert.ok(await page.getByRole('menuitem',{name:'在右侧打开'}).isVisible())
   assert.equal(await primary.getAttribute('aria-current'),'page')
   assert.equal(await page.locator('.toolbar .threadActions [aria-label="会话详情"]').count(),0)
   if(capture)await capture('windows-thread-menu')
@@ -70,6 +74,30 @@ async function checkSplit(page,primary,secondary,capture){
   }else await checkClose()
   await input.fill('')
   console.log('Thread menu, picker, multi-turn split, details, close hit target and instant draft restoration OK')
+}
+async function checkStartLayout(page){
+  const original=page.viewportSize()
+  await page.evaluate(()=>document.fonts.ready.then(()=>true))
+  for(const width of [320,390,721,1190,1560]){
+    await page.setViewportSize({width,height:775})
+    const layout=await page.locator('.newChatHome').evaluate(home=>{
+      const bounds=selector=>home.querySelector(selector).getBoundingClientRect()
+      const heading=bounds('.startChat h1'),panel=bounds('.inputPanel'),actions=bounds('.inputActions')
+      const image=getComputedStyle(home.querySelector('.inputPanel'),'::before')
+      const buttons=Array.from(home.querySelectorAll('.quickPrompts button'),b=>b.getBoundingClientRect())
+      return {
+        centered:Math.abs((heading.top+panel.bottom)/2-innerHeight/2)<60,
+        aligned:Math.abs(heading.left-panel.left)<5,
+        fit:home.scrollWidth<=home.clientWidth+1 && actions.height<=40 &&
+          buttons.every(b=>b.bottom<panel.top&&b.left>=panel.left&&b.right<=panel.right),
+        illustrated:!!home.querySelector('.welcomePattern')&&image.backgroundImage.startsWith('url("data:image/'),
+        pet:image.display!=='none'
+      }
+    })
+    assert.deepEqual(layout,{centered:true,aligned:true,fit:true,illustrated:true,pet:width>445},'New chat at '+width)
+  }
+  await page.setViewportSize(original)
+  console.log('New chat layout, illustration, actions and alignment from 320 to 1560 px OK')
 }
 async function checkEngineMenu(page,selected){
   const rows=await page.locator('.agentMenu').evaluate(menu=>{
@@ -148,6 +176,8 @@ async function checkPersonalSettings(page){
   await click('深色')
   await page.locator('html[data-theme=dark]').waitFor()
   await shot('settings-dark')
+  await toggle('新会话插画').click()
+  await settings.locator('[aria-label="新会话插画"][aria-checked=false]').waitFor()
   await toggle('快捷提示').click()
   await settings.locator('[aria-label="快捷提示"][aria-checked=false]').waitFor()
   await click('关闭')
@@ -160,12 +190,14 @@ async function checkPersonalSettings(page){
   await page.reload()
   await shown('想和 OpenCode 聊点什么？')
   assert.equal(await page.locator('.quickPrompts').count(),0)
+  assert.equal(await page.locator('.welcomePattern').count(),0)
   await page.locator('html[data-theme=dark]').waitFor()
   await click('设置')
   assert.equal(await page.getByLabel('启动时打开').inputValue(),'chat')
   await click('恢复默认偏好')
   await click('确认恢复')
   await page.locator('html[data-theme=light]').waitFor()
+  assert.equal(await page.locator('.welcomePattern').count(),1)
   assert.equal(await settings.getByLabel('默认引擎').inputValue(),'auto')
   assert.equal(await settings.getByLabel('显示名称').inputValue(),'小林')
   await settings.getByLabel('显示名称').fill('我')
@@ -358,6 +390,7 @@ async function testUI(){
     await shown('想和 Codex 聊点什么？')
     assert.equal(await page.getByText(/开始编码|在哪个项目里编码|纯对话/).count(),0)
     await shot('empty-start')
+    await checkStartLayout(page)
     selectedFolder=null
     await page.getByLabel('输入问题').fill('先选择目录')
     await Promise.all([page.waitForResponse(r=>r.url().endsWith('/api/add-project')),click('选择文件夹')])
@@ -451,6 +484,8 @@ async function testUI(){
     await question.fill('你是谁')
     await click('发送')
     await who.locator('.spin').waitFor()
+    assert.equal(await page.locator('.welcomePattern').count(),0)
+    assert.match(await who.locator('.sessionMeta').innerText(),/Codex/)
     await page.locator('.answerLine .answerBlock code').filter({hasText:'const ready = true'}).waitFor()
     await page.evaluate(()=>{
       window.streamCopies=[]

@@ -53,13 +53,18 @@ export function ThreadMenu({
     const outside = (e: Event) => {
       if (!menu.contains(e.target as Node)) dismiss()
     }
+    // WebView2 may deliver the scroll that revealed the row after contextmenu.
+    const dismissIfMoved = () => {
+      const current = trigger.getBoundingClientRect()
+      if (!trigger.isConnected || current.top !== rect.top || current.left !== rect.left) dismiss()
+    }
     document.addEventListener('pointerdown', outside, true)
-    document.addEventListener('scroll', outside, true)
+    document.addEventListener('scroll', dismissIfMoved, true)
     window.addEventListener('resize', dismiss)
     window.addEventListener('blur', dismiss)
     return () => {
       document.removeEventListener('pointerdown', outside, true)
-      document.removeEventListener('scroll', outside, true)
+      document.removeEventListener('scroll', dismissIfMoved, true)
       window.removeEventListener('resize', dismiss)
       window.removeEventListener('blur', dismiss)
     }

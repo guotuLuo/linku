@@ -1,0 +1,533 @@
+/* Shared desktop and web surfaces */
+:root {
+  --surface: light-dark(#fff, #171d25);
+  --panel-shadow: 0 1px 3px light-dark(#222a3c07, #02071320), 0 8px 36px light-dark(#35416b09, #0000001f);
+  --navigation: linear-gradient(155deg, #f1edf9, #f5f4fa 44%, #eff3f9 92%);
+  --control: #ffffff99;
+  --control-line: #42547a18;
+}
+[data-theme='dark'] {
+  --navigation:
+    radial-gradient(ellipse 125% 75% at 0% 29%, #4d173438, transparent 92%),
+    linear-gradient(153deg, #25192f 0%, #201a31 38%, #1a1d28 70%, #141928 100%);
+  --control: #edefff0b;
+  --control-line: #d6dfff14;
+}
+
+.sidebar {
+  --muted: light-dark(#6c7086, #a19eaf);
+  --hover: light-dark(#474a8010, #e8e4ff0d);
+  --selection: light-dark(#fff, #e3dcff15);
+  background: var(--navigation);
+  box-shadow: inset -1px 0 var(--control-line);
+}
+:root.native .shell:not(.collapsed) .work {
+  border-left: 0;
+}
+.brand {
+  padding-inline: 4px;
+  gap: 4px;
+}
+.brandHome {
+  font-size: 16px;
+  gap: 10px;
+  padding-inline: 4px;
+  min-width: 0;
+}
+.brandHome span {
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+.brand img {
+  width: 27px;
+  height: 27px;
+  border-radius: 8px;
+}
+.brand .icon {
+  color: var(--muted);
+}
+.brand .icon:hover {
+  color: var(--ink);
+}
+.sidebar nav.workspaceNav {
+  margin-top: 10px;
+}
+.sidebar nav .navitem {
+  min-height: 39px;
+  gap: 12px;
+  color: var(--ink);
+  font-size: 14px;
+  font-weight: 470;
+}
+.sidebar nav .navitem svg {
+  width: 18px;
+  height: 18px;
+  color: var(--text);
+}
+.workspaceNav kbd {
+  font:
+    450 11px Inter,
+    sans-serif;
+  margin-left: auto;
+  color: var(--muted);
+  letter-spacing: 0.2px;
+}
+.navbody {
+  margin-top: 15px;
+  scrollbar-gutter: auto;
+  scrollbar-color: transparent transparent;
+}
+.navbody:hover {
+  scrollbar-color: var(--control-line) transparent;
+}
+.navbody .label.split {
+  margin: 1px 5px 6px;
+  min-height: 28px;
+}
+.navbody > section + section {
+  margin-top: 17px;
+}
+.navbody .sectionToggle {
+  font-size: 13px;
+  gap: 6px;
+  font-weight: 530;
+}
+.sectionToggle small {
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  opacity: 0.8;
+}
+.sectionToggle svg {
+  opacity: 0.75;
+}
+.projectHeading {
+  min-height: 35px;
+  gap: 4px;
+  padding-left: 3px;
+  border-radius: 9px;
+}
+.projectHeading:hover {
+  background: var(--hover);
+}
+.projectHeading .folderName {
+  font-size: 13.5px;
+  gap: 8px;
+  color: var(--ink);
+}
+.folderName svg {
+  width: 16px;
+  height: 16px;
+}
+.activeProject .folderName svg {
+  color: light-dark(#695cac, #beaff3);
+}
+.sidebar .navitem.selected,
+.activeProject .projectHeading {
+  background: var(--selection);
+  box-shadow:
+    inset 0 0 0 1px var(--control-line),
+    0 1px 4px #07152905;
+}
+.projectGroup .historyRow {
+  margin-left: 12px;
+  border-left: 1px solid var(--control-line);
+  padding-left: 5px;
+}
+.sidebar .historyRow .navitem.thread,
+.phoneThreads .navitem.thread {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) repeat(3, auto);
+  grid-template-rows: auto auto;
+  padding: 7px 10px;
+  min-height: 52px;
+  row-gap: 2px;
+  column-gap: 0;
+  font-size: 14px;
+  line-height: 1.45;
+  font-weight: 470;
+  color: var(--ink);
+  border-radius: 10px;
+}
+.thread > span {
+  grid-area: 1 / 1;
+  text-align: left;
+}
+.thread > :is(svg, i, time, .needsAction) {
+  grid-area: 1 / auto;
+  align-self: center;
+  margin-left: 6px;
+}
+.sidebar .thread time {
+  font-size: 11px;
+  white-space: nowrap;
+}
+.sidebar .thread .unread {
+  background: var(--green);
+}
+.thread .sessionMeta {
+  display: flex;
+  align-items: center;
+  grid-area: 2 / 1 / 3 / -1;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.sessionMeta :is(b, i) {
+  font: inherit;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.sessionMeta b {
+  flex: none;
+}
+.sessionMeta i:not(:empty)::before {
+  content: '·';
+  margin-right: 6px;
+}
+.thread .sessionMeta svg.engineIcon {
+  width: 14px;
+  height: 14px;
+  color: currentColor;
+}
+.account {
+  margin: 0;
+  padding: 12px 3px;
+  gap: 8px;
+  justify-content: space-between;
+  border-top: none;
+}
+.account button.icon,
+.profileName,
+.threadActions button.icon {
+  border-radius: 99px;
+  background: var(--control);
+  border: 1px solid var(--control-line);
+  box-shadow:
+    inset 0 1px 0 #ffffff06,
+    0 1px 4px #14162505;
+  height: 34px;
+  color: var(--text);
+}
+.account button.icon,
+.threadActions button.icon {
+  width: 34px;
+}
+.account .settingsButton {
+  order: -1;
+}
+.account button.icon svg {
+  width: 18px;
+  height: 18px;
+}
+.profileName {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 7px;
+  padding-inline: 14px;
+}
+.profileName svg {
+  color: var(--muted);
+  width: 15px;
+  height: 15px;
+}
+.threadActions {
+  gap: 8px;
+}
+.toolbar .newContext {
+  margin-left: 10px;
+  color: var(--muted);
+  font-size: 13.5px;
+  font-weight: 420;
+}
+.toolbar .threadPath {
+  color: var(--muted);
+  font-weight: 430;
+  font-size: 13.5px;
+}
+.threadActions button.icon[aria-pressed='true'] {
+  background: var(--selection);
+  color: var(--blue);
+}
+
+/* The start view and active chat share the same composer and width. */
+.newChatHome {
+  justify-content: safe center;
+}
+.welcomePattern {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  color: light-dark(#668cb7, #48c9d4);
+  opacity: 0.16;
+  mask-image: radial-gradient(ellipse 72% 59% at 51% 49%, #000 6%, #000a 46%, transparent 92%);
+}
+[data-theme='dark'] .welcomePattern {
+  opacity: 0.22;
+}
+.newChatHome > .talkWidth {
+  position: relative;
+  padding-inline: clamp(18px, 4.2vw, 52px);
+}
+.newChatHome .inputDock {
+  padding-top: 0;
+}
+.startChat {
+  padding: 2px;
+  container-type: inline-size;
+}
+.startChat h1 {
+  text-shadow: 0 0 16px var(--paper);
+}
+.startChat .projectName:hover:not(:disabled) {
+  background: none;
+  color: var(--blue);
+}
+.newChatHome:has(.welcomePattern) .startChat {
+  --mascot-space: min(150px, 28%);
+}
+.quickPrompts,
+.startChat:not(:has(.quickPrompts)) h1 {
+  padding-right: var(--mascot-space, 0);
+}
+.quickPrompts button {
+  box-shadow: 0 1px 3px #16193205;
+}
+.quickPrompts button:hover:not(:disabled) {
+  color: var(--ink);
+  background: var(--hover);
+  border-color: var(--edge);
+}
+.inputPanel {
+  position: relative;
+  container-type: inline-size;
+}
+.newChatHome:has(.welcomePattern):not(:has(.suggestions)) .inputPanel::before {
+  content: '';
+  position: absolute;
+  pointer-events: none;
+  width: min(180px, 30%);
+  aspect-ratio: 2;
+  top: 0;
+  right: -10px;
+  transform: translateY(-85%);
+  background: url('./assets/bullbear-rest.png') center / contain no-repeat;
+}
+.newChatHome .inputPanel {
+  border-color: light-dark(#dbe2ee, #27333e);
+}
+.newChatHome .inputPanel:focus-within {
+  border-color: light-dark(#adbbd9, #36525c);
+}
+.newChatHome .inputPanel textarea {
+  font-size: 16px;
+  padding-inline: 6px;
+}
+.inputActions .icon.attach {
+  width: 32px;
+  height: 32px;
+  border-radius: 10px;
+  color: var(--text);
+}
+.inputActions .icon.attach svg {
+  width: 20px;
+  height: 20px;
+}
+.inputActions .effort {
+  background: var(--control);
+  font-size: 12px;
+}
+.inputActions .goButton {
+  height: 36px;
+  width: 36px;
+  margin-left: 7px;
+}
+.inputActions .goButton:disabled {
+  opacity: 1;
+  background: light-dark(#e9edf4, #2e3440);
+  color: var(--muted);
+}
+.inputActions .levelMenu {
+  left: auto;
+  right: 0;
+}
+.miniMenu,
+.threadMenu,
+.modelPopup {
+  background: var(--surface);
+  border-color: var(--edge);
+  box-shadow:
+    0 10px 36px #0308191f,
+    0 2px 6px #0001;
+}
+.footnote {
+  padding: 0 6px;
+  gap: 10px;
+  font-size: 12px;
+  height: 45px;
+}
+.taskMode {
+  background: var(--tint);
+  border: 1px solid var(--line);
+  border-radius: 9px;
+}
+.taskMode button {
+  font-size: 12px;
+  padding-inline: 9px;
+}
+.personalQuestion {
+  background: light-dark(#edf0f9, #202636);
+  padding: 11px 16px;
+  border-radius: 19px 19px 6px 19px;
+}
+.byline .engine {
+  font-size: 14px;
+  gap: 8px;
+}
+.byline .engine svg {
+  width: 22px;
+  height: 22px;
+}
+.prose {
+  line-height: 1.8;
+  margin-top: 12px;
+}
+.blockTools {
+  padding-top: 0;
+  background: var(--control);
+  border-bottom: 1px solid var(--line);
+  height: 40px;
+}
+.prose .answerBlock pre {
+  padding-top: 12px;
+}
+.changesRail,
+.detailRail {
+  background: light-dark(#f7f9fc, #121720);
+}
+.changesRail header {
+  padding: 12px 12px 10px 16px;
+  font-size: 14px;
+}
+.changesRail .fileEntry button {
+  min-height: 32px;
+}
+.changesRail .fileEntry button:first-child svg {
+  color: var(--muted);
+}
+
+@container (max-width: 575px) {
+  .startChat h1 {
+    font-size: 23px;
+  }
+  .quickPrompts {
+    gap: 6px;
+    margin-top: 16px;
+  }
+  .quickPrompts button {
+    padding: 5px 8px;
+    font-size: 12px;
+    min-height: 32px;
+    gap: 5px;
+  }
+  .quickPrompts button svg:last-child {
+    display: none;
+  }
+  .inputActions {
+    flex-wrap: wrap;
+  }
+  .inputActions .enginePick,
+  .inputActions .effort {
+    padding-inline: 4px;
+    gap: 4px;
+  }
+  .inputActions .goButton {
+    width: 31px;
+    height: 31px;
+    margin-left: auto;
+  }
+  .inputActions .meter progress {
+    display: none;
+  }
+}
+@container (max-width: 415px) {
+  .inputActions .enginePick .engine {
+    font-size: 0;
+    gap: 0;
+  }
+  .inputActions .effort span {
+    display: none;
+  }
+  .inputActions > .modelChooser {
+    flex: 0 1 auto;
+    max-width: calc(100% - 164px);
+  }
+  .inputActions > .expand {
+    flex: 1;
+  }
+  .inputActions .goButton {
+    margin-left: 3px;
+  }
+  .inputActions .modelToggle {
+    padding-inline: 3px;
+  }
+  .inputActions .popupBase .agentMenu {
+    left: -32px;
+  }
+}
+@media (max-width: 720px) {
+  .introSpace {
+    padding-bottom: 16px;
+  }
+  .newChatHome > .talkWidth {
+    padding-inline: 14px;
+  }
+  .toolbar h1 {
+    font-size: 14px;
+  }
+  .account {
+    padding-bottom: max(10px, env(safe-area-inset-bottom));
+  }
+  .footnote {
+    font-size: 11.5px;
+    gap: 5px;
+  }
+  .taskMode button {
+    font-size: 11.5px;
+    padding-inline: 6px;
+  }
+  .threadActions {
+    gap: 4px;
+  }
+}
+@media (max-width: 445px), (max-height: 490px) {
+  .newChatHome:has(.welcomePattern) .startChat {
+    --mascot-space: 0px;
+  }
+  .newChatHome .inputPanel::before {
+    display: none;
+  }
+}
+@media (max-height: 575px) {
+  .sidebar nav.workspaceNav {
+    margin-top: 0;
+  }
+  .sidebar nav .navitem {
+    min-height: 33px;
+  }
+  .navbody {
+    margin-top: 5px;
+  }
+  .quickPrompts {
+    margin-top: 12px;
+  }
+  .introSpace {
+    padding-bottom: 12px;
+  }
+  .footnote {
+    height: 34px;
+  }
+}

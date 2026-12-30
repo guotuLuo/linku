@@ -1325,7 +1325,7 @@ async function start({
             invalid('无效的栏宽')
           next[key] = value
         } else if (
-          (key === 'prompts' || key === 'tokens' || key === 'timestamps' || key === 'teamUI') &&
+          (key === 'prompts' || key === 'illustrations' || key === 'tokens' || key === 'timestamps' || key === 'teamUI') &&
           typeof value === 'boolean'
         )
           next[key] = value

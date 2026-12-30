@@ -70,8 +70,8 @@ internal sealed partial class Workbench
 
     private void UpdateFrame(bool dark)
     {
-        BackColor = dark ? Color.FromArgb(21, 21, 23) : Color.FromArgb(246, 246, 246);
-        int theme = dark ? 1 : 0, edge = dark ? 0x393633 : 0xE5E3E3;
+        BackColor = dark ? Color.FromArgb(14, 18, 24) : Color.FromArgb(252, 253, 255);
+        int theme = dark ? 1 : 0, edge = dark ? 0x342923 : 0xF0EAE7;
         // Older Windows builds simply ignore the optional theme attributes.
         DwmSetWindowAttribute(Handle, 20, ref theme, sizeof(int));
         DwmSetWindowAttribute(Handle, 34, ref edge, sizeof(int));

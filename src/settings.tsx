@@ -40,7 +40,7 @@ const pages = [
     icon: SlidersHorizontal,
     group: '',
     keywords:
-      '个人 显示名称 主题 外观 深色 浅色 系统 启动 项目 会话 默认引擎 快捷提示 回复用量 侧边栏 时间 团队入口',
+      '个人 显示名称 主题 外观 深色 浅色 系统 新会话插画 牛熊 背景 启动 项目 会话 默认引擎 快捷提示 回复用量 侧边栏 时间 团队入口',
   },
   { id: 'archive', label: '已归档会话', icon: Archive, group: '', keywords: '历史 恢复 重命名' },
   {
@@ -327,6 +327,12 @@ export function Settings({ data, prefs, save, close, openThread }: SettingsProps
                       ))}
                     </div>
                   </Row>
+                  <Switch
+                    label="新会话插画"
+                    detail="显示牛熊和背景图案。"
+                    on={prefs.illustrations !== false}
+                    set={(illustrations) => change({ illustrations })}
+                  />
                   <Row label="启动时打开">
                     <div className="prefSelect">
                       <select

@@ -96,9 +96,8 @@
 .responseTools small{color:var(--muted);font-size:11.5px}
 .fileEntry span,.fileCrumb span{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .fileCrumb span{font-size:11.5px;color:var(--muted);direction:rtl;text-align:left;unicode-bidi:plaintext}
-.startChat{max-width:calc(100% - 32px)}
 .startChat h1{overflow-wrap:anywhere}
-.startChat .projectName{max-width:100%;font:inherit;letter-spacing:inherit;min-height:0;padding:0 8px;text-align:center}
+.startChat .projectName{display:block;max-width:100%;font:inherit;letter-spacing:inherit;min-height:0;padding:0;text-align:left;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .taskMode{display:flex;background:var(--tint);padding:2px;border-radius:8px;gap:2px;flex:none}
 .taskMode button{font-size:11.5px;color:var(--muted);padding:2px 8px;gap:5px;min-height:22px;border-radius:6px}
 .taskMode button[aria-pressed=true]{background:var(--paper);color:var(--ink);box-shadow:var(--shadow)}
@@ -119,8 +118,8 @@
 .historyRow{position:relative}
 .threadRename{min-height:28px;height:28px;font-size:13px;font-weight:400;padding:3px 7px;background:var(--paper);color:var(--ink);border-radius:6px;user-select:text;app-region:no-drag;-webkit-app-region:no-drag}
 .threadRename:focus{border-color:var(--blue);box-shadow:0 0 0 2px color-mix(in srgb,var(--blue) 12%,transparent)}
-.historyRow:has(.threadRename){padding:2px 4px 2px 3px}
-.projectGroup .historyRow:has(.threadRename){padding-left:42px}
+.historyRow:has(.threadRename){display:flex;align-items:center;min-height:54px;padding:2px 4px 2px 3px}
+.projectGroup .historyRow:has(.threadRename){padding-left:6px}
 .historyRow:has(.threadRename) .rowActions{display:none}
 .toolbar h1:has(.sessionName,.threadRename){display:flex;align-items:center;gap:4px}
 .toolbar .threadPath{flex:none;max-width:40%;white-space:nowrap;text-overflow:ellipsis;overflow:hidden}

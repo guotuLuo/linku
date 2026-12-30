@@ -58,13 +58,14 @@ import { PrivateChat, LiveStatus } from './chat'
 import { ProjectGroup, ThreadList } from './projects'
 import { ThreadMenu, type MenuAnchor } from './thread-menu'
 import { ModelPicker, defaults } from './providers'
-import { FolderOpen, Files, FileDiff, SquareCode, Pin, ArchiveRestore } from 'lucide-react'
+import { FolderOpen, Files, FileDiff, Pin, ArchiveRestore } from 'lucide-react'
 import './style.css'
 import './workbench.css'
 import './studio.css'
 import './next.css'
 import './settings.css'
 import './attachments.css'
+import './workspace.css'
 import type { DetailsMode, InitialChat } from './chat'
 import {
   defaultPreferences,
@@ -755,40 +756,49 @@ function Workspace({
   }
   const renameThread = (t: Thread) =>
     host ? (title: string) => perform('update-thread', { id: t.id, title }) : undefined
-  const renderThread = (t: Thread) => (
-    <ThreadTitle
-      key={t.id}
-      name={t.title}
-      title={[t.title, data.projects.find((p) => p.id === t.projectId)?.dir, t.engine, stamp(t.at)]
-        .filter(Boolean)
-        .join(' · ')}
-      aria-current={route.id === t.id ? 'page' : undefined}
-      className={'navitem thread ' + (route.id === t.id ? 'selected' : '')}
-      open={() => nav('private', t.id)}
-      rename={renameThread(t)}
-      menu={menuFor(t)}
-      menuOpen={menu?.id === t.id}
-    >
-      <span>{t.title}</span>
-      {unread.includes(t.id) && <i className="unread" title="未读" />}
-      {t.pinned && <Pin className="pinned" />}
-      {data.activity?.[t.id]?.approval ? (
-        <small className="needsAction">待确认</small>
-      ) : t.pairs.at(-1)?.status === 'busy' ? (
-        <LoaderCircle className="spin" />
-      ) : (
-        <time>
-          {t.pairs.at(-1)?.status === 'error' &&
-            (t.pairs.at(-1)?.a === '已停止' ? (
-              <CirclePause aria-label="已停止" />
-            ) : (
-              <CircleAlert className="fault" aria-label="发送失败" />
-            ))}
-          {prefs.timestamps && short(t.at)}
-        </time>
-      )}
-    </ThreadTitle>
-  )
+  const renderThread = (t: Thread) => {
+    const last = t.pairs.at(-1)
+    const model = last?.actualModel || last?.model || last?.baseModel || t.preset?.model
+    return (
+      <ThreadTitle
+        key={t.id}
+        name={t.title}
+        title={[t.title, data.projects.find((p) => p.id === t.projectId)?.dir, t.engine, model, stamp(t.at)]
+          .filter(Boolean)
+          .join(' · ')}
+        aria-current={route.id === t.id ? 'page' : undefined}
+        className={'navitem thread ' + (route.id === t.id ? 'selected' : '')}
+        open={() => nav('private', t.id)}
+        rename={renameThread(t)}
+        menu={menuFor(t)}
+        menuOpen={menu?.id === t.id}
+      >
+        <span>{t.title}</span>
+        <small className="sessionMeta" aria-hidden="true">
+          <EngineIcon name={t.engine} />
+          <b>{t.engine}</b>
+          {model && <i title={model}>{model}</i>}
+        </small>
+        {unread.includes(t.id) && <i className="unread" title="未读" />}
+        {t.pinned && <Pin className="pinned" />}
+        {data.activity?.[t.id]?.approval ? (
+          <small className="needsAction">待确认</small>
+        ) : last?.status === 'busy' ? (
+          <LoaderCircle className="spin" />
+        ) : (
+          <time>
+            {last?.status === 'error' &&
+              (last.a === '已停止' ? (
+                <CirclePause aria-label="已停止" />
+              ) : (
+                <CircleAlert className="fault" aria-label="发送失败" />
+              ))}
+            {prefs.timestamps && short(t.at)}
+          </time>
+        )}
+      </ThreadTitle>
+    )
+  }
   const historyRow = (t: Thread) => (
     <div className="historyRow" key={t.id}>
       {renderThread(t)}
@@ -822,7 +832,7 @@ function Workspace({
   let title: React.ReactNode = navTeam,
     body,
     tools,
-    mark = cs ? <Headset /> : <Users />
+    mark: React.ReactNode = cs ? <Headset /> : <Users />
   if (route.page === 'chat' && agent) {
     title = agent.title
     mark = <Glyph small agent={agent} />
@@ -839,10 +849,15 @@ function Workspace({
       </span>
     )
   } else if (route.page === 'private' && (thread || host)) {
-    title = (
+    title = !thread ? (
+      <>
+        {project ? '项目' : '对话'}
+        <span className="newContext">{project?.name || '新会话'}</span>
+      </>
+    ) : (
       <>
         {project && <span className="threadPath">{project.name} / </span>}
-        {thread && host ? (
+        {host ? (
           <ThreadTitle
             key={thread.id}
             name={thread.title}
@@ -852,11 +867,11 @@ function Workspace({
             menu={menuFor(thread)}
           />
         ) : (
-          thread?.title || (project ? '新会话' : '新建个人会话')
+          thread.title
         )}
       </>
     )
-    mark = thread ? <EngineIcon name={thread.engine} /> : project ? <SquareCode /> : <SquarePen />
+    mark = thread ? <EngineIcon name={thread.engine} /> : null
     body = (
       <PrivateChat
         key={thread?.id || route.initial?.key || 'new'}
@@ -979,12 +994,30 @@ function Workspace({
           <button className="icon" aria-label="搜索工作台" title="搜索 (Ctrl+K)" onClick={search}>
             <Search />
           </button>
-          {host && (
-            <button className="icon" aria-label="新建个人会话" title="新建个人会话 (Ctrl+N)" onClick={create}>
-              <SquarePen />
-            </button>
-          )}
+          <button
+            className="icon desktopFold"
+            aria-label="切换侧栏"
+            title="切换侧栏 (Ctrl+B)"
+            onClick={() => setCollapsed(true)}
+          >
+            <PanelLeftClose />
+          </button>
         </div>
+        {host && (
+          <nav className="workspaceNav">
+            <button
+              className="navitem"
+              aria-label="新建个人会话"
+              title="新建个人会话 (Ctrl+N)"
+              onClick={create}
+            >
+              <SquarePen />
+              新建会话
+              <kbd aria-hidden="true">Ctrl N</kbd>
+            </button>
+            {data.canBrowse && item(<FolderOpen />, '打开文件夹', chooseFolder, false)}
+          </nav>
+        )}
         {showTeam && (
           <nav>
             {item(cs ? <Headset /> : <Users />, navTeam, team, route.page === 'team')}
@@ -992,7 +1025,7 @@ function Workspace({
           </nav>
         )}
         <div className="navbody" ref={sideList}>
-          {host && (data.canBrowse || data.projects.length > 0) && (
+          {host && data.projects.length > 0 && (
             <section className="projectTree" aria-label="项目">
               <div className="label split">
                 <button
@@ -1000,37 +1033,30 @@ function Workspace({
                   onClick={() => setProjectsFolded(!projectsFolded)}
                   aria-expanded={!projectsFolded}
                 >
-                  项目{projectsFolded ? <ChevronRight /> : <ChevronDown />}
+                  项目<small aria-hidden="true">{data.projects.length}</small>
+                  {projectsFolded ? <ChevronRight /> : <ChevronDown />}
                 </button>
-                {data.canBrowse && (data.projects.length > 0 || projectsFolded) && (
-                  <button className="icon" aria-label="打开文件夹" title="打开文件夹" onClick={chooseFolder}>
-                    <FolderOpen />
-                  </button>
-                )}
               </div>
-              {!projectsFolded && (
-                <>
-                  {!data.projects.length && item(<FolderOpen />, '打开文件夹', chooseFolder, false)}
-                  {data.projects.map((p) => (
-                    <ProjectGroup
-                      key={p.id}
-                      project={p}
-                      items={threads.filter((t) => t.projectId === p.id)}
-                      render={historyRow}
-                      active={project?.id === p.id && !thread?.archived}
-                      selectedId={thread?.id}
-                      newChat={newProjectChat}
-                    />
-                  ))}
-                </>
-              )}
+              {!projectsFolded &&
+                data.projects.map((p) => (
+                  <ProjectGroup
+                    key={p.id}
+                    project={p}
+                    items={threads.filter((t) => t.projectId === p.id)}
+                    render={historyRow}
+                    active={project?.id === p.id && !thread?.archived}
+                    selectedId={thread?.id}
+                    newChat={newProjectChat}
+                  />
+                ))}
             </section>
           )}
           {(host || (data.user.role === 'mobile' && recent.length > 0)) && (
             <section className="recentThreads" aria-label="最近会话">
               <div className="label split">
                 <button className="sectionToggle" onClick={() => setFold(!fold)} aria-expanded={!fold}>
-                  最近{fold ? <ChevronRight /> : <ChevronDown />}
+                  最近<small aria-hidden="true">{recent.length}</small>
+                  {fold ? <ChevronRight /> : <ChevronDown />}
                 </button>
                 {host && (
                   <button className="icon" aria-label="开始新会话" title="新建项目外会话" onClick={create}>
@@ -1098,10 +1124,8 @@ function Workspace({
             </Dialog>
           )}
           <div className="account">
-            <span className="person">
+            <div className="profileName">
               <UserRound />
-            </span>
-            <div className="grow">
               <strong title={data.user.name}>{data.user.name}</strong>
             </div>
             {data.user.device && (
@@ -1119,7 +1143,7 @@ function Workspace({
             </button>
             {host && (
               <button
-                className="icon"
+                className="icon settingsButton"
                 title="设置 (Ctrl+,)"
                 aria-label="设置"
                 onClick={() => {
@@ -1138,15 +1162,17 @@ function Workspace({
           <button className="icon menuButton" aria-label="打开侧栏" onClick={() => setDrawer(true)}>
             <PanelLeft />
           </button>
-          <button
-            className="icon desktopFold"
-            aria-label="切换侧栏"
-            title="切换侧栏 (Ctrl+B)"
-            onClick={() => setCollapsed(!collapsed)}
-          >
-            {collapsed ? <PanelLeftOpen /> : <PanelLeftClose />}
-          </button>
-          {route.page === 'chat' || (!host && route.page === 'private') ? (
+          {collapsed && (
+            <button
+              className="icon desktopFold"
+              aria-label="切换侧栏"
+              title="切换侧栏 (Ctrl+B)"
+              onClick={() => setCollapsed(false)}
+            >
+              <PanelLeftOpen />
+            </button>
+          )}
+          {(route.page === 'chat' || (!host && route.page === 'private')) && (
             <button
               className="icon backList"
               onClick={showTeam ? team : () => nav('private')}
@@ -1154,8 +1180,6 @@ function Workspace({
             >
               <ChevronLeft />
             </button>
-          ) : (
-            <span className="topSeparator" />
           )}
           {mark}
           <h1>{title}</h1>

@@ -5,13 +5,14 @@ import { Handoff, ContextMeter } from './usage'
 import { ArrowRightLeft } from 'lucide-react'
 import { DevPanel, ReviewTurn } from './develop'
 import { Panel } from './panels'
+import { WelcomePattern } from './welcome-pattern'
 import { TerminalSquare, FileDiff } from 'lucide-react'
 import { Queue, BranchActions, ImportHistory, Mentions, Outline, useDraft, useQueueDraft } from './sessions'
 import { ArchiveRestore, ListPlus, CornerDownLeft } from 'lucide-react'
 import { CopyButton, ModelAnswer } from './answer'
 import { Attachments, largePaste, pastedText, readUploads } from './attachments'
 import {
-  Plus,
+  Grid2X2Plus,
   Paperclip,
   ArrowUp,
   ArrowUpRight,
@@ -757,7 +758,8 @@ export function PrivateChat({
           : quick
   return (
     <div className="chatBody">
-      <div className="chatColumn">
+      <div className={thread ? 'chatColumn' : 'chatColumn newChatHome'}>
+        {!thread && data.preferences?.illustrations !== false && <WelcomePattern />}
         {thread && (
           <Outline
             thread={thread}
@@ -802,7 +804,7 @@ export function PrivateChat({
           />
         )}
 
-        <div className={'scroll dialogue ' + (thread ? '' : 'introSpace')} ref={scroll}>
+        <div className={'scroll dialogue ' + (thread ? '' : 'introSpace talkWidth')} ref={scroll}>
           {thread ? (
             <div className="talkWidth">
               {thread.pairs.map((p, i) => (
@@ -862,9 +864,6 @@ export function PrivateChat({
             </div>
           ) : (
             <section className="startChat">
-              <div className="starterIcon">
-                <EngineIcon name={engine} />
-              </div>
               <h1>
                 {project ? (
                   <button className="projectName" title={project.dir} onClick={() => showDetails('files')}>
@@ -1050,11 +1049,11 @@ export function PrivateChat({
                   <button
                     className="icon attach"
                     aria-label="输入选项"
-                    title="输入选项"
+                    title="输入选项 · 添加文件或图片"
                     aria-expanded={menu === 'extras'}
                     onClick={() => toggle('extras')}
                   >
-                    <Plus />
+                    <Grid2X2Plus />
                   </button>
                   {menu === 'extras' && (
                     <div className="miniMenu extras">
@@ -1115,6 +1114,7 @@ export function PrivateChat({
                     </div>
                   )}
                 </div>
+                <div className="expand" />
                 <div className="popupBase">
                   <button
                     className="enginePick"
@@ -1190,7 +1190,6 @@ export function PrivateChat({
                     )}
                   </div>
                 )}
-                <div className="expand" />
                 <ContextMeter usage={job?.usage || last?.usage} />
                 {!context && (
                   <button className="noHistory" onClick={() => setContext(true)}>

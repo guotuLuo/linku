@@ -31,7 +31,7 @@ for (const px of [...sizes,180,192,512]) {
 await writeFile(web+'/BullBear.ico',Buffer.concat(chunks))
 await build({
   entryPoints:['src/app.tsx'], outfile:web+'/app.js', target:'es2022',
-  bundle:true, minify:true, jsx:'automatic', legalComments:'eof',external:['/*.woff2'],
+  bundle:true, minify:true, jsx:'automatic', legalComments:'eof',external:['/*.woff2'],loader:{'.png':'dataurl'},
   define:{'process.env.NODE_ENV':'"production"',__BULLBEAR_VERSION__:JSON.stringify(createRequire(import.meta.url)('../package.json').version)}
 })
 await build({entryPoints:['src/sw.ts'],outfile:web+'/sw.js',target:'es2022',bundle:true,minify:true})

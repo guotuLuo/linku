@@ -161,7 +161,8 @@ export function ModelPicker({
       const rect = anchor.current?.getBoundingClientRect(),
         el = popup.current
       if (!rect || !el) return
-      el.style.left = Math.max(10, Math.min(rect.left, window.innerWidth - el.offsetWidth - 10)) + 'px'
+      const left = compact ? rect.left : rect.right - el.offsetWidth
+      el.style.left = Math.max(10, Math.min(left, window.innerWidth - el.offsetWidth - 10)) + 'px'
       const up = rect.top > window.innerHeight - rect.bottom
       el.style.top = up ? 'auto' : rect.bottom + 7 + 'px'
       el.style.bottom = up ? window.innerHeight - rect.top + 7 + 'px' : 'auto'
@@ -177,7 +178,7 @@ export function ModelPicker({
       document.removeEventListener('keydown', outside)
       window.removeEventListener('resize', place)
     }
-  }, [show])
+  }, [show, compact])
   const pick = (id: string) => {
     const sameModel = row.id === value.configId && (id || row.base) === selectedId
     onChange({
