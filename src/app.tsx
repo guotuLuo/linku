@@ -66,6 +66,9 @@ import './next.css'
 import './settings.css'
 import './attachments.css'
 import './workspace.css'
+import './desk.css'
+import { Handoff } from './usage'
+import { ExportThread } from './export'
 import type { DetailsMode, InitialChat } from './chat'
 import {
   defaultPreferences,
@@ -460,6 +463,17 @@ function TicketList({ items, open }: { items: InboxTicket[]; open: Open }) {
   )
 }
 
+function excerpt(body: string, needle: string) {
+  const i = body.toLowerCase().indexOf(needle)
+  return (
+    <>
+      {i > 18 ? '…' : ''}
+      {body.slice(Math.max(0, i - 18), i)}
+      <mark>{body.slice(i, i + needle.length)}</mark>
+      {body.slice(i + needle.length, i + needle.length + 42)}
+    </>
+  )
+}
 function SearchPanel({ data, nav, close }: { data: Snapshot; nav: Nav; close: () => void }) {
   const [query, change] = useState(''),
     [index, choose] = useState(0)
@@ -472,7 +486,11 @@ function SearchPanel({ data, nav, close }: { data: Snapshot; nav: Nav; close: ()
       .map((t) => {
         const turn = needle
           ? t.pairs.findIndex(
-              (p) => p.q.toLowerCase().includes(needle) || (byTime && stamp(p.at).endsWith(needle))
+              (p) =>
+                [p.q, p.a, ...(p.steers || []), ...(p.attachments || []).map((f) => f.name)].some((s) =>
+                  s.toLowerCase().includes(needle)
+                ) ||
+                (byTime && stamp(p.at).endsWith(needle))
             )
           : -1
         return {
@@ -488,6 +506,15 @@ function SearchPanel({ data, nav, close }: { data: Snapshot; nav: Nav; close: ()
             .filter(Boolean)
             .join(' · '),
           turn,
+          match:
+            turn < 0
+              ? ''
+              : [
+                  t.pairs[turn].q,
+                  t.pairs[turn].a,
+                  ...(t.pairs[turn].steers || []),
+                  ...(t.pairs[turn].attachments || []).map((f) => f.name),
+                ].find((s) => s.toLowerCase().includes(needle)),
           icon: <EngineIcon name={t.engine} />,
         }
       }),
@@ -516,7 +543,13 @@ function SearchPanel({ data, nav, close }: { data: Snapshot; nav: Nav; close: ()
     const item = entries[i]
     if (item) {
       close()
-      nav(item.page, item.id, item.page === 'private' && item.turn >= 0 ? { turn: item.turn } : undefined)
+      nav(
+        item.page,
+        item.id,
+        item.page === 'private' && item.turn >= 0
+          ? { turn: item.turn, query: item.match ? query.trim() : undefined, key: Date.now() }
+          : undefined
+      )
     }
   }
   return (
@@ -526,7 +559,7 @@ function SearchPanel({ data, nav, close }: { data: Snapshot; nav: Nav; close: ()
           type="search"
           autoFocus
           aria-label="搜索关键词"
-          placeholder="搜索会话、提问、时间或文件夹"
+          placeholder="搜索会话、问答、代码、附件或文件夹"
           value={query}
           onChange={(e) => {
             change(e.target.value)
@@ -549,7 +582,12 @@ function SearchPanel({ data, nav, close }: { data: Snapshot; nav: Nav; close: ()
         {entries.map((e, i) => (
           <button key={e.page + e.id} className={i === index ? 'chosen' : ''} onClick={() => open(i)}>
             {e.icon}
-            <span>{e.title}</span>
+            <span>
+              {e.title}
+              {e.page === 'private' && e.match && (
+                <small className="matchExcerpt">{excerpt(e.match, needle)}</small>
+              )}
+            </span>
             <small>{e.label}</small>
           </button>
         ))}
@@ -592,6 +630,8 @@ function Workspace({
   const [loggingOut, logout] = useState(false)
   const [menu, setMenu] = useState<(MenuAnchor & { id: string }) | null>(null)
   const dismissMenu = useCallback(() => setMenu(null), [])
+  const [threadDialog, dialogFor] = useState<{ id: string; type: 'transfer' | 'export' }>()
+  const dialogThread = data.threads.find((t) => t.id === threadDialog?.id)
   const menuThread = menu && data.threads.find((t) => t.id === menu.id)
   const deleteThread = modal?.type === 'delete' && data.threads.find((t) => t.id === modal.id)
   const menuFor = (t: Thread) => (host ? (anchor: MenuAnchor) => setMenu({ ...anchor, id: t.id }) : undefined)
@@ -1266,9 +1306,25 @@ function Workspace({
         )}
       </main>
       {modal?.type === 'search' && <SearchPanel {...{ data, nav, close }} />}
+      {host && dialogThread && threadDialog?.type === 'export' && (
+        <ExportThread thread={dialogThread} close={() => dialogFor(undefined)} />
+      )}
+      {host && dialogThread && threadDialog?.type === 'transfer' && (
+        <Handoff
+          data={data}
+          perform={perform}
+          thread={dialogThread}
+          mode="project"
+          index={dialogThread.pairs.map((t) => t.status).lastIndexOf('done')}
+          close={() => dialogFor(undefined)}
+          open={(id) => nav('private', id)}
+        />
+      )}
       {host && menu && menuThread && (
         <ThreadMenu
           anchor={menu}
+          transfer={() => dialogFor({ id: menuThread.id, type: 'transfer' })}
+          download={() => dialogFor({ id: menuThread.id, type: 'export' })}
           thread={menuThread}
           primary={menuThread.id === thread?.id}
           secondary={menuThread.id === side?.id}

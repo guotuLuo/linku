@@ -1,6 +1,18 @@
 import { useLayoutEffect, useRef } from 'react'
 import { createPortal } from 'react-dom'
-import { Archive, ArchiveRestore, Columns2, PanelRight, Pencil, Pin, PinOff, Trash2, X } from 'lucide-react'
+import {
+  Download,
+  FolderSymlink,
+  Archive,
+  ArchiveRestore,
+  Columns2,
+  PanelRight,
+  Pencil,
+  Pin,
+  PinOff,
+  Trash2,
+  X,
+} from 'lucide-react'
 import type { Thread, Perform } from '../shared/contracts'
 
 export interface MenuAnchor {
@@ -18,6 +30,8 @@ interface MenuProps {
   perform: Perform
   openSplit: () => void
   closeSplit: () => void
+  transfer: () => void
+  download: () => void
   details: () => void
   remove: () => void
   dismiss: () => void
@@ -33,6 +47,8 @@ export function ThreadMenu({
   openSplit,
   closeSplit,
   details,
+  transfer,
+  download,
   remove,
   dismiss,
 }: MenuProps) {
@@ -118,6 +134,13 @@ export function ThreadMenu({
       {!secondary && !thread.archived && item(<Columns2 />, primary ? '分屏查看' : '在右侧打开', openSplit)}
       {split && (primary || secondary) && item(<X />, '关闭分屏', closeSplit)}
       {item(<PanelRight />, '会话详情', details)}
+      {item(
+        <FolderSymlink />,
+        thread.projectId ? '转为普通会话' : '转为项目会话',
+        transfer,
+        !thread.pairs.some((p) => p.status === 'done')
+      )}
+      {item(<Download />, '导出会话', download, !thread.pairs.length)}
       <div role="separator" />
       {item(<Pencil />, '重命名', anchor.rename, false, 'F2')}
       {item(thread.pinned ? <PinOff /> : <Pin />, thread.pinned ? '取消置顶' : '置顶会话', () =>

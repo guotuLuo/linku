@@ -1048,7 +1048,7 @@ async function windowsApp(exe){
 async function testFolderLayout(exe){
   const probe=path.join(root,'PickerBounds.exe')
   execFileSync(path.join(process.env.SystemRoot,'Microsoft.NET/Framework64/v4.0.30319/csc.exe'),
-    ['/nologo','/target:exe','/platform:x64','/out:'+probe,'/r:System.Windows.Forms.dll','/r:System.Drawing.dll',
+    ['/nologo','/codepage:65001','/target:exe','/platform:x64','/out:'+probe,'/r:System.Windows.Forms.dll','/r:System.Drawing.dll',
     path.resolve('tests/PickerBounds.cs')],{windowsHide:true,stdio:'inherit'})
   const app=await windowsApp(exe)
   try{
@@ -1278,6 +1278,46 @@ async function codexLoopback(exe){
       page.setDefaultTimeout(6000)
       await page.locator('.startChat h1').getByText('codex-test').waitFor()
       await click('开始新会话')
+      if(process.argv.includes('--native-compact')){
+        const input=page.getByLabel('输入问题')
+        await input.fill('本地续接示例')
+        await click('发送')
+        await page.locator('.prose').filter({hasText:'BullBear Codex reply 1'}).waitFor({timeout:20000})
+        await click('上下文与能力')
+        await click('压缩上下文')
+        const response=page.waitForResponse(r=>r.url().endsWith('/api/compact'),{timeout:40000})
+        await click('确认压缩')
+        const result=await response
+        assert.ok(result.ok(),await result.text())
+        await page.locator('dialog').waitFor({state:'hidden'})
+        await click('上下文与能力')
+        await ui(page).shown('已压缩')
+        await page.keyboard.press('Escape')
+        await input.fill('压缩后继续')
+        await click('发送')
+        await page.locator('.exchange').nth(1).locator('.prose').waitFor({timeout:24000})
+        assert.equal(await page.locator('.exchange').count(),2)
+        console.log('Packaged native Codex compact and follow-up OK, original transcript retained')
+        if(process.argv.includes('--export-dialog')){
+          const probe=path.join(root,'PickerBounds.exe')
+          execFileSync(path.join(process.env.SystemRoot,'Microsoft.NET/Framework64/v4.0.30319/csc.exe'),
+            ['/nologo','/codepage:65001','/target:exe','/platform:x64','/out:'+probe,'/r:System.Windows.Forms.dll','/r:System.Drawing.dll',
+            path.resolve('tests/PickerBounds.cs')],{windowsHide:true,stdio:'inherit'})
+          for(const kind of ['Markdown','PDF','PNG 长图']){
+            await threadAction(page,'导出会话')
+            console.log('Testing native Save As for',kind)
+            await click(kind)
+            execFileSync(probe,[String(app.pid),'export'],{windowsHide:true,stdio:'inherit',timeout:9000})
+            await page.locator('dialog').waitFor({state:'hidden'})
+            const ext={'Markdown':'md','PDF':'pdf','PNG 长图':'png'}[kind]
+            const bytes=fs.readFileSync(path.join(root,'fixture.'+ext))
+            if(ext==='md')assert.match(bytes.toString(),/BullBear Codex reply 1/)
+            else assert.ok(ext==='pdf'?bytes.toString('ascii',0,4)==='%PDF':bytes.readUInt32BE()===0x89504e47)
+          }
+          console.log('Packaged export: native Save As files verified')
+        }
+        return
+      }
       if(process.argv.includes('--attachments')){
         try{
           await checkAttachments(page)
@@ -1511,6 +1551,7 @@ async function dshLoopback(exe){
   const withImages=process.argv.includes('--attachments')
   const imageCounts=[]
   const received=[],shellOffered=[],toolReplies=[]
+  let resumedChat=false
   const actions={
     3:['write',{file_path:'check.ts',content:'export const active = true\n'}],
     5:['pwsh',{description:'List the test folder',command:'Get-ChildItem -Force | Select-Object Mode,Length,LastWriteTime,Name | Format-Table -AutoSize'}],
@@ -1529,6 +1570,7 @@ async function dshLoopback(exe){
       const parts=messages.flatMap(m=>Array.isArray(m.content)?m.content:[])
       imageCounts.push(parts.filter(p=>p.type==='image_url'&&p.image_url?.url?.startsWith('data:image/png;base64,iVBOR')).length)
     }
+    if(received.length===1)resumedChat=messages.some(m=>m.role==='assistant'&&JSON.stringify(m.content).includes('Local DSH reply lab-alt'))
     received.push(model)
     if(received.length===11)await new Promise(resolve=>setTimeout(resolve,3200))
     shellOffered.push(!!tools?.some(t=>t.function.name==='pwsh'))
@@ -1569,6 +1611,7 @@ async function dshLoopback(exe){
     const repository=path.join(outside||root,'demo-repository')
     await testDesktop(exe,true,repository)
     assert.deepEqual(received,['lab-alt',...Array(12).fill('lab-base')])
+    assert.ok(resumedChat,'missing previous native DSH response')
     if(withImages){
       assert.deepEqual(imageCounts.slice(0,7),[0,1,1,1,1,1,2])
       console.log('Packaged DSH: standalone PNG, project image, headless follow-up and second image in the same session OK')
@@ -2314,6 +2357,178 @@ async function addDshImage(page){
   await page.locator('.inputPanel input[type=file]').setInputFiles('build/host/web/icon-180.png')
   await page.locator('.draftList .fileThumb img').waitFor()
 }
+async function deskUI(){
+  const project=path.join(root,'demo')
+  fs.mkdirSync(project)
+  const target=path.join(project,'sample.ts')
+  const initial=Array.from({length:32},(_,i)=>'export const n'+i+' = '+i).join('\r\n')+'\r\n'
+  fs.writeFileSync(target,initial)
+  const sent=[]
+  let finish
+  const wait=new Promise(r=>finish=r)
+  const srv=await start({dir:path.join(root,'desk'),environment:{},installed:{Codex:true,OpenCode:true,DSH:true},chooseDirectory:async()=>project,
+    runner:async(_,engine,input,signal,opt)=>{
+      sent.push(input)
+      opt.progress({window:{occupied:100,context:1000}})
+      if(opt.write){
+        fs.writeFileSync(target,fs.readFileSync(target,'utf8').replace(' = 1\r',' = 120\r').replace(' = 31\r',' = 3120\r'))
+        opt.progress({tool:{id:'1',label:'写入示例',detail:'sample.ts',status:'done'}})
+        await wait
+      }
+      return '检索样例 '+sent.length+'\n\n检索样例 '+sent.length+' 的正文。\n\n\x60\x60\x60ts\nconst markerValue = 21\n\x60\x60\x60'
+    }})
+  const browser=await chromium.launch({executablePath:process.env.CHROME_PATH||'C:/Program Files/Google/Chrome/Application/chrome.exe',headless:true,chromiumSandbox:true})
+  const page=await browser.newPage({viewport:{width:1320,height:810}})
+  page.setDefaultTimeout(5800)
+  const errors=[]
+  page.on('pageerror',e=>errors.push(e.message))
+  const {click,shot,shown}=ui(page)
+  const question=page.getByLabel('输入问题')
+  const esc=()=>page.keyboard.press('Escape')
+  async function menu(item){await click('输入选项');await click(item)}
+  try{
+    await page.goto(srv.url)
+    await menu('常用提示词')
+    await page.getByPlaceholder('指令名').fill('示例')
+    await page.getByPlaceholder('提示词内容').fill('阅读所选文档')
+    await click('保存提示词')
+    await page.locator('.noteList strong').waitFor()
+    await esc()
+    await question.fill('/示')
+    await question.press('Enter')
+    assert.equal(await question.inputValue(),'阅读所选文档')
+    const {zipSync,strToU8}=require('fflate')
+    const office=(name,obj)=>({name,mimeType:'application/zip',buffer:Buffer.from(zipSync(Object.fromEntries(Object.entries(obj).map(([k,v])=>[k,strToU8(v)]))))})
+    const word=office('intro.docx',{'word/document.xml':'<document><p><t>WORD_FIXTURE</t></p></document>'})
+    const table=office('prices.xlsx',{'xl/workbook.xml':'<workbook xmlns:r="test"><sheet name="测试" r:id="r1"/></workbook>',
+      'xl/_rels/workbook.xml.rels':'<Relationships><Relationship Id="r1" Target="worksheets/sheet1.xml"/></Relationships>',
+      'xl/worksheets/sheet1.xml':'<worksheet><row r="7"><c r="A7"><v>123456</v></c></row><row hidden="1"><c><v>888888</v></c></row></worksheet>'})
+    const stream='BT /F1 12 Tf 30 90 Td (PDF_FIXTURE) Tj ET'
+    let pdf='%PDF-1.4\n'
+    const offsets=[]
+    for(const object of ['/Type /Catalog /Pages 2 0 R','/Type /Pages /Count 1 /Kids [3 0 R]',
+      '/Type /Page /Parent 2 0 R /MediaBox [0 0 150 150] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >>',
+      '/Length '+stream.length+' >>\nstream\n'+stream+'\nendstream','/Type /Font /Subtype /Type1 /BaseFont /Helvetica']){
+      offsets.push(pdf.length)
+      pdf+=offsets.length+' 0 obj\n<< '+object+(offsets.length===4?'':' >>')+'\nendobj\n'
+    }
+    const startXref=pdf.length
+    pdf+='xref\n0 6\n0000000000 65535 f \n'+offsets.map(x=>String(x).padStart(10,'0')+' 00000 n \n').join('')+'trailer\n<< /Root 1 0 R /Size 6 >>\nstartxref\n'+startXref+'\n%%EOF\n'
+    const [picker]=await Promise.all([page.waitForEvent('filechooser'),menu('添加文件或图片')])
+    await picker.setFiles([word,table,{name:'note.pdf',buffer:Buffer.from(pdf),mimeType:'application/pdf'}])
+    await page.locator('.partRow').nth(2).waitFor()
+    await page.locator('.partRow summary').last().click()
+    await shown('PDF_FIXTURE')
+    await shot('desk-document')
+    await click('添加所选')
+    await click('发送')
+    await shown('检索样例 1')
+    assert.match(sent[0],/WORD_FIXTURE/)
+    assert.match(sent[0],/A7 123456/)
+    assert.match(sent[0],/PDF_FIXTURE/)
+    assert.doesNotMatch(sent[0],/888888/)
+    await page.keyboard.press('Control+f')
+    const find=page.getByLabel('在会话中查找')
+    await find.fill('检索样例')
+    await shown('1/2')
+    await find.press('Enter')
+    await shown('2/2')
+    await shot('desk-search')
+    await esc()
+    await page.locator('.prose p').first().evaluate(p=>{
+      const r=new Range()
+      r.selectNodeContents(p)
+      const s=getSelection()
+      s.removeAllRanges()
+      s.addRange(r)
+      p.dispatchEvent(new MouseEvent('mouseup',{bubbles:true}))
+    })
+    await click('引用')
+    assert.match(await question.inputValue(),/> 检索样例 1/)
+    await question.fill('')
+    await click('编辑提问')
+    await page.locator('.composeEdit').fill('修改问题')
+    await click('发送新版本')
+    await shown('检索样例 2')
+    assert.match(sent[1],/PDF_FIXTURE/)
+    assert.doesNotMatch(sent[1],/检索样例 1/)
+    await click('上个版本')
+    await shown('检索样例 1')
+    await click('下个版本')
+    await shown('检索样例 2')
+    await page.keyboard.press('Control+k')
+    const search=page.getByLabel('搜索关键词')
+    await search.fill('markerValue')
+    await page.locator('.matchExcerpt').first().waitFor()
+    await search.fill('intro.docx')
+    await page.locator('.matchExcerpt').first().filter({hasText:'intro.docx'}).waitFor()
+    await search.press('Enter')
+    await page.locator('.findTurns small').filter({hasText:'1/1'}).waitFor()
+    await click('关闭查找')
+    for(const format of ['Markdown','PDF','PNG 长图']){
+      await threadAction(page,'导出会话')
+      const [download]=await Promise.all([page.waitForEvent('download'),click(format)])
+      const bytes=fs.readFileSync(await download.path())
+      if(format==='Markdown')assert.match(bytes.toString(),/检索样例 2/)
+      else assert.ok(format==='PDF'?bytes.toString('ascii',0,4)==='%PDF':bytes.readUInt32BE()===0x89504e47)
+    }
+    await click('上下文与能力')
+    await shot('desk-context')
+    await esc()
+    await threadAction(page,'转为项目会话')
+    await page.locator('dialog').getByRole('button',{name:'选择文件夹'}).click()
+    await click('提取摘要')
+    await click('创建会话草稿')
+    await page.waitForFunction(()=>document.querySelector('textarea[aria-label="输入问题"]')?.value.includes('会话摘要'))
+    assert.match(await question.inputValue(),/会话摘要/)
+    assert.equal(sent.length,2)
+    await question.fill('')
+    if(!await page.locator('.projectFiles').count())await click('项目文件')
+    await page.locator('.fileEntry').getByText('sample.ts').click()
+    await page.locator('.sourcePreview .hljs-keyword').first().waitFor()
+    await page.getByLabel('第 1 行',{exact:true}).click()
+    await page.getByLabel('第 3 行',{exact:true}).click({modifiers:['Shift']})
+    await shot('desk-code')
+    await click('引用 L1–3')
+    assert.match(await question.inputValue(),/@sample.ts#L1-L3[\s\S]+n2 = 2/)
+    await click('编辑文件')
+    await page.getByLabel('编辑代码').fill(initial.replace('n0 = 0','n0 = 42'))
+    await shot('desk-editor')
+    await page.getByLabel('编辑代码').press('Control+s')
+    await page.locator('.fileEdit').waitFor({state:'hidden'})
+    assert.equal(fs.readFileSync(target,'utf8'),initial.replace('n0 = 0','n0 = 42'))
+    await menu('项目记忆')
+    await page.locator('.composeEdit').fill('项目约定：保留 CRLF')
+    await click('保存并启用')
+    await page.locator('dialog .noteList .entryText').filter({hasText:'保留 CRLF'}).waitFor()
+    await esc()
+    await question.fill('测试变更')
+    await click('编码')
+    await click('发送')
+    await click('允许本轮编辑')
+    await menu('任务执行')
+    await page.locator('.taskInspect .patch').waitFor()
+    assert.match(sent[2],/保留 CRLF/)
+    await shot('desk-live')
+    finish()
+    await click('审阅本轮变更')
+    await page.locator('dialog .patch:not([open]) summary').first().click({timeout:600}).catch(()=>{})
+    await page.locator('.blockButtons').nth(1).waitFor()
+    await shot('desk-review')
+    await click('接受')
+    await shown('已接受')
+    await click('拒绝')
+    await click('确认拒绝')
+    await shown('已拒绝')
+    assert.equal(fs.readFileSync(target,'utf8'),initial.replace('n0 = 0','n0 = 42').replace(' = 1\r',' = 120\r'))
+    assert.deepEqual(errors,[])
+    console.log('Desk: document selection, templates, search, quote, attachments, revisions, export, handoff, memory, editor, live changes and hunk decisions OK')
+  }catch(e){
+    await shot('desk-failure')
+    console.error(errors)
+    throw e
+  }finally{finish();await browser.close();srv.close()}
+}
 async function main(){
   try{
     const version=require('../package.json').version
@@ -2330,6 +2545,7 @@ async function main(){
     }
     else if(process.argv.includes('--exe'))await testDesktop(exe)
     else if(process.argv.includes('--electron'))await testDesktop()
+    else if(process.argv.includes('--desk'))await deskUI()
     else if(process.argv.includes('--attachments'))await attachmentUI()
     else {await attachmentUI();await testUI()}
   }finally{

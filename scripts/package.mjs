@@ -52,7 +52,7 @@ for(const name of ['BullBear-Web.cmd','BullBear-Desktop.cmd']){
 for (const face of ['inter','noto-sans-sc']) {
   await fs.copyFile('node_modules/@fontsource-variable/'+face+'/LICENSE',join(dest,'LICENSE-'+face+'.txt'))
 }
-for (const name of ['react','react-dom','scheduler','qrcode','lucide-react','dijkstrajs','pngjs','encode-utf8','markdown-it','linkify-it','entities','mdurl','punycode.js','uc.micro','smol-toml','jsonc-parser','yaml','jose','diff','web-push','asn1.js','bn.js','inherits','minimalistic-assert','safer-buffer','http_ece','https-proxy-agent','agent-base','debug','ms','jws','jwa','buffer-equal-constant-time','ecdsa-sig-formatter','safe-buffer','minimist']) {
+for (const name of ['fflate','pdfjs-dist','highlight.js','react','react-dom','scheduler','qrcode','lucide-react','dijkstrajs','pngjs','encode-utf8','markdown-it','linkify-it','entities','mdurl','punycode.js','uc.micro','smol-toml','jsonc-parser','yaml','jose','diff','web-push','asn1.js','bn.js','inherits','minimalistic-assert','safer-buffer','http_ece','https-proxy-agent','agent-base','debug','ms','jws','jwa','buffer-equal-constant-time','ecdsa-sig-formatter','safe-buffer','minimist']) {
   const dir='node_modules/'+name
   const file=(await fs.readdir(dir).catch(()=>[])).find(f=>/^licen[sc]e/i.test(f))
   if(file) await fs.copyFile(join(dir,file),join(dest,'LICENSE-'+name+'.txt'))

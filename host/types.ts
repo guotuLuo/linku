@@ -36,6 +36,7 @@ export interface StoredDevice extends Device {
   user: string
 }
 export interface Workspace {
+  snippets?: import('../shared/contracts').Snippet[]
   version: 1
   preferences?: Preferences
   seq: number
@@ -88,10 +89,12 @@ export interface SessionOptions {
   store: string
   existing?: CodexSession
   linkOnly?: boolean
+  compact?: boolean
   title: string
   bind: (session: CodexSession) => void
 }
 export interface HarnessSession {
+  chatOnly?: boolean
   store: string
   threadId: string
   instructions: string
@@ -100,6 +103,7 @@ export interface HarnessSession {
 }
 export interface RunOptions {
   dshSession?: HarnessSession
+  openSession?: Pick<HarnessSession, 'store' | 'existing' | 'bind'>
   images?: string[]
   registerSteer?: (send: (message: string) => Promise<void>) => void
   session?: SessionOptions

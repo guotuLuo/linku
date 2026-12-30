@@ -347,6 +347,10 @@ function projectTurn(
           finish(projectId ? null : '当前 Codex 未能关联项目，请检查本机版本和项目状态。')
           return
         }
+        if (session?.compact) {
+          call(3, 'thread/compact/start', { threadId })
+          return
+        }
         progress({ phase: 'thinking', actualModel: r?.model })
         call(3, 'turn/start', {
           threadId,
@@ -358,6 +362,7 @@ function projectTurn(
           ...(effort !== 'default' ? { effort } : {}),
         })
       } else if (msg.id === 3) {
+        if (session?.compact) return
         turnId = r?.turn?.id
         if (turnId && threadId)
           registerSteer?.(
@@ -456,6 +461,10 @@ function projectTurn(
         }
       }
       if (msg.method === 'turn/completed') {
+        if (session?.compact) {
+          finish(p.turn?.status === 'completed' ? null : 'Codex 未完成上下文压缩。')
+          return
+        }
         const text = (answer || partial).trim()
         if (p.turn?.status === 'completed' && text) finish(null, text)
         else finish(p.turn?.status === 'interrupted' ? '已停止' : errorFor(p.turn?.error))

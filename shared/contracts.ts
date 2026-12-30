@@ -84,7 +84,10 @@ export interface Invite {
   expires: number
   local: boolean
 }
+export type Memory = { text: string; engine: Engine; configId: string; enabled: boolean }
+export type Snippet = { name: string; text: string }
 export interface Project {
+  memories?: Memory[]
   id: string
   name: string
   dir: string
@@ -92,7 +95,7 @@ export interface Project {
 }
 export type ProjectContent =
   | { type: 'directory'; entries: { name: string; folder: boolean }[]; truncated: boolean }
-  | { type: 'file'; text: string; truncated: boolean }
+  | { type: 'file'; text: string; truncated: boolean; revision?: string }
 export type Account = Pick<Project, 'id' | 'name'>
 export interface ModelChoice {
   configId: string
@@ -102,6 +105,8 @@ export interface ModelChoice {
   base?: string
 }
 export interface ModelInfo {
+  image?: boolean
+  window?: number
   id: string
   efforts?: string[]
   defaultEffort?: Effort
@@ -259,11 +264,19 @@ export interface Activity {
   actualModel?: string
   attempt?: number
   max?: number
+  window?: { context: number; occupied: number }
   usage?: Usage
+  compacting?: boolean
   partial?: string
   approval?: Approval & { requestId: string }
 }
+export type Decision = 'accept' | 'reject'
 export interface Turn {
+  decisions?: { file: string; hunk: number; action: Decision }[]
+  window?: { context: number; occupied: number }
+  memoryCount?: number
+  initialContext?: string
+  compacted?: boolean
   steers?: string[]
   review?: { id: string; count: number; partial: boolean; restored?: string[] }
   plan?: boolean
@@ -311,6 +324,8 @@ export interface Thread {
   configId?: string
   codexSession?: CodexSession
   dshSession?: NativeSession
+  openSession?: NativeSession
+  revisionOf?: { root: string; index: number }
   dshPowerShell?: boolean
   queue?: Pending[]
   paused?: 'permission' | 'restart' | 'stopped' | 'failed' | 'blocked' | 'unconfirmed'
@@ -321,6 +336,7 @@ export interface Thread {
   privateLocal?: boolean
 }
 export interface ChangedFile {
+  parts?: { lines: string[]; decision?: Decision }[]
   name: string
   state: string
   plus: number
@@ -329,6 +345,7 @@ export interface ChangedFile {
   note?: string
 }
 export interface ChangeSet {
+  partial?: boolean
   branch: string
   files: ChangedFile[]
   total: number
@@ -342,6 +359,7 @@ export interface AuditRow {
   target?: string
 }
 export interface Snapshot {
+  snippets?: Snippet[]
   preferences?: Preferences
   remote?: {
     name: string
@@ -417,14 +435,31 @@ export interface Api {
   respond: Endpoint<ById & { revision: number; hold?: boolean; reply?: string }>
   catalog: Endpoint<{ engine: Engine; refresh?: boolean }, { rows: ModelRow[] }>
   diagnose: Endpoint<Empty, { name: Engine; version: string; profiles: number; models: number }[]>
-  handoff: Endpoint<ById & Selection & { text: string; confirm: boolean }, ById>
+  handoff: Endpoint<ById & Selection & { text: string; projectId?: string; confirm: boolean }, ById>
+  snippets: Endpoint<{ items: Snippet[] }>
+  memories: Endpoint<{ projectId: string; items: Memory[] }>
+  compact: Endpoint<ById & { sessionId: string }>
+  revise: Endpoint<ById & { index: number; previousAt: number; text: string }, ById>
+  'save-file': Endpoint<
+    { projectId: string; relative: string; revision: string; text: string },
+    ProjectContent
+  >
+  'live-review': Endpoint<ById, ChangeSet>
   subscription: Endpoint<{ configId: string }, ModelRow>
   'add-account': Endpoint<{ name: string }, DirectoryResult>
   'remove-account': Endpoint<ById>
   'add-project': Endpoint<Empty, DirectoryResult>
   'select-project': Endpoint<{ projectId: string }>
   'project-files': Endpoint<{ projectId: string; relative: string }, ProjectContent>
-  review: Endpoint<ById & { index: number; restore?: string[]; confirm?: string }, ChangeSet>
+  review: Endpoint<
+    ById & {
+      index: number
+      restore?: string[]
+      confirm?: string
+      decision?: { file: string; hunk: number; action: Decision }
+    },
+    ChangeSet
+  >
   git: Endpoint<
     {
       projectId: string

@@ -10,13 +10,13 @@ import {
   type ModelRow,
   type Result,
   type Perform,
-  type Usage,
 } from '../shared/contracts'
 
 export function Handoff({
   data,
   thread,
   index,
+  mode = 'agent',
   open,
   close,
   perform,
@@ -25,13 +25,40 @@ export function Handoff({
   data: Snapshot
   thread: Thread
   index: number
+  mode?: 'agent' | 'summary' | 'project'
   open: (id: string) => void
   close: () => void
 }) {
-  const targets = data.engines.filter((e) => e.found && e.name !== thread.engine)
-  const [to, choose] = useState(targets[0]?.name),
-    [choice, model] = useState(defaults(to))
-  const [included, include] = useState([index]),
+  const targets = data.engines
+    .filter((e) => e.found)
+    .sort((a, b) => Number(a.name === thread.engine) - Number(b.name === thread.engine))
+  const original = thread.pairs.at(-1)
+  const [to, choose] = useState(mode === 'agent' ? targets[0]?.name : thread.engine)
+  const [choice, model] = useState(
+    to === thread.engine
+      ? {
+          configId: thread.configId || 'default',
+          model: original?.model || '',
+          base: original?.baseModel,
+          serviceTier: original?.serviceTier,
+        }
+      : defaults(to)
+  )
+  const [destination, place] = useState(
+    mode === 'summary'
+      ? thread.projectId || ''
+      : mode === 'project' && !thread.projectId
+        ? data.projects[0]?.id || ''
+        : ''
+  )
+  const [included, include] = useState(
+      mode === 'summary'
+        ? thread.pairs
+            .map((p, i) => (p.status === 'done' && p.context !== false ? i : -1))
+            .filter((i) => i >= 0)
+            .slice(-8)
+        : [index]
+    ),
     [error, fail] = useState(''),
     [pending, wait] = useState(false)
   const turns = thread.pairs.slice(0, index + 1)
@@ -40,10 +67,40 @@ export function Handoff({
       .map((p, i) => (ids.includes(i) ? '问题：' + p.q + '\n回复：' + p.a : ''))
       .filter(Boolean)
       .join('\n\n')
-  const [value, edit] = useState(() => build([index])),
+  const summarize = (ids: number[]) => {
+    const limit = Math.max(80, Math.floor(3300 / Math.max(1, ids.length)))
+    return (
+      '会话摘要 · ' +
+      thread.title +
+      '\n' +
+      ids
+        .map((i) => {
+          const p = turns[i]
+          const body = p.a.replace(/\x60{3}[\s\S]*?\x60{3}/g, '[代码]').trim()
+          const content =
+            body.length <= limit
+              ? body
+              : body.slice(0, Math.floor(limit / 2)) + ' … ' + body.slice(-Math.floor(limit / 2))
+          return '· ' + p.q.slice(0, 65) + '\n' + content
+        })
+        .join('\n\n')
+    )
+  }
+  const [value, edit] = useState(() => (mode === 'summary' ? summarize(included) : build(included))),
     [edited, mark] = useState(false)
   return (
-    <Dialog title="交给其他 Agent" close={close}>
+    <Dialog
+      title={
+        mode === 'summary'
+          ? '摘要续聊'
+          : mode === 'project'
+            ? thread.projectId
+              ? '转为普通会话'
+              : '转为项目会话'
+            : '交给其他 Agent'
+      }
+      close={close}
+    >
       <section className="fields">
         <div className="inline choices">
           {targets.map((e) => (
@@ -63,6 +120,32 @@ export function Handoff({
           )}
         </div>
         {!to && <small>请先连接其他引擎</small>}
+        <div className="inline">
+          <select
+            className="dest"
+            aria-label="目标项目"
+            value={destination}
+            onChange={(e) => place(e.target.value)}
+          >
+            <option value="">普通会话</option>
+            {data.projects.map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.name}
+              </option>
+            ))}
+          </select>
+          {data.canBrowse && (
+            <button
+              disabled={pending}
+              onClick={async () => {
+                const result = await perform('add-project', {})
+                if (result?.id) place(result.id)
+              }}
+            >
+              选择文件夹
+            </button>
+          )}
+        </div>
         <details>
           <summary>选取历史 · {included.length} 轮</summary>
           <div className="pickList">
@@ -86,6 +169,89 @@ export function Handoff({
             )}
           </div>
         </details>
+        <div className="inline transferParts">
+          <button
+            disabled={!included.length}
+            onClick={() => {
+              mark(false)
+              edit(summarize(included))
+            }}
+          >
+            提取摘要
+          </button>
+          <button
+            onClick={() => {
+              mark(false)
+              edit(build(included))
+            }}
+          >
+            恢复原文
+          </button>
+          {turns.some((p) => p.plan) && (
+            <button
+              onClick={() => {
+                mark(true)
+                edit(value + '\n计划\n' + turns.filter((p) => p.plan).at(-1)?.a)
+              }}
+            >
+              附加计划
+            </button>
+          )}
+          {turns[index]?.review && (
+            <button
+              disabled={pending}
+              onClick={async () => {
+                const diff = await perform('review', { id: thread.id, index })
+                if (diff) {
+                  mark(true)
+                  edit(
+                    (v) =>
+                      v +
+                      '\n变更摘录\n' +
+                      diff.files
+                        .map(
+                          (f) =>
+                            f.name +
+                            ' +' +
+                            f.plus +
+                            ' −' +
+                            f.minus +
+                            '\n' +
+                            f.lines
+                              .filter((l) => /^[+-]/.test(l))
+                              .slice(0, 15)
+                              .join('\n')
+                        )
+                        .join('\n')
+                        .slice(0, 2800)
+                  )
+                }
+              }}
+            >
+              附加变更
+            </button>
+          )}
+          {turns[index]?.tools?.length ? (
+            <button
+              onClick={() => {
+                mark(true)
+                edit(
+                  value +
+                    '\n执行记录\n' +
+                    turns[index].tools
+                      ?.map((t) =>
+                        [t.label, t.detail, t.status, t.exit != null ? '退出码 ' + t.exit : '', t.reason]
+                          .filter(Boolean)
+                          .join(' ')
+                      )
+                      .join('\n')
+                )
+              }}
+            >
+              附加执行结果
+            </button>
+          ) : null}
+        </div>
         <label className="field">
           接力草稿 · {value.length}/4000
           <textarea
@@ -97,51 +263,90 @@ export function Handoff({
             }}
           />
         </label>
-        <small>仅复制预览中的文字到独立会话。发送前请移除敏感信息。文件夹、附件和工具权限不会转移。</small>
+        <small>
+          只复制预览文字，摘要在本机摘取。核对目标配置并移除敏感内容后手动发送。附件、编辑权限不会转移。
+        </small>
         <Banner error={error} />
       </section>
       <footer>
         <button onClick={close}>取消</button>
         <button
           className="primary"
-          disabled={!to || !choice.configId || pending || !value.trim() || value.length > 4000}
+          disabled={
+            (mode === 'project' && !thread.projectId && !destination) ||
+            !to ||
+            !choice.configId ||
+            pending ||
+            !value.trim() ||
+            value.length > 4000
+          }
           onClick={async () => {
             wait(true)
             try {
               const res = await perform('handoff', {
                 id: thread.id,
                 engine: to,
+                projectId: destination || undefined,
                 configId: choice.configId,
                 model: choice.model,
                 serviceTier: choice.serviceTier,
                 text: value,
                 confirm: true,
               })
-              close()
-              if (res) open(res.id)
+              if (res) {
+                close()
+                open(res.id)
+              } else wait(false)
             } catch (e) {
               fail(errorMessage(e))
               wait(false)
             }
           }}
         >
-          创建接力草稿
+          {mode === 'agent' ? '创建接力草稿' : '创建会话草稿'}
         </button>
       </footer>
     </Dialog>
   )
 }
-export function ContextMeter({ usage }: { usage?: Usage }) {
-  if (!usage?.context || usage.occupied === undefined) return null
-  const percent = Math.min(100, Math.round((100 * usage.occupied) / usage.context))
+export function ContextMeter({
+  usage,
+  open,
+}: {
+  usage?: { context?: number; occupied?: number }
+  open: () => void
+}) {
+  const percent =
+    usage?.context && usage.occupied !== undefined
+      ? Math.min(100, Math.round((100 * usage.occupied) / usage.context))
+      : undefined
   return (
-    <small
-      className="meter"
-      title={'最近一次上下文 ' + usage.occupied.toLocaleString() + ' / ' + usage.context.toLocaleString()}
+    <button
+      className="icon contextGauge"
+      title={percent === undefined ? '上下文与能力' : '最近一次上下文 · ' + percent + '%'}
+      aria-label="上下文与能力"
+      onClick={open}
     >
-      <progress value={percent} max={100} />
-      {percent}%
-    </small>
+      <svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="2">
+        <circle
+          cx="10"
+          cy="10"
+          r="7"
+          opacity={percent === undefined ? 0.65 : 0.25}
+          strokeDasharray={percent === undefined ? '2.5 2' : undefined}
+        />
+        {percent !== undefined && (
+          <circle
+            cx="10"
+            cy="10"
+            r="7"
+            pathLength="100"
+            strokeDasharray={percent + ' 100'}
+            transform="rotate(-90 10 10)"
+          />
+        )}
+      </svg>
+    </button>
   )
 }
 const periods = ['日', '周', '月']

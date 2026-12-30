@@ -99,6 +99,182 @@ const sampleText = {
 }
 const sampleImage = { name: '屏幕.png', type: 'image/png', data: 'data:image/png;base64,iVBORw0KGgo=' }
 const free = 'project:free'
+
+test('OpenCode resumes only a matching host-bound session after restart and never duplicates its prompt', async (t) => {
+  const root = tmp(t)
+  const script = path.join(root, 'runner.cjs')
+  const log = path.join(root, 'events.jsonl')
+  fs.writeFileSync(
+    script,
+    [
+      "const fs=require('node:fs')",
+      'const args=process.argv.slice(2)',
+      "const prompt=fs.readFileSync(0,'utf8')",
+      'fs.appendFileSync(' + JSON.stringify(log) + ",JSON.stringify({args,prompt})+'\\n')",
+      "console.log(JSON.stringify({type:'text',sessionID:'ses_bullbearFixture',part:{text:'fixture-reply'}}))",
+    ].join('\n')
+  )
+  const { run } = require('../build/host/agents.js')
+  const { own, restart } = await fixture(t, (_, name, input, signal, options) =>
+    run({ exe: process.execPath, prefix: [script] }, name, input, signal, options)
+  )
+  const ask = { engine: 'OpenCode', question: 'first fixture', openSession: { id: 'ses_foreign' } }
+  const { id } = await own('private', ask)
+  const done = async () =>
+    until(async () => {
+      const thread = await getThread(own, id)
+      if (thread.pairs.at(-1).status !== 'busy') {
+        assert.equal(thread.pairs.at(-1).a, 'fixture-reply')
+        return thread
+      }
+    })
+  assert.equal((await done()).openSession.id, 'ses_bullbearFixture')
+  await restart()
+  await own('private', { ...ask, id, question: 'second fixture' })
+  await done()
+  await own('private', { ...ask, id, question: 'single fixture', context: false })
+  await done()
+  const calls = fs
+    .readFileSync(log, 'utf8')
+    .trim()
+    .split('\n')
+    .map((v) => JSON.parse(v))
+  assert.ok(!calls[0].args.includes('--session'))
+  assert.equal(calls[1].args[calls[1].args.indexOf('--session') + 1], 'ses_bullbearFixture')
+  assert.doesNotMatch(calls[1].prompt, /fixture-reply|first fixture/)
+  assert.ok(!calls[2].args.includes('--session'))
+})
+
+test('Codex compact is owner-only, uses the existing session, and leaves transcript intact', async (t) => {
+  const requests = []
+  const { own, pair } = await fixture(t, async (_, name, input, signal, { session: s }) => {
+    requests.push({ input, id: s?.existing?.id, compact: s?.compact })
+    if (!s?.existing) s.bind({ id: 'native-fixture', scope: 'config', storage: 'local' })
+    return s.compact ? '' : '原回答'
+  })
+  const { id } = await own('private', plain)
+  await until(async () => (await getThread(own, id)).pairs[0].status === 'done')
+  const req = { id, sessionId: 'native-fixture' }
+  const mobile = await pair('mobile', '客户端')
+  await assert.rejects(mobile('compact', req), /403/)
+  await assert.rejects(own('compact', { ...req, sessionId: 'another' }), /409/)
+  await own('compact', req)
+  assert.equal(requests.length, 2)
+  assert.deepEqual(requests[1], { input: '', id: req.sessionId, compact: true })
+  const thread = await getThread(own, id)
+  assert.equal(thread.pairs.length, 1)
+  assert.equal(thread.pairs[0].a, '原回答')
+  assert.equal(thread.pairs[0].compacted, true)
+})
+
+test('project memory is explicit, config-bound and private. A handoff does not copy the source session or permissions', async (t) => {
+  const root = tmp(t),
+    prompts = []
+  const { own, pair, restart } = await fixture(
+    t,
+    async (_, engine, input, signal, options) => {
+      prompts.push(input)
+      if (options.session && !options.session.existing)
+        options.session.bind({ id: 'native-one', scope: 'config', storage: 'local' })
+      return '已处理'
+    },
+    { chooseDirectory: async () => root }
+  )
+  const { id: projectId } = await own('add-project')
+  const { id } = await own('private', { ...plain, projectId })
+  const done = async (id) => until(async () => (await getThread(own, id)).pairs.at(-1).status === 'done')
+  await done(id)
+  const { configId } = await getThread(own, id)
+  const note = { text: 'OWNER_CONTEXT', enabled: true, engine: 'Codex', configId }
+  const items = [
+    note,
+    { ...note, configId: 'other', text: 'OTHER_CONFIG' },
+    { ...note, enabled: false, text: 'PAUSED_CONTEXT' },
+  ]
+  await own('memories', { items, projectId })
+  await own('snippets', { items: [{ name: 'example', text: 'LOCAL_EXAMPLE' }] })
+  await restart()
+  const phone = await pair('mobile', '手机')
+  await assert.rejects(phone('memories', { projectId, items: [] }), /403/)
+  assert.doesNotMatch(JSON.stringify(await phone('state')), /OWNER_CONTEXT|LOCAL_EXAMPLE/)
+  await own('private', { ...plain, id })
+  await done(id)
+  assert.match(prompts[1], /OWNER_CONTEXT/)
+  assert.doesNotMatch(prompts[1], /PAUSED_CONTEXT|OTHER_CONFIG|LOCAL_EXAMPLE/)
+  await own('private', { ...plain, id, context: false })
+  await done(id)
+  assert.doesNotMatch(prompts[2], /OWNER_CONTEXT/)
+  const transfer = await own('handoff', { id, projectId, engine: 'DSH', confirm: true, text: '仅草稿' })
+  const draft = await getThread(own, transfer.id)
+  assert.equal(prompts.length, 3)
+  assert.equal(draft.projectId, projectId)
+  assert.equal(draft.codexSession, undefined)
+  assert.equal(draft.pairs.length, 0)
+  assert.equal((await own('state')).drafts['thread:' + draft.id], '仅草稿')
+  await assert.rejects(own('private', { engine: 'DSH', id: draft.id, write: true, question: '写入' }))
+  await own('private', { engine: 'DSH', id: draft.id, question: '查看' })
+  await done(draft.id)
+  assert.doesNotMatch(prompts[3], /OWNER_CONTEXT/)
+})
+
+test('save and hunk decisions keep BOM, line endings, independent edits and stale-file checks', async (t) => {
+  const root = tmp(t),
+    relative = 'index.ts',
+    file = path.join(root, relative)
+  const original = '\ufeff' + Array.from({ length: 54 }, (_, i) => 'line ' + i).join('\r\n')
+  fs.writeFileSync(file, original)
+  const { own, pair, restart } = await fixture(
+    t,
+    async () => {
+      fs.writeFileSync(
+        file,
+        original
+          .replace('line 1\r', 'line 1.5\r\nline 1\r')
+          .replace('line 25', 'middle')
+          .replace('line 53', 'end')
+      )
+      return 'ok'
+    },
+    { chooseDirectory: async () => root }
+  )
+  const { id: projectId } = await own('add-project')
+  const mobile = await pair('mobile', '手机')
+  const read = () => own('project-files', { projectId, relative })
+  const save = {
+    projectId,
+    relative,
+    revision: (await read()).revision,
+    text: original.slice(1).replaceAll('\r\n', '\n').replace('line 0', 'line zero'),
+  }
+  assert.ok(save.revision)
+  await assert.rejects(mobile('save-file', save), /403/)
+  const updated = await own('save-file', save)
+  assert.equal(fs.readFileSync(file, 'utf8'), original.replace('line 0', 'line zero'))
+  await assert.rejects(own('save-file', save), /409/)
+  await assert.rejects(own('save-file', { ...save, relative: '../index.ts' }))
+  const linked = path.join(root, 'linked.ts')
+  fs.linkSync(file, linked)
+  await assert.rejects(own('save-file', { ...save, revision: updated.revision }), /409/)
+  fs.unlinkSync(linked)
+  await own('save-file', { ...save, text: original, revision: updated.revision })
+  const { id } = await own('private', { ...plain, projectId, write: true, confirmWrite: projectId })
+  const { id: confirm } = await until(async () => (await getThread(own, id)).pairs[0].review)
+  const choose = (hunk, action = 'reject') =>
+    own('review', { id, index: 0, confirm, decision: { file: relative, hunk, action } })
+  await choose(1, 'accept')
+  await choose(0)
+  await assert.rejects(choose(0))
+  await restart()
+  const current = fs.readFileSync(file, 'utf8')
+  fs.appendFileSync(file, ' extra')
+  await assert.rejects(choose(2), /再次修改/)
+  assert.equal(fs.readFileSync(file, 'utf8'), current + ' extra')
+  fs.writeFileSync(file, current)
+  await choose(2)
+  assert.equal(fs.readFileSync(file, 'utf8'), original.replace('line 25', 'middle'))
+  await assert.rejects(own('review', { id, index: 0, confirm, restore: [relative] }))
+})
+
 test('attachments survive restart, reach only the selected engine and are removed with their private source', async (t) => {
   const calls = []
   const { own, pair, dir, restart } = await fixture(t, async (_, engine, prompt, signal, options) => {
@@ -113,7 +289,10 @@ test('attachments survive restart, reach only the selected engine and are remove
   assert.equal((await own('attachment', { id: fileIds[0] })).data, sampleText.data)
   assert.equal((await own('attachment', { id: fileIds[1] })).data, sampleImage.data)
   await assert.rejects(own('private', { ...plain, fileIds: [fileIds[1]] }), /409/)
-  await assert.rejects(own('private', { engine: 'DSH', question: '测试', fileIds: [...fileIds].reverse() }), /409/)
+  await assert.rejects(
+    own('private', { engine: 'DSH', question: '测试', fileIds: [...fileIds].reverse() }),
+    /409/
+  )
   assert.equal(calls.length, 0)
   const phone = await pair('mobile', 'file-check')
   assert.ok(!(await phone('state')).draftFiles)
@@ -138,57 +317,61 @@ test('attachments survive restart, reach only the selected engine and are remove
   assert.deepEqual(fs.readdirSync(path.join(dir, 'attachments')), [])
   await assert.rejects(own('attachment', { id: fileIds[0] }), /404/)
 })
-for (const engine of ['OpenCode', 'DSH']) test(engine + ' queued files follow the message through cancel, edit, automatic dispatch and retry', async (t) => {
-  const calls = []
-  const { own, dir } = await fixture(
-    t,
-    async (_, engine, prompt, signal, options) =>
-      new Promise((ok, bad) => {
-        calls.push({ ok, bad, prompt, images: options.images })
-        options.registerSteer(async () => {
-          throw Error('must not steer files')
-        })
-      })
+for (const engine of ['OpenCode', 'DSH'])
+  test(
+    engine + ' queued files follow the message through cancel, edit, automatic dispatch and retry',
+    async (t) => {
+      const calls = []
+      const { own, dir } = await fixture(
+        t,
+        async (_, engine, prompt, signal, options) =>
+          new Promise((ok, bad) => {
+            calls.push({ ok, bad, prompt, images: options.images })
+            options.registerSteer(async () => {
+              throw Error('must not steer files')
+            })
+          })
+      )
+      const { id } = await own('private', { ...plain, engine })
+      const key = 'thread:' + id
+      const queue = (action, body = {}) => own('queue', { id, action, ...body })
+      const read = () => getThread(own, id)
+      const top = async () => (await read()).queue[0]
+      await own('draft-files', { key, add: [sampleText] })
+      const [text] = (await own('state')).draftFiles[key]
+      await queue('add', { text: '排队检查', fileIds: [text.id] })
+      const row = { text: '排队检查', item: (await top()).id }
+      await assert.rejects(queue('steer', { ...row, previousAt: (await read()).pairs[0].at }), /409/)
+      await queue('begin-edit', row)
+      const editId = (await top()).edit.id
+      await own('draft-files', { key: 'queue:' + editId, remove: text.id })
+      await own('draft-files', { key: 'queue:' + editId, add: [sampleImage] })
+      await queue('cancel-edit', { ...row, editId })
+      assert.deepEqual((await top()).attachments, [text])
+      assert.equal(fs.readdirSync(path.join(dir, 'attachments')).length, 1)
+      await queue('begin-edit', row)
+      const next = (await top()).edit.id
+      await own('draft-files', { key: 'queue:' + next, add: [sampleImage] })
+      const files = (await top()).edit.attachments
+      await queue('edit', { ...row, text: '排队检查更新版', editId: next, fileIds: files.map((f) => f.id) })
+      await own('draft-files', { key, add: [{ ...sampleText, data: '留在普通草稿' }] })
+      calls[0].ok('好')
+      await until(() => calls.length === 2)
+      assert.ok(calls[1].prompt.includes(sampleText.data))
+      assert.ok(!calls[1].prompt.includes('留在普通草稿'))
+      assert.deepEqual(calls[1].images, [sampleImage.data])
+      calls[1].bad(Error('失败测试'))
+      await until(async () => (await read()).pairs[1].status === 'error')
+      const last = (await read()).pairs.at(-1)
+      await own('private', { engine, id, retry: true, previousAt: last.at })
+      assert.equal(calls[2].prompt, calls[1].prompt)
+      assert.deepEqual(calls[2].images, calls[1].images)
+      calls[2].ok('好')
+      await until(async () => (await read()).pairs.at(-1).status === 'done')
+      assert.equal((await own('state')).draftFiles[key].length, 1)
+      assert.equal((await read()).pairs.length, 2)
+    }
   )
-  const { id } = await own('private', { ...plain, engine })
-  const key = 'thread:' + id
-  const queue = (action, body = {}) => own('queue', { id, action, ...body })
-  const read = () => getThread(own, id)
-  const top = async () => (await read()).queue[0]
-  await own('draft-files', { key, add: [sampleText] })
-  const [text] = (await own('state')).draftFiles[key]
-  await queue('add', { text: '排队检查', fileIds: [text.id] })
-  const row = { text: '排队检查', item: (await top()).id }
-  await assert.rejects(queue('steer', { ...row, previousAt: (await read()).pairs[0].at }), /409/)
-  await queue('begin-edit', row)
-  const editId = (await top()).edit.id
-  await own('draft-files', { key: 'queue:' + editId, remove: text.id })
-  await own('draft-files', { key: 'queue:' + editId, add: [sampleImage] })
-  await queue('cancel-edit', { ...row, editId })
-  assert.deepEqual((await top()).attachments, [text])
-  assert.equal(fs.readdirSync(path.join(dir, 'attachments')).length, 1)
-  await queue('begin-edit', row)
-  const next = (await top()).edit.id
-  await own('draft-files', { key: 'queue:' + next, add: [sampleImage] })
-  const files = (await top()).edit.attachments
-  await queue('edit', { ...row, text: '排队检查更新版', editId: next, fileIds: files.map((f) => f.id) })
-  await own('draft-files', { key, add: [{ ...sampleText, data: '留在普通草稿' }] })
-  calls[0].ok('好')
-  await until(() => calls.length === 2)
-  assert.ok(calls[1].prompt.includes(sampleText.data))
-  assert.ok(!calls[1].prompt.includes('留在普通草稿'))
-  assert.deepEqual(calls[1].images, [sampleImage.data])
-  calls[1].bad(Error('失败测试'))
-  await until(async () => (await read()).pairs[1].status === 'error')
-  const last = (await read()).pairs.at(-1)
-  await own('private', { engine, id, retry: true, previousAt: last.at })
-  assert.equal(calls[2].prompt, calls[1].prompt)
-  assert.deepEqual(calls[2].images, calls[1].images)
-  calls[2].ok('好')
-  await until(async () => (await read()).pairs.at(-1).status === 'done')
-  assert.equal((await own('state')).draftFiles[key].length, 1)
-  assert.equal((await read()).pairs.length, 2)
-})
 test('long text reaches DSH once, missing data never produces a partial request', async (t) => {
   const inputs = []
   const { own, dir } = await fixture(t, async (_, engine, prompt) => {
@@ -1064,7 +1247,7 @@ test('Codex resolves a project by full path across pages and never creates after
   }
   assert.equal(keys[0], keys[1])
 })
-test('DSH project binding uses only the host record and skips standalone chat and one-off turns', async (t) => {
+test('DSH uses host-bound sessions in projects and chat, skipping one-off turns', async (t) => {
   const dir = tmp(t),
     calls = []
   const stored = { id: 'session-one', scope: 'private', storage: 'local' }
@@ -1090,7 +1273,8 @@ test('DSH project binding uses only the host record and skips standalone chat an
   await own('private', { ...ask, id, context: false })
   await own('private', ask)
   assert.equal(calls[2].enabled, false)
-  assert.equal(calls[3].enabled, false)
+  assert.equal(calls[3].enabled, true)
+  assert.equal(calls[3].id, undefined)
   assert.deepEqual((await getThread(own, id)).dshSession, stored)
   const mobile = await pair('mobile', '手机')
   assert.doesNotMatch(JSON.stringify(await mobile('state')), /session-one/)

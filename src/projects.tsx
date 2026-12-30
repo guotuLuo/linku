@@ -22,6 +22,7 @@ import {
   Files,
 } from 'lucide-react'
 import { api } from './api'
+import { Source } from './editor'
 
 import type { ChangedFile, ChangeSet, Project, ProjectContent, Thread, Turn } from '../shared/contracts'
 
@@ -30,6 +31,8 @@ export function ProjectFiles({
   refreshKey,
   dismiss,
   reference,
+  writable,
+  quote,
   relative,
   navigate,
 }: {
@@ -38,6 +41,8 @@ export function ProjectFiles({
   navigate: (path: string) => void
   refreshKey: string
   dismiss: () => void
+  writable: boolean
+  quote: (s: string) => void
   reference: (relative: string) => void
 }) {
   const [content, update] = useState<ProjectContent | null>(null)
@@ -109,14 +114,7 @@ export function ProjectFiles({
         ) : !content ? (
           <LoaderCircle className="spin" />
         ) : content.type === 'file' ? (
-          <div className="codeLines sourcePreview">
-            {content.text.split('\n').map((line, i) => (
-              <div key={i}>
-                <i>{i + 1}</i>
-                <code>{line}</code>
-              </div>
-            ))}
-          </div>
+          <Source file={content} path={relative} projectId={project.id} {...{ writable, quote, update }} />
         ) : (
           <>
             {!content.entries.length && <small>没有可预览的文件</small>}
@@ -213,11 +211,20 @@ export function ToolLog({ pair }: { pair: Turn }) {
     </div>
   )
 }
-export function Patch({ file, comment }: { file: ChangedFile; comment?: (s: string) => void }) {
+export function Patch({
+  file,
+  comment,
+  decide,
+}: {
+  file: ChangedFile
+  comment?: (s: string) => void
+  decide?: (hunk: number, action: 'accept' | 'reject') => void
+}) {
   const [focus, select] = useState<number>(),
     [note, edit] = useState('')
   let before = 1,
-    after = 1
+    after = 1,
+    block = -1
   return (
     <details className="patch" open>
       <summary>
@@ -232,11 +239,29 @@ export function Patch({ file, comment }: { file: ChangedFile; comment?: (s: stri
           {file.lines.map((line, n) => {
             const hunk = line.match(/^@@ -(\d+)(?:,\d+)? \+(\d+)/)
             if (hunk) {
+              const part = ++block
+              const status = file.parts?.[part]?.decision
               before = +hunk[1]
               after = +hunk[2]
               return (
                 <div className="hunk" key={n}>
                   {line}
+                  {decide && file.parts?.[part] && (
+                    <span className="blockButtons">
+                      {status ? (
+                        status === 'accept' ? (
+                          '已接受'
+                        ) : (
+                          '已拒绝'
+                        )
+                      ) : (
+                        <>
+                          <button onClick={() => decide(part, 'accept')}>接受</button>
+                          <button onClick={() => decide(part, 'reject')}>拒绝</button>
+                        </>
+                      )}
+                    </span>
+                  )}
                 </div>
               )
             }

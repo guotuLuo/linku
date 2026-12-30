@@ -20,7 +20,21 @@ export function ReviewTurn({
     [error, fail] = useState(''),
     [selected, select] = useState<string[]>([]),
     [confirm, ask] = useState(false)
+  const [block, choose] = useState<{ file: string; hunk: number; action: 'accept' | 'reject' }>()
+  const [waiting, wait] = useState(false)
   const turn = thread.pairs[index]
+  const decide = async (d: NonNullable<typeof block>) => {
+    if (waiting) return
+    wait(true)
+    fail('')
+    select([])
+    ask(false)
+    const result = await perform('review', { id: thread.id, index, confirm: turn.review?.id, decision: d })
+    if (result) set(result)
+    else fail('未处理此变更，请确认文件未被其他操作修改。')
+    choose(undefined)
+    wait(false)
+  }
   useEffect(() => {
     api('review', { id: thread.id, index }).then(set, (e) => fail(errorMessage(e)))
   }, [thread.id, index])
@@ -34,8 +48,25 @@ export function ReviewTurn({
         <Banner error={error} />
         {delta?.files.map((file) => (
           <div key={file.name}>
-            <Patch file={file} comment={comment} />
-            {!file.note && (
+            <Patch
+              file={file}
+              comment={comment}
+              decide={(hunk, action) => {
+                const d = { file: file.name, hunk, action }
+                if (action === 'reject') choose(d)
+                else void decide(d)
+              }}
+            />
+            {block?.file === file.name && (
+              <div className="blockConfirm">
+                <small>将还原第 {block.hunk + 1} 块，其他变更保留。</small>
+                <button onClick={() => choose(undefined)}>取消</button>
+                <button className="primary" disabled={waiting} onClick={() => decide(block)}>
+                  确认拒绝
+                </button>
+              </div>
+            )}
+            {!file.note && !file.parts?.some((p) => p.decision) && (
               <label className="pinLine">
                 <input
                   type="checkbox"

@@ -86,7 +86,7 @@ function sessionRoot(home: string, options: HarnessSession, projectDir: string, 
   }
   let root = path.join(home, 'sessions')
   let storage: NativeSession['storage'] = 'native'
-  if (old?.storage === 'local' || !accessible(root)) {
+  if (options.chatOnly || old?.storage === 'local' || !accessible(root)) {
     if (old?.storage === 'native') throw Error('原 DSH 会话目录不可写，请检查权限。')
     root = path.join(options.store, 'dsh-sessions', scope)
     storage = 'local'
@@ -157,9 +157,10 @@ export function dshRuntime(
     if (persistence && options.session) {
       extra.push({ id: 'session-persistence-jsonl', config: { root: persistence.root } })
       // Future headless turns must resolve the same image references as ACP.
-      const dshHome = persistence.storage === 'native'
-        ? home
-        : harnessMedia(options.session.store, options.session.threadId)
+      const dshHome =
+        persistence.storage === 'native'
+          ? home
+          : harnessMedia(options.session.store, options.session.threadId)
       extra.push({ id: 'attachment-local', config: { dshHome } })
       extra.push({
         id: 'system-prompt',

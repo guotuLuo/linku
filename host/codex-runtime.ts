@@ -67,7 +67,7 @@ export function sessionScope(home: string, cfg: Partial<Config>) {
     .digest('hex')
 }
 
-function privateDirectory(parent: string, name: string) {
+export function privateDirectory(parent: string, name: string) {
   const dir = path.join(parent, name)
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 })
   if (!fs.lstatSync(dir).isDirectory()) throw Error('工作台目录不可用')

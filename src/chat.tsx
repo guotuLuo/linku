@@ -1,6 +1,11 @@
 import { useEffect, useImperativeHandle, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
 import { Publish } from './knowledge'
+import { ConversationTools, Revision } from './conversation'
+import { commands, EngineContext, Notes } from './controls'
+import { DocumentInput, hasDocuments } from './document-input'
+import { BookOpen, ListTree, SquareSlash } from 'lucide-react'
+import { TaskPanel } from './tasks'
 import { Handoff, ContextMeter } from './usage'
 import { ArrowRightLeft } from 'lucide-react'
 import { DevPanel, ReviewTurn } from './develop'
@@ -58,6 +63,7 @@ import {
 
 export interface InitialChat {
   key?: number
+  query?: string
   turn?: number
   engine?: Engine
   projectId?: string
@@ -144,6 +150,7 @@ export function LiveStatus({ job, since }: { job?: Activity; since?: number }) {
 }
 function Exchange({
   pair: p,
+  revise,
   tokens,
   engine,
   last,
@@ -153,6 +160,7 @@ function Exchange({
   actions,
 }: {
   pair: Turn
+  revise?: React.ReactNode
   tokens: boolean
   engine: Engine
   last: boolean
@@ -165,6 +173,7 @@ function Exchange({
   return (
     <section className="exchange">
       <div className="questionLine">
+        {revise}
         <div className="personalQuestion">
           {p.q}
           <Attachments files={p.attachments} />
@@ -237,7 +246,7 @@ function Details({
   const pair = thread.pairs.at(-1)
   const [linking, setLinking] = useState(false)
   const [confirmLink, setConfirmLink] = useState(false)
-  const native = thread.codexSession || thread.dshSession
+  const native = thread.codexSession || thread.dshSession || thread.openSession
   const local = native?.storage === 'local'
   if (!pair) return null
   const network =
@@ -307,8 +316,17 @@ function Details({
         )}
         <div>
           历史上下文
-          <span>{pair.context === false ? '单轮' : native ? thread.engine + ' 会话' : '最近五轮'}</span>
+          <span>
+            {pair.context === false
+              ? '单轮'
+              : pair.initialContext || (native ? thread.engine + ' 会话' : '未绑定原生会话')}
+          </span>
         </div>
+        {!!pair.memoryCount && (
+          <div>
+            项目记忆<span>{pair.memoryCount} 条</span>
+          </div>
+        )}
         {native && (
           <div>
             {local ? '工作台独立存储' : '本机 ' + thread.engine}
@@ -318,7 +336,7 @@ function Details({
             </span>
           </div>
         )}
-        {native && thread.projectId && (
+        {native && !thread.openSession && thread.projectId && (
           <div>
             项目归属
             {!local && (thread.dshSession || thread.codexSession?.projectId) ? (
@@ -341,7 +359,9 @@ function Details({
             <section className="fields">
               <p>
                 {local ? '将这条会话复制到本机 ' + thread.engine + '，保留原件。' : ''}
-                {local && thread.engine === 'DSH' && thread.pairs.some((p) => p.imageCount) ? '会话图片会一起复制。' : ''}
+                {local && thread.engine === 'DSH' && thread.pairs.some((p) => p.imageCount)
+                  ? '会话图片会一起复制。'
+                  : ''}
                 {thread.engine === 'Codex' ? '会话将按文件夹归入已有或新建的项目。' : ''}后续消息沿用原会话
                 ID。
               </p>
@@ -437,7 +457,8 @@ export function PrivateChat({
         serviceTier: last?.serviceTier,
       }
   )
-  const [{ efforts: supported, inherited }, setReasoning] = useState<ReasoningOptions>({})
+  const [options, setReasoning] = useState<ReasoningOptions>({})
+  const { efforts: supported, inherited } = options
   const [effort, setEffort] = useState<Effort>(last?.effort || initial?.effort || 'default')
   // The mode is a local preference. Only a live grant from the host allows a follow-up edit.
   const canWrite = !!project && data.canEditProjects !== false
@@ -473,6 +494,21 @@ export function PrivateChat({
     text.trim() ||
     (attachments.length === 1 && attachments[0].type !== 'text' ? '请分析这张图片' : '请分析附件')
   const [transfer, moveTo] = useState<number>()
+  const [popup, display] = useState<'snippets' | 'notes' | 'context' | 'tasks' | 'summary'>()
+  const [documents, importDocs] = useState<(File | Upload)[]>()
+  const [commandIndex, highlight] = useState(0)
+  const [ignored, ignore] = useState('')
+  const slash = /^\/[^\s/]{0,32}$/.test(text) && ignored !== text
+  const shortcuts = slash
+    ? [...(data.snippets || []), ...commands].filter((c) =>
+        c.name.toLowerCase().includes(text.slice(1).toLowerCase())
+      )
+    : []
+  const insertCommand = (value: string) => {
+    setText(value)
+    box.current?.focus()
+    highlight(0)
+  }
   const [reviewing, review] = useState<number>(),
     [dev, setDev] = useState(false),
     [plan, setPlan] = useState(!!last?.plan)
@@ -499,7 +535,8 @@ export function PrivateChat({
     composer = useRef<HTMLDivElement>(null),
     box = useRef<HTMLTextAreaElement>(null),
     file = useRef<HTMLInputElement>(null)
-  const busy = last?.status === 'busy'
+  const compacting = !!(thread && data.activity[thread.id]?.compacting)
+  const busy = last?.status === 'busy' || compacting
   const host = data.user.role === 'host'
   const found = engines.some((e) => e.name === engine && e.found)
   const job = thread ? data.activity[thread.id] : undefined
@@ -565,6 +602,7 @@ export function PrivateChat({
     }
   }
   const queue = async (steer = false) => {
+    if (compacting) return setNotice('请等待原生上下文压缩完成')
     if (!thread || !ready || sending || editing) return
     if (steer && attachments.length) return setNotice('含附件的消息请按 Enter 排队')
     setSending(true)
@@ -588,6 +626,10 @@ export function PrivateChat({
   }
   const attach = async (inputs: (File | Upload)[] | string) => {
     if (sending || attaching) return setNotice('正在处理上一条输入，请稍后再试')
+    if (typeof inputs !== 'string' && hasDocuments(inputs)) {
+      importDocs(inputs)
+      return
+    }
     setAttaching(true)
     setNotice('')
     try {
@@ -662,6 +704,8 @@ export function PrivateChat({
       setNotice('请重新附加图片后发送')
       return
     }
+    if (!retry && options.image === false && attachments.some((f) => f.type !== 'text'))
+      return setNotice('当前模型只接收文字，请切换支持图片的模型。')
     if (write && !granted && !decision) {
       setConfirm({ retry })
       return
@@ -755,6 +799,45 @@ export function PrivateChat({
           : quick
   return (
     <div className="chatBody">
+      {documents && (
+        <DocumentInput
+          inputs={documents}
+          close={() => importDocs(undefined)}
+          add={(list) => void attach(list)}
+        />
+      )}
+      {(popup === 'snippets' || popup === 'notes') && (
+        <Notes
+          {...{ data, engine, choice, perform }}
+          project={popup === 'notes' ? project : undefined}
+          close={() => display(undefined)}
+          insert={comment}
+        />
+      )}
+      {popup === 'context' && (
+        <EngineContext
+          {...{ thread, project, choice, engine, options, context, perform }}
+          files={attachments}
+          task={job}
+          close={() => display(undefined)}
+          summary={() => {
+            display('summary')
+            moveTo(thread!.pairs.map((t) => t.status).lastIndexOf('done'))
+          }}
+          notes={() => display('notes')}
+        />
+      )}
+      {thread && popup === 'tasks' && (
+        <TaskPanel
+          thread={thread}
+          job={job}
+          close={() => display(undefined)}
+          review={(i) => {
+            display(undefined)
+            review(i)
+          }}
+        />
+      )}
       <div className={thread ? 'chatColumn' : 'chatColumn newChatHome'}>
         {thread && (
           <Outline
@@ -762,12 +845,19 @@ export function PrivateChat({
             jump={(i) => scroll.current?.querySelectorAll('.exchange')[i]?.scrollIntoView({ block: 'start' })}
           />
         )}
+        {thread && host && (
+          <ConversationTools root={scroll} initial={initial} thread={thread} quote={comment} />
+        )}
         {thread && transfer !== undefined && (
           <Handoff
             data={data}
             thread={thread}
             index={transfer}
-            close={() => moveTo(undefined)}
+            mode={popup === 'summary' ? 'summary' : 'agent'}
+            close={() => {
+              moveTo(undefined)
+              display(undefined)
+            }}
             open={open}
             perform={perform}
           />
@@ -807,6 +897,7 @@ export function PrivateChat({
                 <Exchange
                   key={p.at + '-' + i}
                   pair={p}
+                  revise={host ? <Revision {...{ data, thread, perform, open }} index={i} /> : null}
                   tokens={data.preferences?.tokens !== false}
                   engine={engine}
                   last={p === last}
@@ -925,6 +1016,21 @@ export function PrivateChat({
                 sending={sending || attaching}
               />
             )}
+            {shortcuts.length > 0 && (
+              <div className="suggestions cmdList">
+                {shortcuts.map((c, i) => (
+                  <button
+                    key={i}
+                    aria-pressed={i === commandIndex % shortcuts.length}
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={() => insertCommand(c.text)}
+                  >
+                    <strong>/{c.name}</strong>
+                    <span className="clip">{c.text}</span>
+                  </button>
+                ))}
+              </div>
+            )}
             {project && (
               <Mentions
                 text={text}
@@ -979,6 +1085,8 @@ export function PrivateChat({
                 }
                 onChange={(e) => {
                   const value = e.target.value
+                  highlight(0)
+                  ignore('')
                   if (value.length <= 4000) setText(value)
                   else if (value.length - text.length > 1) {
                     const inserted = (e.nativeEvent as InputEvent).data
@@ -987,6 +1095,20 @@ export function PrivateChat({
                 }}
                 onKeyDown={(e) => {
                   if (e.nativeEvent.isComposing || e.keyCode === 229) return
+                  if (
+                    shortcuts.length &&
+                    ['ArrowUp', 'ArrowDown', 'Enter', 'Tab', 'Escape'].includes(e.key) &&
+                    !e.shiftKey
+                  ) {
+                    e.preventDefault()
+                    if (e.key === 'Escape') ignore(text)
+                    else if (e.key === 'ArrowUp' || e.key === 'ArrowDown')
+                      highlight(
+                        (commandIndex + (e.key === 'ArrowUp' ? -1 : 1) + shortcuts.length) % shortcuts.length
+                      )
+                    else insertCommand(shortcuts[commandIndex % shortcuts.length].text)
+                    return
+                  }
                   if (editing && e.key === 'Escape') {
                     e.preventDefault()
                     void finishEdit(true)
@@ -1062,6 +1184,37 @@ export function PrivateChat({
                         <Paperclip />
                         添加文件或图片
                       </button>
+                      <button
+                        onClick={() => {
+                          setMenu('')
+                          display('snippets')
+                        }}
+                      >
+                        <SquareSlash />
+                        常用提示词
+                      </button>
+                      {project && (
+                        <button
+                          onClick={() => {
+                            setMenu('')
+                            display('notes')
+                          }}
+                        >
+                          <BookOpen />
+                          项目记忆
+                        </button>
+                      )}
+                      {thread && (
+                        <button
+                          onClick={() => {
+                            setMenu('')
+                            display('tasks')
+                          }}
+                        >
+                          <ListTree />
+                          任务执行
+                        </button>
+                      )}
                       {project && (
                         <button
                           onClick={() => {
@@ -1102,9 +1255,7 @@ export function PrivateChat({
                         }}
                       >
                         <History />
-                        {engine === 'Codex' || (engine === 'DSH' && project)
-                          ? '保存并续接 ' + engine + ' 会话'
-                          : '携带最近五轮对话'}
+                        {'保存并续接 ' + engine + ' 会话'}
                         {context && <Check />}
                       </button>
                     </div>
@@ -1186,13 +1337,29 @@ export function PrivateChat({
                     )}
                   </div>
                 )}
-                <ContextMeter usage={job?.usage || last?.usage} />
+                {thread && busy && !compacting && project && (
+                  <button
+                    className="icon"
+                    title="任务执行与实时变更"
+                    aria-label="任务执行与实时变更"
+                    onClick={() => display('tasks')}
+                  >
+                    <ListTree />
+                  </button>
+                )}
+                <ContextMeter
+                  usage={
+                    job?.window || job?.usage || (last?.compacted ? undefined : last?.window || last?.usage)
+                  }
+                  open={() => display('context')}
+                />
                 {!context && (
                   <button className="noHistory" onClick={() => setContext(true)}>
                     单轮
                   </button>
                 )}
-                {busy && ready && (
+                {compacting && <small>正在压缩</small>}
+                {busy && !compacting && ready && (
                   <>
                     {canSteer && !attachments.length && (
                       <button className="text" title="引导当前轮次 (Ctrl+Enter)" onClick={() => queue(true)}>
@@ -1389,6 +1556,8 @@ export function PrivateChat({
           <ProjectFiles
             key={project.id}
             project={project}
+            writable={canWrite}
+            quote={comment}
             relative={filePath}
             navigate={setFilePath}
             dismiss={() => showDetails(false)}

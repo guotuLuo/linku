@@ -34,6 +34,8 @@ interface ModelCache {
     slug?: string
     visibility?: string
     hidden?: boolean
+    input_modalities?: unknown
+    context_window?: unknown
     supported_reasoning_levels?: unknown
     default_reasoning_level?: unknown
     service_tiers?: unknown
@@ -57,6 +59,7 @@ interface AccountReply {
       hidden?: boolean
       id?: string
       model?: string
+      inputModalities?: unknown
       supportedReasoningEfforts?: unknown
       defaultReasoningEffort?: unknown
       serviceTiers?: unknown
@@ -100,11 +103,17 @@ function capabilities(tiers: unknown, legacy: unknown, defaultEffort: unknown, d
     defaultTier: speed(defaultTier),
   }
 }
+function media(input: unknown, size?: unknown) {
+  return {
+    ...(Array.isArray(input) && input.length ? { image: input.includes('image') } : {}),
+    ...(typeof size === 'number' && Number.isSafeInteger(size) && size > 0 ? { window: size } : {}),
+  }
+}
 function add(
   target: Pick<ModelRow, 'models'>,
   id: unknown,
   efforts?: unknown,
-  options?: Pick<ModelInfo, 'fast' | 'defaultEffort' | 'defaultTier'>
+  options?: Pick<ModelInfo, 'image' | 'window' | 'fast' | 'defaultEffort' | 'defaultTier'>
 ) {
   if (!modelName(id)) return
   const levels = Array.isArray(efforts)
@@ -143,17 +152,15 @@ function codexEntries(accounts: Project[]) {
       if (native && Array.isArray(cache.models))
         for (const x of cache.models) {
           if (x?.visibility !== 'hide' && x?.hidden !== true)
-            add(
-              item,
-              x?.slug,
-              x?.supported_reasoning_levels,
-              capabilities(
+            add(item, x?.slug, x?.supported_reasoning_levels, {
+              ...media(x.input_modalities, x.context_window),
+              ...capabilities(
                 x?.service_tiers,
                 x?.additional_speed_tiers,
                 x?.default_reasoning_level,
                 x?.default_service_tier
-              )
-            )
+              ),
+            })
         }
       add(item, item.base)
       result.push(item)
@@ -188,11 +195,12 @@ function localEnvironment(spec: Executable) {
 }
 async function openCodeEntries(spec: Executable | null) {
   const map = new Map<string, LocalModel>()
-  function register(provider: string, id: string) {
+  function register(provider: string, id: string, metadata?: unknown) {
     if (!providerName(provider) || !modelName(id)) return
     const row = map.get(provider) ?? entry('provider:' + provider, provider, '', { provider, required: true })
     map.set(provider, row)
-    add(row, id)
+    const info = metadata as { modalities?: { input?: unknown }; limit?: { context?: unknown } } | undefined
+    add(row, id, undefined, media(info?.modalities?.input, info?.limit?.context))
   }
   const folder =
     process.env.OPENCODE_CONFIG_DIR ||
@@ -204,7 +212,7 @@ async function openCodeEntries(spec: Executable | null) {
     const cfg = read<LocalConfig>(f, (s) => jsonc.parse(s))
     if (!base.base && modelName(cfg.model)) base.base = cfg.model
     for (const [provider, p] of Object.entries(cfg.provider || {}))
-      for (const id of Object.keys(p?.models || {})) register(provider, id)
+      for (const [id, meta] of Object.entries(p?.models || {})) register(provider, id, meta)
   }
   if (spec?.exe)
     try {
@@ -242,7 +250,8 @@ async function dshEntries(spec: Executable | null) {
         profile: 'desktop',
         required: !active,
       })
-      for (const m of p.models) add(row, m?.id)
+      for (const m of p.models)
+        add(row, m?.id, undefined, media(m?.input ?? p.defaultInput, m?.contextWindow))
       add(row, row.base)
       if (active) desktop.unshift(row)
       else if (row.models.length) desktop.push(row)
@@ -373,17 +382,15 @@ function inspectAccount(spec: Executable | null, cfg: LocalModel): Promise<Subsc
           if (x.hidden) continue
           const model = x.id || x.model
           if (x.isDefault && modelName(model)) output.defaultModel = model
-          add(
-            output,
-            model,
-            x.supportedReasoningEfforts,
-            capabilities(
+          add(output, model, x.supportedReasoningEfforts, {
+            ...media(x.inputModalities),
+            ...capabilities(
               x.serviceTiers,
               x.additionalSpeedTiers,
               x.defaultReasoningEffort,
               x.defaultServiceTier
-            )
-          )
+            ),
+          })
         }
         models = true
       } else if (m.id === 3) {

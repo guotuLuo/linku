@@ -1,0 +1,432 @@
+/* Conversation and project actions share the existing palette and controls. */
+.questionLine {
+  align-items: center;
+  gap: 8px;
+}
+.revision {
+  display: flex;
+  align-items: center;
+  flex: 0 0 auto;
+  color: var(--muted);
+}
+.revision .icon,
+.findTurns .icon {
+  width: 26px;
+  height: 26px;
+}
+.revision .revise {
+  opacity: 0;
+}
+.questionLine:hover .revise,
+.revision:focus-within .revise {
+  opacity: 1;
+}
+@media (hover: none) {
+  .revision .revise {
+    opacity: 1;
+  }
+}
+.findTurns,
+.selectionActions {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  padding: 5px 6px;
+  border: 1px solid var(--edge);
+  background: var(--paper);
+  border-radius: 12px;
+  box-shadow: 0 6px 22px #0002;
+  z-index: 8;
+}
+.findTurns {
+  position: absolute;
+  top: 10px;
+  right: 16px;
+  width: min(348px, calc(100% - 32px));
+  padding-left: 11px;
+  color: var(--muted);
+}
+.findTurns input {
+  flex: 1;
+  border: 0;
+  background: none;
+  color: var(--ink);
+  padding: 4px;
+  outline: none;
+  box-shadow: none;
+}
+.findTurns small,
+.revision small {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.findTurns small {
+  padding-right: 5px;
+}
+.selectionActions {
+  position: fixed;
+}
+.selectionActions button,
+.sourceBar button,
+.blockButtons button,
+.transferParts button {
+  font-size: 12px;
+  padding: 5px 8px;
+  min-height: 26px;
+  gap: 5px;
+}
+.selectionActions svg,
+.sourceBar svg {
+  width: 14px;
+  height: 14px;
+}
+::highlight(bbmain),
+::highlight(bbside) {
+  background: #ffc13d6b;
+}
+::highlight(bbmainfocus),
+::highlight(bbsidefocus) {
+  background: #ffb337;
+  color: #281e04;
+}
+.matchExcerpt,
+.entryText span,
+.entryText strong {
+  display: block;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.matchExcerpt {
+  margin-top: 3px;
+  text-align: left;
+  max-width: min(50vw, 370px);
+}
+.miniMenu.extras {
+  max-height: min(405px, calc(100dvh - 174px));
+  scrollbar-gutter: stable;
+}
+.cmdList {
+  background: var(--paper);
+  box-shadow: var(--shadow);
+  padding: 5px;
+}
+.cmdList button {
+  width: 100%;
+  justify-content: flex-start;
+  font-size: 13px;
+  text-align: left;
+}
+.cmdList strong {
+  flex: none;
+}
+.cmdList .clip {
+  color: var(--muted);
+  font-size: 12px;
+}
+.cmdList button[aria-pressed='true'] {
+  background: var(--tint);
+}
+.inputActions .contextGauge {
+  color: var(--muted);
+  width: 27px;
+  height: 27px;
+  flex: none;
+}
+.inputActions .contextGauge:hover {
+  color: var(--blue);
+}
+.infoRows,
+.readSections,
+.noteList:not(:empty) {
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  overflow: hidden;
+}
+.infoRows > div,
+.noteList > div,
+.partRow,
+.blockConfirm,
+.transferParts {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.infoRows > div,
+.noteList > div,
+.partRow,
+.readSections > .spread {
+  padding: 9px 12px;
+}
+.infoRows > div + div,
+.noteList > div + div,
+.partRow {
+  border-top: 1px solid var(--line);
+}
+.infoRows > div {
+  justify-content: space-between;
+  color: var(--muted);
+  gap: 24px;
+}
+.infoRows b {
+  color: var(--ink);
+  font-weight: 500;
+  text-align: right;
+  max-width: 68%;
+  overflow-wrap: anywhere;
+}
+.noteList:empty {
+  display: none;
+}
+.noteList:not(:empty) {
+  max-height: 30vh;
+  overflow: auto;
+}
+.noteList .entryText {
+  display: block;
+  flex: 1;
+  text-align: left;
+  padding: 3px 6px;
+}
+.entryText span {
+  color: var(--muted);
+  font-size: 12px;
+  margin-top: 2px;
+}
+.entryText strong {
+  font-size: 13px;
+}
+.readSections strong {
+  overflow-wrap: anywhere;
+}
+.readSections button,
+.partRow input,
+.infoRows > div > span {
+  flex: none;
+}
+.partRow {
+  align-items: flex-start;
+}
+.partRow input[type='checkbox'],
+.noteList input[type='checkbox'] {
+  margin: 3px 5px 0 0;
+  width: 15px;
+  height: 15px;
+  min-height: 0;
+  flex: none;
+  accent-color: var(--blue);
+}
+.noteList input[type='checkbox'] {
+  margin: 0 4px 0 0;
+}
+.partRow details,
+.dest,
+.blockConfirm small {
+  flex: 1;
+}
+.readSections .partRow summary small {
+  display: inline;
+}
+.partRow summary,
+.fields details summary {
+  cursor: pointer;
+}
+.contextItems,
+.partRow pre,
+.contextItems pre {
+  background: var(--tint);
+  border-radius: 8px;
+  padding: 10px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 32vh;
+  overflow: auto;
+  font-size: 12px;
+  line-height: 1.6;
+  margin: 6px 0;
+}
+.transferParts,
+.blockConfirm,
+dialog:has(.infoRows) footer {
+  flex-wrap: wrap;
+}
+.transferParts button {
+  border: 1px solid var(--edge);
+}
+.composeEdit {
+  width: 100%;
+  line-height: 1.7;
+  resize: vertical;
+}
+dialog:has(.readSections),
+dialog:has(.transferParts) {
+  width: 660px;
+}
+dialog:has(.fileEdit),
+dialog:has(.taskInspect),
+dialog:has(.blockButtons) {
+  width: 880px;
+}
+.taskInspect .patch {
+  margin: 0;
+}
+.taskInspect select {
+  width: 100%;
+}
+.blockButtons {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  margin-left: 10px;
+  color: var(--text);
+  font:
+    12px/1.4 system-ui,
+    sans-serif;
+}
+.blockButtons button {
+  color: var(--green);
+  min-height: 21px;
+  padding: 2px 6px;
+}
+.blockButtons button + button {
+  color: var(--accent);
+}
+.blockButtons button:hover {
+  background: var(--paper);
+}
+.blockConfirm {
+  justify-content: flex-end;
+  padding: 6px;
+}
+.sourceBar {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  position: sticky;
+  top: 0;
+  left: 0;
+  z-index: 2;
+  padding: 5px 7px;
+  background: var(--paper);
+  border-bottom: 1px solid var(--line);
+}
+.sourceBar button {
+  color: var(--text);
+}
+.sourcePreview > div:hover {
+  background: var(--tint);
+}
+.sourcePreview .picked,
+.sourcePreview .picked:hover {
+  background: color-mix(in srgb, var(--blue) 13%, var(--paper));
+}
+.sourcePreview i {
+  cursor: pointer;
+  position: sticky;
+  left: 0;
+  background: var(--paper);
+}
+.sourcePreview .picked i,
+.sourcePreview i:hover {
+  color: var(--blue);
+}
+.hljs-keyword,
+.hljs-selector-tag,
+.hljs-tag,
+.hljs-meta {
+  color: #8a46ba;
+}
+.hljs-string,
+.hljs-attr,
+.hljs-regexp {
+  color: var(--green);
+}
+.hljs-number,
+.hljs-literal,
+.hljs-type {
+  color: var(--accent);
+}
+.hljs-title,
+.hljs-built_in,
+.hljs-name {
+  color: var(--blue);
+}
+.hljs-comment,
+.hljs-quote {
+  color: var(--muted);
+}
+[data-theme='dark'] :is(.hljs-keyword, .hljs-selector-tag, .hljs-tag, .hljs-meta) {
+  color: #cd9bff;
+}
+.fileEdit {
+  display: grid;
+  grid-template-columns: 54px 1fr;
+  height: min(62vh, 600px);
+  isolation: isolate;
+  grid-template-rows: 100%;
+}
+.fileEdit pre,
+.fileEdit textarea {
+  white-space: pre;
+  tab-size: 4;
+  font:
+    13px/21px Consolas,
+    monospace;
+  padding: 12px 14px;
+  max-height: none;
+  height: 100%;
+  width: 100%;
+  margin: 0;
+  resize: none;
+  border: 0;
+  outline: none;
+  box-shadow: none;
+  border-radius: 0;
+  overflow: auto;
+  background: transparent;
+  overflow-wrap: normal;
+}
+.fileEdit pre {
+  overflow: hidden;
+  pointer-events: none;
+}
+.fileEdit pre:first-child {
+  text-align: right;
+  background: var(--tint);
+  color: var(--muted);
+  padding-bottom: 54px;
+}
+.fileEdit .editorPaint,
+.fileEdit textarea {
+  grid-area: 1 / 2;
+}
+.fileEdit .editorPaint {
+  padding-right: 54px;
+  padding-bottom: 54px;
+}
+.fileEdit textarea.painted {
+  background: transparent;
+  color: transparent;
+  caret-color: var(--ink);
+}
+.fileEdit textarea.painted::selection {
+  background: #699bfa55;
+}
+@media (max-width: 520px) {
+  .questionLine .personalQuestion {
+    max-width: calc(100% - 42px);
+  }
+  .revision:has(small) + .personalQuestion {
+    max-width: calc(100% - 106px);
+  }
+  .findTurns {
+    right: 6px;
+    width: calc(100% - 12px);
+  }
+  .contextItems {
+    padding: 6px;
+  }
+  .infoRows > div {
+    gap: 10px;
+  }
+}

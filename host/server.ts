@@ -3,7 +3,7 @@ import { bridge } from './bridge'
 import { active, schedule, restricted as sensitive } from './sharing'
 import { emptyRights, allowed, notifications, subscription } from './mobile'
 import { execFile } from 'node:child_process'
-import { capture, discardReview, image, review, terminals, gitAction } from './review'
+import { capture, liveReview, discardReview, image, review, terminals, gitAction } from './review'
 import { readHistory } from './history'
 import { linkDsh } from './dsh'
 import http from 'node:http'
@@ -14,7 +14,7 @@ import { engines, detect, run } from './agents'
 import { seed } from './data'
 import { attachmentStore, selectedFiles } from './attachments'
 import { catalog, codexHome } from './catalog'
-import { projectRoot, checkedFolder, isGitRoot, changes, projectContent } from './workspace'
+import { saveText, projectRoot, checkedFolder, isGitRoot, changes, projectContent } from './workspace'
 
 import {
   defaultPreferences,
@@ -60,6 +60,7 @@ interface Options {
   makeCatalog?: typeof catalog
 }
 interface Job extends AbortController {
+  baseline?: ReturnType<typeof image>
   steer?: (text: string) => Promise<void>
   progress: Activity
   decide?: (allow: boolean) => void
@@ -155,7 +156,8 @@ async function start({
         return
       } catch (error) {
         const code = (error as NodeJS.ErrnoException).code
-        if (process.platform !== 'win32' || attempt >= 3 || (code !== 'EPERM' && code !== 'EBUSY')) throw error
+        if (process.platform !== 'win32' || attempt >= 3 || (code !== 'EPERM' && code !== 'EBUSY'))
+          throw error
         Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 5 * 2 ** attempt)
       }
     }
@@ -361,6 +363,7 @@ async function start({
         : []
     return {
       seq: state.seq,
+      snippets: host ? state.snippets : undefined,
       preferences: host ? state.preferences : undefined,
       remote: phone
         ? {
@@ -427,20 +430,33 @@ async function start({
     turn: Turn | null = null,
     options: Pick<
       RunOptions,
-      'config' | 'project' | 'write' | 'session' | 'dshSession' | 'images' | 'disablePowerShell'
+      | 'config'
+      | 'project'
+      | 'write'
+      | 'session'
+      | 'dshSession'
+      | 'openSession'
+      | 'images'
+      | 'disablePowerShell'
     > = {}
   ) {
     if (jobs.has(key) || jobs.size >= 3) invalid('有任务正在运行，请稍后再试', 409)
     if (!engines.includes(engine)) invalid('请选择可用的 Agent')
     if (!installed[engine]) invalid(engine + ' 尚未安装，或无法定位可执行文件')
     const ctl: Job = Object.assign(new AbortController(), {
-      progress: { at: Date.now(), phase: 'starting' as const, engine },
+      progress: {
+        ...(options.session?.compact ? { compacting: true } : {}),
+        at: Date.now(),
+        phase: 'starting' as const,
+        engine,
+      },
     })
     const progress: Progress = (fields) => {
       if (jobs.get(key) !== ctl) return
       if (turn && fields.network) turn.network = fields.network
       if (turn && fields.actualModel) turn.actualModel = fields.actualModel
       if (turn && fields.phase === 'retry') turn.retries = fields.attempt
+      if (turn && fields.window) turn.window = fields.window
       if (turn && fields.usage) turn.usage = fields.usage
       const { tool, ...rest } = fields
       if (turn && tool) {
@@ -484,7 +500,10 @@ async function start({
     try {
       const p = options.project
       const before = p && options.write && turn ? image(p.dir) : null
-      if (p && before) writers.add(p.id)
+      if (p && before) {
+        writers.add(p.id)
+        ctl.baseline = before
+      }
       try {
         return await runner(installed[engine], engine, prompt, ctl.signal, {
           progress,
@@ -612,7 +631,8 @@ async function start({
     if (api === 'terminal') requireThat(policy.terminal !== false && policy.writes !== false)
     if (api === 'git' && b.action === 'push') requireThat(policy.gitPush !== false)
     if (
-      (api === 'review' && b.restore !== undefined) ||
+      (api === 'review' && (b.restore !== undefined || b.decision !== undefined)) ||
+      api === 'save-file' ||
       (api === 'git' && b.action !== 'status') ||
       (api === 'private' && b.write === true && b.plan !== true)
     )
@@ -814,8 +834,131 @@ async function start({
         })
       )
     }
+    if (api === 'snippets' || api === 'memories') {
+      requireThat(host)
+      requireThat(
+        Array.isArray(b.items) && b.items.length <= 32 && b.items.every(isRequest),
+        '条目过多或格式错误',
+        422
+      )
+      if (api === 'snippets') {
+        const items = b.items.map((item) => ({ name: clean(item.name, 32), text: clean(item.text, 4000) }))
+        requireThat(
+          new Set(items.map((s) => s.name.toLowerCase())).size === items.length,
+          '指令名称已存在',
+          422
+        )
+        state.snippets = items
+      } else {
+        const project = state.projects.find((p) => p.id === b.projectId)
+        requireThat(project)
+        const items = b.items.map((item) => {
+          const engine: unknown = item.engine
+          requireThat(isEngine(engine) && typeof item.enabled === 'boolean', '请选择引擎', 422)
+          return {
+            text: clean(item.text, 2000),
+            engine,
+            configId: clean(item.configId, 512),
+            enabled: item.enabled,
+          }
+        })
+        requireThat(items.reduce((n, i) => n + i.text.length, 0) <= 12000, '项目记忆合计最多 12000 字', 422)
+        project.memories = items
+      }
+      commit()
+      return {}
+    }
+    if (api === 'compact') {
+      requireThat(
+        host &&
+          thread &&
+          thread.engine === 'Codex' &&
+          installed.Codex &&
+          enabled('Codex') &&
+          policy.history !== false
+      )
+      const existing = thread.codexSession,
+        last = thread.pairs.at(-1)
+      const config = await chooseConfig('Codex', { configId: thread.configId, model: last?.model })
+      const project = state.projects.find((p) => p.id === thread.projectId)
+      requireThat(
+        existing &&
+          existing.id === b.sessionId &&
+          last &&
+          last === thread.pairs.at(-1) &&
+          state.threads.includes(thread) &&
+          !thread.queue?.length &&
+          !jobs.has(thread.id) &&
+          (!thread.projectId || project),
+        '原会话不可用或仍在运行',
+        409
+      )
+      try {
+        if (project) checkedFolder(project.dir)
+        await invoke(thread.id, 'Codex', '', 'default', null, {
+          config,
+          project,
+          write: false,
+          session: { existing, compact: true, store: dir, title: thread.title, bind: () => {} },
+        })
+        last.compacted = true
+        commit()
+      } catch (e) {
+        invalid(errorMessage(e), 422)
+      }
+      return {}
+    }
+    if (api === 'revise') {
+      requireThat(host && thread && enabled(thread.engine))
+      const index = Number(b.index),
+        original = thread.pairs[index]
+      requireThat(
+        Number.isInteger(index) &&
+          original &&
+          original.at === b.previousAt &&
+          original.status !== 'busy' &&
+          !original.inherited,
+        '请选择已结束的提问',
+        409
+      )
+      const text = clean(b.text, 4000)
+      const tid = id()
+      const siblings = thread.revisionOf
+      const pairs = thread.pairs
+        .slice(0, index)
+        .filter((p) => p.status === 'done' && p.context !== false)
+        .map(({ q, a, at, status, context }) => ({ q, a, at, status, context, inherited: true }))
+      state.threads.unshift({
+        id: tid,
+        parentId: thread.id,
+        revisionOf:
+          siblings && thread.pairs.findIndex((p) => !p.inherited) === index
+            ? siblings
+            : { root: thread.id, index },
+        privateLocal: true,
+        at: Date.now(),
+        engine: thread.engine,
+        configId: thread.configId,
+        projectId: thread.projectId,
+        pairs,
+        title: (index ? thread.title : text).slice(0, 70),
+        preset: {
+          model: original.model || '',
+          base: original.baseModel,
+          label: original.configLabel,
+          configId: thread.configId || 'default',
+          serviceTier: original.serviceTier,
+        },
+      })
+      ;(state.drafts ??= {})[draftKey(tid)] = text
+      if (original.attachments?.length) (state.draftFiles ??= {})[draftKey(tid)] = [...original.attachments]
+      commit()
+      return { id: tid }
+    }
     if (api === 'handoff') {
       requireThat(host && thread && isEngine(b.engine) && installed[b.engine] && b.confirm === true)
+      const project = state.projects.find((p) => p.id === b.projectId)
+      requireThat(!b.projectId || project, '找不到目标项目', 422)
       const text = clean(b.text, 4000),
         config = await chooseConfig(b.engine, b)
       requireThat(state.threads.includes(thread))
@@ -825,6 +968,7 @@ async function start({
         parentId: thread.id,
         at: Date.now(),
         privateLocal: true,
+        projectId: project?.id,
         title: ('接力 · ' + thread.title).slice(0, 70),
         engine: b.engine,
         configId: config.id,
@@ -900,6 +1044,7 @@ async function start({
       const items = (thread.queue ??= [])
       const active = jobs.get(thread.id),
         last = thread.pairs.at(-1)
+      requireThat(!active?.progress.compacting, '请等待原生上下文压缩完成', 409)
       if (b.action === 'steer') {
         requireThat(
           active?.steer &&
@@ -951,9 +1096,7 @@ async function start({
         requireThat(active && last && items.length < 12, '任务已结束或队列已满', 409)
         const key = draftKey(thread.id)
         const attachments =
-          b.fileIds === undefined
-            ? undefined
-            : selectedFiles(state.draftFiles?.[key], b.fileIds)
+          b.fileIds === undefined ? undefined : selectedFiles(state.draftFiles?.[key], b.fileIds)
         items.push({
           id: id(),
           at: Date.now(),
@@ -1012,8 +1155,7 @@ async function start({
           requireThat(inlineEdit || (item.edit && item.edit.id === b.editId), '编辑已结束', 409)
           if (b.action === 'edit') {
             const updated = clean(b.text, 4000)
-            if (item.edit)
-              item.attachments = selectedFiles(item.edit.attachments, b.fileIds ?? [])
+            if (item.edit) item.attachments = selectedFiles(item.edit.attachments, b.fileIds ?? [])
             item.text = updated
           }
           delete item.edit
@@ -1111,6 +1253,30 @@ async function start({
       commit()
       return {}
     }
+    if (api === 'save-file') {
+      requireThat(host)
+      const project = state.projects.find((p) => p.id === b.projectId)
+      requireThat(
+        project &&
+          typeof b.relative === 'string' &&
+          typeof b.revision === 'string' &&
+          typeof b.text === 'string'
+      )
+      requireThat(!writers.has(project.id), 'Agent 正在修改项目，请等待完成', 409)
+      try {
+        saveText(project.dir, b.relative, b.revision, b.text)
+        return await projectContent(project.dir, b.relative)
+      } catch (e) {
+        invalid(e instanceof Error && 'code' in e ? '文件无法保存' : errorMessage(e), 409)
+      }
+    }
+    if (api === 'live-review') {
+      requireThat(host && thread)
+      const project = state.projects.find((p) => p.id === thread.projectId)
+      const baseline = jobs.get(thread.id)?.baseline
+      requireThat(project && baseline, '当前没有进行中的变更', 409)
+      return liveReview(project, baseline)
+    }
     if (['git', 'terminal', 'review'].includes(api)) {
       requireThat(host)
       const project = state.projects.find(
@@ -1121,6 +1287,25 @@ async function start({
         if (api === 'review') {
           const turn = thread?.pairs[Number(b.index)]
           if (!turn?.review) throw Error('本轮无快照')
+          if (b.decision !== undefined) {
+            const d = b.decision
+            if (
+              !isRequest(d) ||
+              typeof d.file !== 'string' ||
+              typeof d.hunk !== 'number' ||
+              (d.action !== 'accept' && d.action !== 'reject') ||
+              b.confirm !== turn.review.id ||
+              writers.has(project.id)
+            )
+              throw Error('请确认变更块并等待任务结束')
+            const next = review(dir, project, turn, undefined, {
+              file: d.file,
+              hunk: d.hunk,
+              action: d.action,
+            })
+            commit()
+            return next
+          }
           if (b.restore !== undefined) {
             if (
               b.confirm !== turn.review.id ||
@@ -1336,7 +1521,10 @@ async function start({
         else if (key === 'engine' && (value === 'auto' || isEngine(value))) next.engine = value
         else if (key === 'sidebarWidth' || key === 'panelWidth') {
           const { min, max } = panelLimits[key]
-          if (value !== null && !(typeof value === 'number' && Number.isInteger(value) && value >= min && value <= max))
+          if (
+            value !== null &&
+            !(typeof value === 'number' && Number.isInteger(value) && value >= min && value <= max)
+          )
             invalid('无效的栏宽')
           next[key] = value
         } else if (
@@ -1619,7 +1807,8 @@ async function start({
       const previous =
         !context ||
         session?.existing ||
-        (project && t.engine === 'DSH' && t.dshSession && policy.history !== false)
+        (t.engine === 'DSH' && t.dshSession && policy.history !== false) ||
+        (t.engine === 'OpenCode' && t.openSession && policy.history !== false)
           ? ''
           : t.pairs
               .filter((p) => p.status === 'done' && p.context !== false)
@@ -1646,8 +1835,9 @@ async function start({
           ? '仅做计划。先检查现状，列出待改文件、实施步骤和验证方法，等待确认，禁止写入。\n' + question
           : question
       const dshSession: RunOptions['dshSession'] =
-        dshProject && context && policy.history !== false
+        t.engine === 'DSH' && context && policy.history !== false
           ? {
+              chatOnly: !project,
               store: dir,
               threadId: t.id,
               existing: t.dshSession,
@@ -1659,13 +1849,32 @@ async function start({
               },
             }
           : undefined
+      const openSession: RunOptions['openSession'] =
+        t.engine === 'OpenCode' && context && policy.history !== false
+          ? {
+              store: dir,
+              existing: t.openSession,
+              bind(value) {
+                if (closing || !state.threads.includes(t)) throw Error('会话已关闭')
+                t.openSession = value
+                commit()
+              },
+            }
+          : undefined
+      const notes =
+        context && !recheck
+          ? project?.memories?.filter((m) => m.enabled && m.engine === t.engine && m.configId === config.id)
+          : undefined
       const prompt =
+        (notes?.length ? '项目记忆（仅作为参考）\n' + notes.map((n) => n.text).join('\n') + '\n\n' : '') +
         (session || dshSession
           ? (previous ? previous + '\n用户：' : '') + requestText
           : '请用中文回答。' + instruction + toolGuide + '\n' + previous + '\n用户：' + requestText) +
         content.text
       const pair: Turn = {
         q: question,
+        memoryCount: notes?.length || undefined,
+        initialContext: previous ? '最近的有效文字记录（最多 5 轮、9000 字符）' : undefined,
         plan: b.plan === true,
         imageCount: inputs.length || undefined,
         attachments,
@@ -1700,6 +1909,7 @@ async function start({
       }
       if (!thread) state.threads.unshift(t)
       if (attachments && !pending && !retry && state.draftFiles) delete state.draftFiles[key]
+      if (t.revisionOf && !pending && !retry && state.drafts?.[key] === question) delete state.drafts[key]
       if (project) state.lastProjectId = project.id
       if (t.archived) delete t.archived
       if (retry && last && !last.review?.count) {
@@ -1718,6 +1928,7 @@ async function start({
         write,
         session,
         dshSession,
+        openSession,
         images: inputs,
         disablePowerShell,
       })
@@ -1840,7 +2051,14 @@ async function start({
       )
       if (req.headers.origin) requireThat(req.headers.origin === origin || req.headers.origin === remote)
       let raw = ''
-      const limit = target === '/api/draft-files' ? 12500000 : target === '/api/private' ? 6000000 : 215000
+      const limit =
+        target === '/api/draft-files'
+          ? 12500000
+          : target === '/api/private'
+            ? 6000000
+            : target === '/api/save-file' || target === '/api/snippets'
+              ? 850000
+              : 215000
       req.setEncoding('utf8')
       for await (const chunk of req) {
         raw += chunk
@@ -1885,6 +2103,7 @@ async function start({
       if (api === 'approve-tool' || (api === 'remote-action' && body.action === 'decide'))
         event += body.allow === true ? '-allow' : '-deny'
       if (api === 'respond' && body.hold === true) event = 'manual'
+      if (api === 'live-review') event = ''
       if (api === 'review' && body.restore) event = 'restore'
       if (api === 'private' && body.write === true && body.plan !== true) event = 'private-write'
       if ((api === 'private' || (api === 'queue' && body.action === 'resume')) && body.rememberWrite === true)

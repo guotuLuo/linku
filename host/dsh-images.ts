@@ -6,6 +6,8 @@ import type { Progress } from './types'
 
 interface AcpUpdate {
   sessionUpdate?: string
+  used?: number
+  size?: number
   content?: { type?: string; text?: string }
   status?: string
   title?: string
@@ -65,13 +67,30 @@ export function dshImages(
 
   function update(event: AcpUpdate) {
     const { sessionUpdate, content, toolCallId } = event
-    if (sessionUpdate === 'agent_message_chunk' && content?.type === 'text' && typeof content.text === 'string') {
+    if (
+      sessionUpdate === 'usage_update' &&
+      typeof event.size === 'number' &&
+      event.size > 0 &&
+      typeof event.used === 'number'
+    )
+      progress({ window: { context: event.size, occupied: event.used } })
+    if (
+      sessionUpdate === 'agent_message_chunk' &&
+      content?.type === 'text' &&
+      typeof content.text === 'string'
+    ) {
       answer += content.text
       progress({ partial: answer.slice(0, 30000) })
     } else if (sessionUpdate === 'tool_call' || sessionUpdate === 'tool_call_update') {
-      const tool = tools(sessionUpdate === 'tool_call'
-        ? { type: 'tool_call', callId: toolCallId, tool: event.title, input: event.rawInput }
-        : { type: 'tool_result', callId: toolCallId, status: event.status === 'completed' ? 'completed' : 'error' })
+      const tool = tools(
+        sessionUpdate === 'tool_call'
+          ? { type: 'tool_call', callId: toolCallId, tool: event.title, input: event.rawInput }
+          : {
+              type: 'tool_result',
+              callId: toolCallId,
+              status: event.status === 'completed' ? 'completed' : 'error',
+            }
+      )
       if (tool) progress({ tool })
     }
   }
@@ -79,9 +98,15 @@ export function dshImages(
     if (method) {
       // ACP may ask for escalation. A workspace grant never grants extra capabilities.
       if (id != null) {
-        if (method === 'session/request_permission') send({ id, result: { outcome: { outcome: 'cancelled' } } })
+        if (method === 'session/request_permission')
+          send({ id, result: { outcome: { outcome: 'cancelled' } } })
         else send({ id, error: { code: -32601, message: 'Method not supported' } })
-      } else if (method === 'session/update' && sessionId && params?.sessionId === sessionId && params.update) {
+      } else if (
+        method === 'session/update' &&
+        sessionId &&
+        params?.sessionId === sessionId &&
+        params.update
+      ) {
         update(params.update)
       }
       return
@@ -91,7 +116,8 @@ export function dshImages(
       const caps = result?.agentCapabilities
       if (error || result?.protocolVersion !== 1 || !caps) return fail(unavailable)
       if (caps.promptCapabilities?.image !== true) return fail(unsupported)
-      if (previous && !caps.sessionCapabilities?.resume) return fail('此版本 DSH 不支持图片会话续接，请升级后重试。')
+      if (previous && !caps.sessionCapabilities?.resume)
+        return fail('此版本 DSH 不支持图片会话续接，请升级后重试。')
       request(2, previous ? 'session/resume' : 'session/new', { cwd, mcpServers: [], sessionId: previous })
     } else if (pending === 2) {
       const active = result?.configOptions?.find((o) => o.id === 'model')
@@ -110,10 +136,13 @@ export function dshImages(
       request(3, 'session/prompt', { sessionId, prompt: [{ type: 'text', text: options.input }, ...blocks] })
     } else if (pending === 3) {
       if (error) {
-        if (/does not declare image|image input.*not supported/i.test(error.message || '')) return fail(unsupported)
-        return fail(error.code === -32602
-          ? 'DSH 无法读取图片，请检查图片格式和尺寸。'
-          : 'DSH 图片请求失败，请检查模型的图片能力和本机附件目录。')
+        if (/does not declare image|image input.*not supported/i.test(error.message || ''))
+          return fail(unsupported)
+        return fail(
+          error.code === -32602
+            ? 'DSH 无法读取图片，请检查图片格式和尺寸。'
+            : 'DSH 图片请求失败，请检查模型的图片能力和本机附件目录。'
+        )
       }
       if (result?.stopReason === 'cancelled') return fail('已停止')
       if (!answer.trim() || !['end_turn', 'max_tokens'].includes(result?.stopReason || ''))
@@ -131,5 +160,5 @@ export function dshImages(
     }
   })
   request(1, 'initialize', { protocolVersion: 1, clientCapabilities: {} })
-  return () => pending === 1 ? unavailable : 'DSH 图片会话意外中断，请检查模型配置。'
+  return () => (pending === 1 ? unavailable : 'DSH 图片会话意外中断，请检查模型配置。')
 }

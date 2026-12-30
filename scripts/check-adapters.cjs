@@ -13,7 +13,7 @@ const requests=[]
 const sentModels=[]
 const codexParams=[]
 const longInput='BullBear file fixture\n'+'def evaluate(order) { return order.status } // 模拟\n'.repeat(240)+'最后一行 9X'
-let receivedLongInput=false
+let receivedLongInput=false,receivedOpenContext=false
 let editFixture=false
 let fileTask=null
 const fixtureImage='data:image/png;base64,'+fs.readFileSync(path.join(__dirname,'../build/host/web/icon-32.png')).toString('base64')
@@ -31,6 +31,7 @@ const server=http.createServer(async(req,res)=>{
   if(wire.includes(JSON.stringify(longInput).slice(1,-1)))receivedLongInput=true
   if(wire.includes('data:image/'))receivedImage=true
   if(wire.includes('follow-up fixture'))receivedSteer=true
+  if(wire.includes('open-session-second')&&body?.messages?.some(m=>m.role==='assistant'&&JSON.stringify(m.content).includes(expected)))receivedOpenContext=true
   if(steer&&req.url.includes('/responses')){
     const fn=steer;steer=null
     await new Promise(r=>setTimeout(r,150))
@@ -203,6 +204,25 @@ async function main(){
   fs.writeFileSync(cfg,JSON.stringify({model:'loopback/fixture',small_model:'loopback/fixture',enabled_providers:['loopback'],
     provider:{loopback:{npm:'@ai-sdk/openai-compatible',name:'Loopback',options:{baseURL:url,apiKey:'local-fixture'},models:{fixture:{name:'Fixture'},'fixture-alt':{name:'Chosen',attachment:true,modalities:{input:['text','image'],output:['text']}}}}}}))
   process.env.OPENCODE_CONFIG=cfg
+  if(process.argv.includes('--open-session')){
+    if(!installed.OpenCode)throw Error('OpenCode unavailable')
+    const store=temp('store')
+    let current
+    const ask=(prompt,project)=>run(installed.OpenCode,'OpenCode',prompt,AbortSignal.timeout(30000),{
+      config:{model:'fixture-alt',provider:'loopback'},project,
+      openSession:{store,existing:current,bind:s=>{current=s}}
+    })
+    for(const project of [undefined,{dir:temp('sample'),id:'sample',name:'sample'}]){
+      current=undefined
+      receivedOpenContext=false
+      const first=await ask('open-session-first',project)
+      if(!current?.id||!first.includes(expected))throw Error('Missing native OpenCode session')
+      const next=await ask('open-session-second',project)
+      if(!receivedOpenContext||!next.includes(expected))throw Error('OpenCode did not resume')
+      console.log('Real OpenCode native session resumed using local fixture:',project?'project':'chat')
+    }
+    return
+  }
   const dsh=installed.DSH
   if(dsh){
     const args=[...(dsh.prefix||[]),'--profile','headless','--dump-config']

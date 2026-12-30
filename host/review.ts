@@ -2,7 +2,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import crypto from 'node:crypto'
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
-import { createTwoFilesPatch } from 'diff'
+import { structuredPatch } from 'diff'
 import { checkedFolder, git, isGitRoot, changes, visiblePart, privateEntry, redact } from './workspace'
 import type { Project, Turn, ChangeSet } from '../shared/contracts'
 
@@ -66,7 +66,7 @@ const location = (dir: string, id: string) => {
 export function discardReview(dir: string, t: Turn) {
   if (t.review) fs.rmSync(location(dir, t.review.id), { force: true })
 }
-export function capture(dir: string, p: Project, t: Turn, start: Image) {
+function delta(p: Project, start: Image) {
   const end = image(checkedFolder(p.dir))
   const list: Delta[] = []
   let size = 0
@@ -82,12 +82,76 @@ export function capture(dir: string, p: Project, t: Turn, start: Image) {
     }
     list.push({ name, before, after })
   }
+  return { list, partial: start.partial || end.partial }
+}
+export function capture(dir: string, p: Project, t: Turn, start: Image) {
+  const { list, partial } = delta(p, start)
   const id = crypto.randomUUID()
   fs.mkdirSync(path.join(dir, 'reviews'), { recursive: true, mode: 0o700 })
   fs.writeFileSync(location(dir, id), JSON.stringify({ project: p.id, list }), { flag: 'wx', mode: 0o600 })
-  t.review = { id, count: list.length, partial: start.partial || end.partial }
+  t.review = { id, count: list.length, partial }
 }
-export function review(dir: string, p: Project, t: Turn, restore?: string[]): ChangeSet {
+type Choice = NonNullable<Turn['decisions']>[number]
+function blocks(f: Delta) {
+  return (
+    structuredPatch(f.name, f.name, f.before ?? '', f.after ?? '', undefined, undefined, { timeout: 150 })
+      ?.hunks || []
+  )
+}
+function display(list: Delta[], t?: Turn): ChangeSet {
+  return {
+    branch: t ? '本轮变更' : '实时变更',
+    total: list.length,
+    files: list.map((f) => {
+      const { name, before, after } = f
+      const parts = blocks(f).map((h, i) => ({
+        lines: [
+          '@@ -' + h.oldStart + ',' + h.oldLines + ' +' + h.newStart + ',' + h.newLines + ' @@',
+          ...h.lines,
+        ],
+        decision: t?.decisions?.find((d) => d.file === name && d.hunk === i)?.action,
+      }))
+      const lines = parts.flatMap((p) => p.lines)
+      const truncated = lines.length > 1500 || lines.some((l) => l.length > 2000)
+      const note = t?.review?.restored?.includes(name)
+        ? '已回退'
+        : truncated || !lines.length
+          ? '预览不完整，请在本机检查'
+          : undefined
+      return {
+        name,
+        state: before === undefined ? 'A' : after === undefined ? 'D' : 'M',
+        plus: lines.filter((l) => l.startsWith('+')).length,
+        minus: lines.filter((l) => l.startsWith('-')).length,
+        lines: lines.slice(0, 1500).map((l) => l.slice(0, 2000)),
+        note,
+        parts: !note && t ? parts : undefined,
+      }
+    }),
+  }
+}
+export function liveReview(p: Project, start: Image) {
+  const diff = delta(p, start)
+  return { ...display(diff.list), partial: diff.partial }
+}
+// Hunks refer to exact spans in the original immutable snapshot. Work backwards
+// so rejecting an earlier hunk never changes the coordinates of later ones.
+function resolved(f: Delta, choices: Choice[]) {
+  const rejected = choices.filter((c) => c.file === f.name && c.action === 'reject')
+  if (!rejected.length) return f.after
+  const hunks = blocks(f)
+  if (!hunks.length) throw Error('无法计算变更')
+  if (rejected.length === hunks.length) return f.before
+  const split = (s: string | undefined) => s?.match(/[^\n]*\n|[^\n]+$/g) ?? []
+  const a = split(f.before),
+    b = split(f.after)
+  for (const c of rejected.sort((x, y) => y.hunk - x.hunk)) {
+    const h = hunks[c.hunk]
+    b.splice(h.newStart - 1, h.newLines, ...a.slice(h.oldStart - 1, h.oldStart - 1 + h.oldLines))
+  }
+  return b.join('')
+}
+export function review(dir: string, p: Project, t: Turn, restore?: string[], choice?: Choice): ChangeSet {
   const ref = t.review
   if (!ref) throw Error('此轮没有快照')
   const data = JSON.parse(fs.readFileSync(location(dir, ref.id), 'utf8')) as {
@@ -95,11 +159,28 @@ export function review(dir: string, p: Project, t: Turn, restore?: string[]): Ch
     list: Delta[]
   }
   if (data.project !== p.id) throw Error('项目不匹配')
+  const choices = t.decisions || []
+  if (choice) {
+    const f = data.list.find((f) => f.name === choice.file)
+    if (
+      !f ||
+      !Number.isInteger(choice.hunk) ||
+      !display([f], t).files[0].parts?.[choice.hunk] ||
+      !['accept', 'reject'].includes(choice.action) ||
+      choices.some((c) => c.file === choice.file && c.hunk === choice.hunk)
+    )
+      throw Error('变更块已处理或不可用')
+    restore = [choice.file]
+  }
   if (restore) {
     const folder = checkedFolder(p.dir)
     const selected = data.list.filter((f) => restore.includes(f.name))
     if (!selected.length || selected.length !== restore.length) throw Error('请选择需要回退的文件')
     const verified = selected.map((f) => {
+      if (ref.restored?.includes(f.name)) throw Error('文件已回退')
+      if (!choice && choices.some((c) => c.file === f.name)) throw Error('此文件已经按块处理')
+      const expected = resolved(f, choices)
+      const result = choice ? resolved(f, [...choices, choice]) : f.before
       const parts = f.name.split('/')
       if (!parts.every(usable)) throw Error('无效路径')
       let file = folder
@@ -111,47 +192,26 @@ export function review(dir: string, p: Project, t: Turn, restore?: string[]): Ch
       file = path.join(file, parts.at(-1)!)
       const st = fs.lstatSync(file, { throwIfNoEntry: false })
       if (
-        f.after === undefined
+        expected === undefined
           ? !!st
           : !st?.isFile() ||
             st.nlink !== 1 ||
             st.size > 131072 ||
-            !fs.readFileSync(file).equals(Buffer.from(f.after))
+            !fs.readFileSync(file).equals(Buffer.from(expected))
       )
         throw Error('文件已再次修改，取消回退：' + f.name)
-      return { file, f }
+      return { file, f, result, expected }
     })
-    for (const { file, f } of verified) {
-      if (f.before === undefined) fs.unlinkSync(file)
-      else fs.writeFileSync(file, f.before, { flag: f.after === undefined ? 'wx' : 'w' })
-      ;(ref.restored ??= []).push(f.name)
+    for (const { file, f, result, expected } of verified) {
+      if (expected !== result) {
+        if (result === undefined) fs.unlinkSync(file)
+        else fs.writeFileSync(file, result, { flag: expected === undefined ? 'wx' : 'w' })
+      }
+      if (choice) (t.decisions ??= []).push(choice)
+      else (ref.restored ??= []).push(f.name)
     }
   }
-  return {
-    branch: '本轮变更',
-    total: data.list.length,
-    files: data.list.map(({ before, after, name }) => {
-      const lines = (
-        createTwoFilesPatch(name, name, before ?? '', after ?? '', undefined, undefined, { timeout: 150 }) ??
-        ''
-      )
-        .split('\n')
-        .slice(4, -1)
-      const truncated = lines.length > 1500 || lines.some((l) => l.length > 2000)
-      return {
-        name,
-        state: before === undefined ? 'A' : after === undefined ? 'D' : 'M',
-        plus: lines.filter((l) => l.startsWith('+')).length,
-        minus: lines.filter((l) => l.startsWith('-')).length,
-        lines: lines.slice(0, 1500).map((l) => l.slice(0, 2000)),
-        note: ref.restored?.includes(name)
-          ? '已回退'
-          : truncated || !lines.length
-            ? '预览不完整，请在本机检查'
-            : undefined,
-      }
-    }),
-  }
+  return display(data.list, t)
 }
 export async function gitAction(p: Project, action: unknown, value: string) {
   const cwd = checkedFolder(p.dir)

@@ -5,7 +5,7 @@ import os from 'node:os'
 import { routeFor, codexEvents } from './codex-run'
 import { usage, toolEvent, harnessTools } from './workspace'
 import { projectTurn } from './project-codex'
-import { chatDirectory, prepareCodex } from './codex-runtime'
+import { chatDirectory, prepareCodex, privateDirectory, sessionScope } from './codex-runtime'
 import { dshRuntime } from './dsh'
 import { dshImages } from './dsh-images'
 import { copyRollout, directoryKey, validHarnessId } from './native-project'
@@ -70,7 +70,7 @@ function invocation(
   name: Engine,
   out: string,
   effort: Effort = 'default',
-  { config = {}, project, write = false, patch, dshSession, images }: RunOptions = {}
+  { config = {}, project, write = false, patch, dshSession, openSession, images }: RunOptions = {}
 ) {
   const { model, provider, profile } = config
   switch (name) {
@@ -108,6 +108,7 @@ function invocation(
         '--pure',
         '--agent',
         project && write ? 'build' : 'plan',
+        ...(openSession?.existing ? ['--session', openSession.existing.id] : []),
         '--format',
         'json',
         ...(model ? ['--model', provider ? provider + '/' + model : model] : []),
@@ -121,7 +122,7 @@ function invocation(
         ...patches,
         '--permission-mode',
         project && write ? 'workspace-write' : 'read-only',
-        ...(project && dshSession?.existing ? ['--session-id', dshSession.existing.id] : []),
+        ...(dshSession?.existing ? ['--session-id', dshSession.existing.id] : []),
         '--json',
         '-',
       ]
@@ -156,6 +157,7 @@ function run(
     approve,
     session,
     dshSession,
+    openSession,
     images,
     registerSteer,
     disablePowerShell,
@@ -234,22 +236,39 @@ function run(
     let patch
     let persistence: ReturnType<typeof dshRuntime>['persistence']
     let cwd = dir
+    let openScope = ''
+    if (name === 'OpenCode' && openSession) {
+      try {
+        if (!project) cwd = privateDirectory(openSession.store, 'opencode-chat')
+        openScope = sessionScope(project?.dir || cwd, config)
+        const prior = openSession.existing
+        if (prior && (prior.scope !== openScope || !/^ses_[a-zA-Z0-9_-]{5,96}$/.test(prior.id)))
+          throw Error('OpenCode 项目或配置已变化，无法续接。')
+      } catch (e) {
+        cleanup()
+        reject(e)
+        return
+      }
+    }
     const imageTurn = name === 'DSH' && !!images?.length
     if (name === 'DSH') {
       try {
+        if (dshSession?.chatOnly) cwd = privateDirectory(dshSession.store, 'dsh-chat')
         const runtime = dshRuntime(dir, {
           config,
           imageTurn,
           disablePowerShell,
           session: dshSession,
-          projectDir: project?.dir,
+          projectDir: project?.dir || (dshSession?.chatOnly ? cwd : undefined),
         })
         persistence = runtime.persistence
         env.DSH_HOME = runtime.home
         if (imageTurn) env.DSH_PERMISSION_MODE = project && write ? 'workspace-write' : 'read-only'
         patch = runtime.patches
-        cwd = path.join(dir, 'work')
-        fs.mkdirSync(cwd)
+        if (!dshSession?.chatOnly) {
+          cwd = path.join(dir, 'work')
+          fs.mkdirSync(cwd)
+        }
       } catch (e) {
         cleanup()
         reject(e instanceof Error && !('code' in e) ? e : Error('无法创建 DSH 临时模型配置'))
@@ -272,7 +291,15 @@ function run(
         spec.exe,
         [
           ...(spec.prefix || []),
-          ...invocation(name, output, effort, { config, project, write, patch, dshSession, images }),
+          ...invocation(name, output, effort, {
+            config,
+            project,
+            write,
+            patch,
+            dshSession,
+            openSession,
+            images,
+          }),
           ...attachments,
         ],
         {
@@ -347,6 +374,7 @@ function run(
       : null
     signal?.addEventListener('abort', cancel, { once: true })
     if (signal?.aborted) cancel()
+    let openId = openSession?.existing?.id
     let dshId: string | undefined
     if (!codex && !imageTurn) {
       const harness = harnessTools()
@@ -354,6 +382,7 @@ function run(
       createInterface({ input: cp.stdout }).on('line', (line) => {
         if (done) return
         let x: HarnessEvent & {
+          sessionID?: string
           sessionId?: string
           cwd?: string
           part?: AgentItem & { tokens?: TokenCounts }
@@ -364,12 +393,24 @@ function run(
         } catch {
           return
         }
-        if (name === 'DSH' && persistence && dshSession && project && x.type === 'session') {
+        if (name === 'OpenCode' && openSession && x.sessionID) {
+          if (!/^ses_[a-zA-Z0-9_-]{5,96}$/.test(x.sessionID) || (openId && openId !== x.sessionID))
+            return stop('OpenCode 返回的会话不匹配。')
+          if (!openId) {
+            openId = x.sessionID
+            try {
+              openSession.bind({ id: openId, storage: 'native', scope: openScope })
+            } catch {
+              return stop('无法保存 OpenCode 会话关联。')
+            }
+          }
+        }
+        if (name === 'DSH' && persistence && dshSession && x.type === 'session') {
           const id = x.sessionId
           if (
             !validHarnessId(id) ||
             typeof x.cwd !== 'string' ||
-            directoryKey(x.cwd) !== directoryKey(project.dir) ||
+            directoryKey(x.cwd) !== directoryKey(project?.dir || cwd) ||
             (dshSession.existing && id !== dshSession.existing.id) ||
             (dshId && dshId !== id)
           ) {

@@ -2,6 +2,7 @@
 using System;
 using System.Diagnostics;
 using System.Drawing;
+using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
@@ -11,11 +12,16 @@ internal static class PickerBounds
 {
     private delegate bool Visit(IntPtr handle, IntPtr data);
     [DllImport("user32.dll")] private static extern bool EnumThreadWindows(int thread, Visit visit, IntPtr data);
+    [DllImport("user32.dll")] private static extern bool EnumChildWindows(IntPtr parent, Visit visit, IntPtr data);
+    [DllImport("user32.dll", CharSet=CharSet.Unicode)]
+    private static extern IntPtr SendMessage(IntPtr window, uint message, IntPtr param, StringBuilder value);
     [DllImport("user32.dll")] private static extern bool IsWindowVisible(IntPtr window);
     [DllImport("user32.dll")] private static extern IntPtr GetWindow(IntPtr window, int cmd);
     [DllImport("user32.dll")] private static extern int GetWindowThreadProcessId(IntPtr window, out int pid);
     [DllImport("user32.dll", CharSet=CharSet.Unicode)]
     private static extern int GetClassName(IntPtr window, StringBuilder text, int max);
+    [DllImport("user32.dll", CharSet=CharSet.Unicode)]
+    private static extern int GetWindowText(IntPtr window, StringBuilder text, int max);
     [DllImport("user32.dll")] private static extern bool GetWindowRect(IntPtr window, out Rect rect);
     [DllImport("user32.dll")] private static extern bool PostMessage(IntPtr window, uint msg, IntPtr w, IntPtr l);
     [DllImport("user32.dll")] private static extern bool IsZoomed(IntPtr window);
@@ -59,9 +65,37 @@ internal static class PickerBounds
             }
             if (dialog == IntPtr.Zero) Thread.Sleep(30);
         }
-        if (dialog == IntPtr.Zero) throw new TimeoutException("Missing native picker");
+        if (dialog == IntPtr.Zero) { Console.Error.WriteLine("Missing native picker"); return 2; }
         try {
             Thread.Sleep(250);
+            if (args.Length == 2 && args[1] == "export") {
+                var title = new StringBuilder(80);
+                GetWindowText(dialog, title, title.Capacity);
+                if (title.ToString() != "导出会话") { Console.Error.WriteLine("Unexpected dialog"); return 3; }
+                // Only touch the filename field of this test's Save As dialog.
+                string folder = AppDomain.CurrentDomain.BaseDirectory;
+                if (!new DirectoryInfo(folder).Name.StartsWith("bullbear-check-")) return 4;
+                string destination = null;
+                EnumChildWindows(dialog, (control, data) => {
+                    int process;
+                    var kind = new StringBuilder(80);
+                    GetClassName(control, kind, kind.Capacity);
+                    if (kind.ToString() != "Edit" || !IsWindowVisible(control) ||
+                        GetWindowThreadProcessId(control, out process) == 0 || process != pid) return true;
+                    var filename = new StringBuilder(512);
+                    SendMessage(control, 0xD, new IntPtr(filename.Capacity), filename);
+                    string ext = Path.GetExtension(filename.ToString());
+                    if (filename.ToString() != "本地续接示例" + ext || (ext != ".md" && ext != ".pdf" && ext != ".png")) return true;
+                    destination = Path.Combine(folder, "fixture" + ext);
+                    if (File.Exists(destination)) { destination = null; return false; }
+                    SendMessage(control, 0xC, IntPtr.Zero, new StringBuilder(destination));
+                    return false;
+                }, IntPtr.Zero);
+                if (destination == null) return 5;
+                PostMessage(dialog, 0x111, new IntPtr(1), IntPtr.Zero);
+                for (int i = 0; i < 120 && !File.Exists(destination); i++) Thread.Sleep(30);
+                return File.Exists(destination) ? 0 : 6;
+            }
             Rectangle box = Bounds(dialog);
             Rectangle work = Screen.FromHandle(owner).WorkingArea;
             Rectangle main = IsZoomed(owner) ? work : Bounds(owner);

@@ -33,6 +33,50 @@ internal sealed partial class Workbench
             Math.Min(work.Height, (int)Math.Round(580 * scale)));
     }
 
+    private bool exporting;
+    // The renderer can suggest a filename, never a directory. Keep arbitrary browser downloads blocked.
+    private async void SaveExport(CoreWebView2 browser, string message)
+    {
+        if (exporting || closing || message == null || message.Length > 46000000) return;
+        string[] fields = message.Split(new char[] { ':' }, 5);
+        Guid request;
+        if (fields.Length != 5 || !Guid.TryParseExact(fields[1], "D", out request)) return;
+        exporting = true;
+        string result = "error";
+        try {
+            string ext = fields[2];
+            if (ext != "md" && ext != "pdf" && ext != "png") return;
+            string name = fields[3];
+            if (name.Length < 1 || name.Length > 100 || name.IndexOfAny(System.IO.Path.GetInvalidFileNameChars()) >= 0) return;
+            byte[] content = Convert.FromBase64String(fields[4]);
+            if (content.Length == 0 || content.Length > 33554432) return;
+            if (ext == "md") new System.Text.UTF8Encoding(false, true).GetCharCount(content);
+            if (ext == "pdf" && (content.Length < 5 || System.Text.Encoding.ASCII.GetString(content, 0, 5) != "%PDF-")) return;
+            if (ext == "png" && (content.Length < 8 || BitConverter.ToString(content, 0, 8) != "89-50-4E-47-0D-0A-1A-0A")) return;
+            // Never enter a modal loop inside a WebView2 message callback.
+            await Task.Yield();
+            if (closing) return;
+            using (var save = new SaveFileDialog()) {
+                save.Title = "导出会话";
+                save.DefaultExt = ext;
+                save.Filter = ext.ToUpperInvariant() + " (*." + ext + ")|*." + ext;
+                save.FileName = name + "." + ext;
+                save.RestoreDirectory = true;
+                save.OverwritePrompt = true;
+                if (save.ShowDialog(this) != DialogResult.OK) { result = "cancel"; return; }
+                if (!String.Equals(System.IO.Path.GetExtension(save.FileName), "." + ext, StringComparison.OrdinalIgnoreCase)) return;
+                using (var output = save.OpenFile())
+                    await output.WriteAsync(content, 0, content.Length);
+                result = "done";
+            }
+        } catch (Exception) {
+            result = "error";
+        } finally {
+            exporting = false;
+            if (!closing) browser.PostWebMessageAsString("export:" + fields[1] + ":" + result);
+        }
+    }
+
     private async Task PrepareWindowFrame(CoreWebView2 browser, Uri start)
     {
         // WebView2 does the native caption hit testing for CSS app-region:drag,
@@ -55,7 +99,11 @@ internal sealed partial class Workbench
             Uri source;
             if (closing || !Uri.TryCreate(e.Source, UriKind.Absolute, out source) ||
                 source.GetLeftPart(UriPartial.Authority) != origin || source.AbsolutePath != "/") return;
-            // The page has no host objects. Accept only literal caption actions.
+            if (e.WebMessageAsJson.StartsWith("\"export:", StringComparison.Ordinal)) {
+                SaveExport(browser, e.TryGetWebMessageAsString());
+                return;
+            }
+            // The page has no host objects. Only literal caption actions reach the switch.
             switch (e.WebMessageAsJson) {
                 case "\"frame:light\"":
                 case "\"frame:dark\"":

@@ -35,4 +35,9 @@ await build({
   define:{'process.env.NODE_ENV':'"production"',__BULLBEAR_VERSION__:JSON.stringify(createRequire(import.meta.url)('../package.json').version)}
 })
 await build({entryPoints:['src/sw.ts'],outfile:web+'/sw.js',target:'es2022',bundle:true,minify:true})
+// Keep optional, local-only parsers and syntax grammars off the launch path.
+await copyFile('node_modules/pdfjs-dist/build/pdf.worker.min.mjs',web+'/pdf-worker.js')
+await Promise.all(['reader','syntax'].map(name=>build({
+  entryPoints:['src/'+name+'.ts'],outfile:web+'/'+name+'.js',format:'esm',target:'es2022',bundle:true,minify:true,legalComments:'eof'
+})))
 console.log('BullBear · web ready')

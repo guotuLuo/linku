@@ -1,4 +1,5 @@
 import fs from 'node:fs'
+import { createHash, randomUUID } from 'node:crypto'
 import path from 'node:path'
 import { promisify } from 'node:util'
 import { execFile } from 'node:child_process'
@@ -74,6 +75,68 @@ export function visiblePart(name: string) {
 // A directory-only tool must never open a file, even if it was passed the wrong path.
 export const privateEntry =
   /^(?:\.codex|\.dsh|\.config|\.opencode|\.azure|\.kube|\.docker|\.gnupg|\.git-credentials|\.pypirc|\.yarnrc(?:\.yml)?|BullBear-(?:Desktop|Web)-Data|auth\.json|secrets?(?:\..+)?|.*\.(?:kdbx|jks|keystore|p8))$/i
+const revisionOf = (b: Buffer) => createHash('sha256').update(b).digest('hex')
+
+// Compare the original bytes (including the BOM and line endings) before replacing an existing file.
+export function saveText(root: string, relative: string, revision: string, text: string) {
+  const parts = relative.split('/')
+  if (
+    !parts.length ||
+    parts.length > 64 ||
+    relative.length > 2048 ||
+    parts.some((p) => !visiblePart(p) || privateEntry.test(p))
+  )
+    throw Error('此路径不可编辑')
+  let file = checkedFolder(root)
+  for (const part of parts) {
+    file = path.join(file, part)
+    if (fs.lstatSync(file).isSymbolicLink() || path.relative(file, fs.realpathSync.native(file)))
+      throw Error('路径发生变化')
+  }
+  const verify = () => {
+    const stat = fs.lstatSync(file)
+    if (!stat.isFile() || stat.nlink !== 1 || stat.size > 131072) throw Error('文件不可编辑')
+    const bytes = fs.readFileSync(file)
+    if (revisionOf(bytes) !== revision) throw Error('文件已在其他地方修改，请重新打开后再保存')
+    const original = bytes.toString('utf8')
+    if (
+      /\r(?!\n)/.test(original) ||
+      (/\r\n/.test(original) && /(?<!\r)\n/.test(original)) ||
+      !bytes.equals(Buffer.from(original)) ||
+      original.includes('\0') ||
+      redact(original) !== original ||
+      original.split('\n').length > 1200
+    )
+      throw Error('仅可编辑完整的 UTF-8 文件')
+    return { original, mode: stat.mode }
+  }
+  const { original, mode } = verify()
+  const result =
+    (original.startsWith('\ufeff') ? '\ufeff' : '') +
+    text.replace(/^\ufeff/, '').replace(/\r?\n/g, original.includes('\r\n') ? '\r\n' : '\n')
+  if (
+    /\r(?!\n)/.test(result) ||
+    result.includes('\0') ||
+    Buffer.byteLength(result) > 131072 ||
+    result.split('\n').length > 1200
+  )
+    throw Error('仅支持 128 KiB、1200 行以内的文本')
+  if (result === original) return
+  const tmp = path.join(path.dirname(file), '.bullbear-' + randomUUID() + '.tmp')
+  const fd = fs.openSync(tmp, 'wx', mode)
+  try {
+    try {
+      fs.writeFileSync(fd, result)
+      fs.fsyncSync(fd)
+    } finally {
+      fs.closeSync(fd)
+    }
+    verify()
+    fs.renameSync(tmp, file)
+  } finally {
+    fs.rmSync(tmp, { force: true })
+  }
+}
 export async function projectContent(
   dir: string,
   relative: string,
@@ -115,6 +178,16 @@ export async function projectContent(
     return {
       type: 'file',
       text: redact(lines.slice(0, 1200).join('\n')),
+      ...(!kind &&
+      stat.size === bytesRead &&
+      lines.length <= 1200 &&
+      !parts.some((n) => privateEntry.test(n)) &&
+      redact(text) === text &&
+      buffer.subarray(0, bytesRead).equals(Buffer.from(text)) &&
+      !/\r(?!\n)/.test(text) &&
+      !(/\r\n/.test(text) && /(?<!\r)\n/.test(text))
+        ? { revision: revisionOf(buffer.subarray(0, bytesRead)) }
+        : {}),
       truncated: stat.size > bytesRead || lines.length > 1200,
     }
   } finally {

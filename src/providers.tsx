@@ -32,6 +32,10 @@ export const defaults = (engine?: Engine): ModelChoice => ({
   model: '',
 })
 export interface ReasoningOptions {
+  image?: boolean
+  window?: number
+  fast?: boolean
+  native?: boolean
   efforts?: string[]
   inherited?: Effort
 }
@@ -144,6 +148,10 @@ export function ModelPicker({
   }, [engine])
   useEffect(() => {
     onReasoning?.({
+      image: selected?.image,
+      window: selected?.window,
+      fast: selected?.fast,
+      native: chosen?.native,
       efforts: selected?.efforts,
       inherited: chosen?.configuredEffort ?? selected?.defaultEffort,
     })
