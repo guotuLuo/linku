@@ -1,0 +1,571 @@
+/* The settings page keeps the current chat mounted in the background. */
+dialog.settingsDialog {
+  inset: 0;
+  width: 100%;
+  height: 100dvh;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  overflow: hidden;
+}
+.settingsDialog::backdrop {
+  background: var(--paper);
+  backdrop-filter: none;
+}
+.settingsPage {
+  --settingsAccent: light-dark(#2656d9, #83aaff);
+  --settingsQuiet: light-dark(#70737d, #ababb5);
+  --settingsRail: light-dark(#f8f8f9, #161618);
+  --settingsBorder: light-dark(#e7e7eb, #36363a);
+  --settingsField: 224px;
+  --settingsHeader: 50px;
+  display: grid;
+  grid-template-columns: clamp(204px, 18.6vw, 250px) minmax(0, 1fr);
+  grid-template-rows: var(--settingsHeader) minmax(0, 1fr);
+  grid-template-areas: 'rail head' 'rail panel';
+  height: 100%;
+  background: light-dark(#fcfcfd, #1b1b1d);
+}
+.settingsPage small {
+  color: var(--settingsQuiet);
+  font-size: 12.5px;
+  line-height: 1.55;
+}
+.settingsRail {
+  grid-area: rail;
+  display: flex;
+  flex-direction: column;
+  padding: 0 8px;
+  border-right: 1px solid var(--settingsBorder);
+  background: var(--settingsRail);
+  min-height: 0;
+}
+.settingsSearch {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 0 10px;
+  height: var(--settingsHeader);
+  flex: none;
+  color: var(--settingsQuiet);
+}
+.settingsSearch input {
+  background: transparent;
+  padding: 0;
+  border: none;
+  min-height: 30px;
+  font-size: 14px;
+}
+.settingsSearch kbd {
+  font:
+    500 12px/19px Inter,
+    sans-serif;
+  border-radius: 4px;
+  min-width: 20px;
+  text-align: center;
+  background: var(--line);
+}
+.settingsRail nav {
+  flex: 1;
+  overflow: auto;
+  scrollbar-width: thin;
+  padding: 1px;
+}
+.settingsRail nav button {
+  width: 100%;
+  min-height: 35px;
+  color: var(--settingsQuiet);
+  font-size: 14px;
+  justify-content: flex-start;
+  gap: 10px;
+  padding: 5px 10px;
+  margin-bottom: 3px;
+}
+.settingsRail nav button svg {
+  stroke-width: 1.65;
+}
+.settingsRail nav button:hover {
+  color: var(--ink);
+}
+.settingsRail nav button[aria-current] {
+  background: light-dark(white, #29292d);
+  box-shadow: var(--shadow);
+  color: var(--ink);
+  font-weight: 525;
+}
+.settingsRail nav small {
+  font-size: 12px;
+  font-weight: 500;
+  margin: 23px 10px 6px;
+  color: var(--muted);
+}
+.settingsRail .archiveCount {
+  margin-left: auto;
+}
+.settingsRail nav p {
+  font-size: 13px;
+  padding: 10px;
+  color: var(--muted);
+}
+.settingsBrand {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  font-weight: 600;
+  padding: 16px 10px;
+  font-size: 13px;
+}
+.settingsBrand img {
+  width: 24px;
+  height: 24px;
+  border-radius: 7px;
+}
+.settingsBrand small {
+  font-size: 11.5px;
+  margin-left: auto;
+}
+.settingsHeader {
+  grid-area: head;
+  display: flex;
+  align-items: center;
+  border-bottom: 1px solid var(--settingsBorder);
+  gap: 8px;
+  padding: 0 12px 0 22px;
+  user-select: none;
+  app-region: drag;
+  -webkit-app-region: drag;
+}
+.settingsHeader h1 {
+  display: flex;
+  align-items: center;
+  gap: 13px;
+  font-size: 14px;
+  font-weight: 525;
+  margin-right: auto;
+  white-space: nowrap;
+  overflow: hidden;
+}
+.settingsHeader h1 span {
+  color: var(--settingsQuiet);
+  font-weight: 450;
+}
+.settingsHeader h1 span + span {
+  color: var(--muted);
+}
+.settingsHeader button {
+  app-region: no-drag;
+  -webkit-app-region: no-drag;
+  flex: none;
+}
+.settingsHeader .settingsReset {
+  font-size: 12px;
+  gap: 6px;
+  padding: 4px 7px;
+  color: var(--settingsQuiet);
+}
+.settingsHeader .settingsReset svg {
+  width: 14px;
+  height: 14px;
+}
+.settingsHeader .settingsMenu {
+  display: none;
+}
+.settingsExit svg:first-child,
+:root.native .settingsExit svg:last-child {
+  display: none;
+}
+:root.native .settingsExit {
+  order: -1;
+}
+:root.native .settingsExit svg:first-child {
+  display: block;
+}
+:root.native .settingsHeader {
+  padding-left: 12px;
+  padding-right: max(149px, calc(100vw - env(titlebar-area-width, 100vw) + 10px));
+}
+:root.native .settingsHeader::after {
+  content: '';
+  width: 1px;
+  height: 15px;
+  background: var(--edge);
+  flex: none;
+}
+.settingsContent {
+  grid-area: panel;
+  overflow: auto;
+  padding: 28px clamp(24px, 5vw, 82px);
+  scrollbar-width: thin;
+  scrollbar-color: var(--edge) transparent;
+}
+.settingsInner {
+  max-width: 848px;
+  margin-inline: auto;
+}
+.settingsInner,
+.pairingPanel {
+  display: flex;
+  flex-direction: column;
+  gap: 32px;
+}
+.settingsGroup h2 {
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 24px;
+  margin: 0 0 12px 16px;
+}
+.settingsHeading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 12px;
+  gap: 10px;
+}
+.settingsHeading h2 {
+  margin-bottom: 0;
+}
+.settingsCard {
+  background: var(--paper);
+  border-radius: 12px;
+  border: 1px solid var(--settingsBorder);
+  box-shadow: 0 1px 3px #00000008;
+}
+.prefRow,
+.settingsCard > .switchline,
+.resetConfirm {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 18px;
+  padding: 14px 17px;
+  min-height: 61px;
+  font-size: 14px;
+}
+.settingsCard > :is(.prefRow, .switchline, .settingsStack) + :is(.prefRow, .switchline, .settingsStack) {
+  border-top: 1px solid var(--line);
+}
+.settingsPage strong,
+.prefRow .engine {
+  font-weight: 500;
+  font-size: 14px;
+}
+.prefRow small,
+.settingsCard > .switchline small {
+  margin-top: 2px;
+}
+.prefRow > div:first-child,
+.settingsCard > .switchline > div:first-child {
+  flex: 1;
+  overflow-wrap: anywhere;
+}
+.settingsPage .switchline button {
+  width: 31px;
+  height: 18px;
+  min-height: 18px;
+  padding: 2.5px;
+  background: light-dark(#d4d5db, #525259);
+}
+.settingsPage .switchline button span {
+  width: 13px;
+  height: 13px;
+  box-shadow: 0 1px 2px #0002;
+}
+.settingsPage .switchline button[aria-checked='true'] {
+  background: var(--settingsAccent);
+}
+.settingsPage .switchline button[aria-checked='true'] span {
+  background: light-dark(white, #162b51);
+}
+.settingsPage .prefTheme {
+  padding: 2px;
+  gap: 2px;
+  border-radius: 9px;
+  flex: none;
+  width: var(--settingsField);
+}
+.settingsPage .prefTheme button {
+  padding: 2px;
+  min-height: 26px;
+  gap: 5px;
+  font-size: 12.5px;
+}
+.prefTheme svg {
+  width: 14px;
+  height: 14px;
+}
+.prefName,
+.prefSelect {
+  width: var(--settingsField);
+  flex: none;
+  display: flex;
+  gap: 6px;
+  position: relative;
+  align-items: center;
+}
+.prefName button {
+  flex: none;
+  min-height: 30px;
+  padding: 3px 9px;
+}
+.prefSelect svg {
+  position: absolute;
+  right: 10px;
+  pointer-events: none;
+  width: 14px;
+  height: 14px;
+  color: var(--muted);
+}
+.settingsPage .prefSelect select,
+.prefName input,
+.settingsPage .accounts input,
+.pairingPanel input:not([type='checkbox']) {
+  min-height: 31px;
+  width: 100%;
+  padding: 4px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--edge);
+  background: var(--paper);
+  color: var(--ink);
+  font:
+    400 13px/1.5 Inter,
+    'Noto SC',
+    sans-serif;
+  box-shadow: 0 1px 2px #00000008;
+}
+.settingsPage .prefSelect select {
+  appearance: none;
+  cursor: pointer;
+  padding-right: 28px;
+}
+.settingsPage :is(.prefSelect select, .prefName input, .accounts input, .pairingPanel input):focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--settingsAccent) 28%, transparent);
+  border-color: var(--settingsAccent);
+}
+.settingsPage .settingsStack {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 17px;
+  font-size: 13px;
+}
+.settingsPage .accounts .spread {
+  gap: 10px;
+}
+.settingsCard .settingsStack {
+  border-top: 1px solid var(--line);
+}
+.settingsPage .usageSummary {
+  gap: 18px;
+  padding: 20px;
+}
+.settingsPage .usageTotal strong {
+  font-size: 23px;
+  font-weight: 600;
+}
+.settingsPage .usageRow small {
+  font-size: 13px;
+  color: var(--text);
+}
+.settingsPage .usageBreakdown {
+  row-gap: 15px;
+  font-size: 13px;
+  padding: 3px 0;
+}
+.settingsPage .usageSummary > small {
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+}
+.settingsPage .archiveList {
+  margin: 0;
+  max-height: none;
+  overflow: visible;
+  padding: 6px;
+}
+.settingsPage .archiveGroup summary {
+  min-height: 42px;
+  padding-inline: 12px;
+}
+.settingsPage .archiveRow {
+  padding: 4px 9px 4px 32px;
+}
+.settingsPage .archiveGroup + .archiveGroup {
+  border-top: 1px solid var(--line);
+  padding-top: 4px;
+}
+.settingsPage .archiveEmpty {
+  padding-block: 36px;
+}
+.settingsPage .pairingPanel .notice {
+  font-size: 12.5px;
+  padding: 10px 14px;
+  margin: 0;
+}
+.settingsPage .pairingPanel .primary {
+  align-self: flex-end;
+}
+.settingsPage .invite img {
+  max-width: 100%;
+}
+.settingsPage .invite button {
+  white-space: normal;
+}
+.settingsPage .resetConfirm {
+  font-size: 13px;
+  flex-wrap: wrap;
+}
+.settingsPage .resetConfirm .inline {
+  margin-left: auto;
+}
+.phoneThreads {
+  padding: 16px;
+  overflow: auto;
+}
+.phoneThreads .thread time {
+  margin-left: auto;
+  font-size: 12px;
+  color: var(--muted);
+}
+.phoneThreads > small {
+  padding: 24px;
+  text-align: center;
+}
+
+@media (min-width: 721px) and (max-height: 850px) {
+  .settingsContent {
+    padding-block: 21px;
+  }
+  .settingsInner {
+    gap: 25px;
+  }
+  .prefRow,
+  .settingsCard > .switchline {
+    padding-block: 12px;
+    min-height: 56px;
+  }
+}
+@media (max-width: 960px) {
+  .settingsContent {
+    padding-inline: 24px;
+  }
+  .settingsPage {
+    --settingsField: 198px;
+  }
+}
+@media (max-width: 720px) {
+  .settingsPage {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas: 'head' 'panel';
+    --settingsField: min(57%, 202px);
+  }
+  .settingsHeader {
+    padding-inline: 9px;
+    gap: 6px;
+  }
+  .settingsHeader .settingsMenu {
+    display: inline-flex;
+  }
+  .settingsHeader h1 {
+    gap: 8px;
+  }
+  .settingsRail {
+    display: none;
+    grid-area: panel;
+  }
+  .menuOpen .settingsRail {
+    display: flex;
+    border: none;
+  }
+  .menuOpen .settingsContent {
+    display: none;
+  }
+  .settingsContent {
+    padding: 20px 12px 40px;
+  }
+  .settingsInner,
+  .pairingPanel {
+    gap: 24px;
+  }
+  .settingsGroup h2 {
+    margin-left: 10px;
+    font-size: 15px;
+    margin-bottom: 9px;
+  }
+  .settingsHeading h2 {
+    margin-bottom: 0;
+  }
+  .settingsPage .settingsStack,
+  .settingsPage .usageSummary {
+    padding: 12px;
+    gap: 12px;
+  }
+  .settingsPage .prefRow,
+  .settingsPage .switchline {
+    padding: 12px;
+    gap: 12px;
+    min-height: 56px;
+  }
+  .settingsPage .prefTheme svg {
+    display: none;
+  }
+  .settingsPage .archiveRow {
+    padding: 2px 3px 2px 6px;
+    gap: 4px;
+  }
+  .settingsPage .archiveTitle {
+    font-size: 12.5px;
+  }
+  .settingsPage .archiveRow time {
+    font-size: 11px;
+  }
+  .settingsPage .usageTotal strong {
+    font-size: 20px;
+  }
+  .settingsPage .usageSummary .segments button {
+    padding-inline: 1px;
+  }
+  .settingsPage .prefRow strong,
+  .settingsPage .switchline strong {
+    font-size: 13.5px;
+  }
+  .settingsPage .prefRow:has(.prefSelect) small {
+    display: none;
+  }
+  .settingsPage .prefName:has(button) {
+    width: min(70%, 220px);
+  }
+  .settingsPage .settingsBrand {
+    padding-bottom: calc(12px + env(safe-area-inset-bottom));
+  }
+}
+@media (max-width: 540px) {
+  .settingsHeader .settingsReset span {
+    display: none;
+  }
+  :root.native .settingsHeader {
+    gap: 2px;
+    padding-left: 4px;
+  }
+  :root.native .settingsHeader h1 span {
+    display: none;
+  }
+}
+@media (max-width: 370px) {
+  :root.native .settingsHeader .settingsReset {
+    padding: 4px;
+  }
+  .settingsPage .settingsStack,
+  .settingsPage .usageSummary {
+    padding: 10px;
+  }
+  .settingsPage .pairingPanel .segments button {
+    padding-inline: 2px;
+    gap: 2px;
+    font-size: 12px;
+  }
+  .settingsPage .pairingPanel .segments svg {
+    display: none;
+  }
+}

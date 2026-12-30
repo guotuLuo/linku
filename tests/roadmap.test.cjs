@@ -1,0 +1,837 @@
+const { test } = require('node:test')
+const assert = require('node:assert/strict')
+const os = require('node:os')
+const path = require('node:path')
+const fs = require('node:fs')
+const { start } = require('../build/host/server.js')
+const { engines } = require('../build/host/agents.js')
+
+async function fixture(t, run = async (_spec, name) => '测试回显 ' + name, extra = {}) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bb-test-'))
+  const options = {
+    dir,
+    environment: {},
+    installed: Object.fromEntries(engines.map((x) => [x, true])),
+    runner: run,
+    ...extra,
+  }
+  let server = await start(options)
+  t.after(() => {
+    server.close()
+    fs.rmSync(dir, { recursive: true, force: true })
+  })
+  async function send(token, name, body = {}, extra = {}) {
+    const r = await fetch(server.origin + '/api/' + name, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token, ...extra },
+      body: JSON.stringify(body),
+    })
+    const result = await r.json()
+    if (!r.ok) throw Error('HTTP ' + r.status + ' ' + result.error)
+    return result
+  }
+  const user =
+    (token) =>
+    (...args) =>
+      send(token, ...args)
+  const own = (...args) => send(server.url.split('#key=')[1], ...args)
+  async function pair(role, name) {
+    const { url } = await own('pair', { name, role })
+    const code = url.split('#pair=')[1]
+    const { token } = await send('', 'claim', { code })
+    await assert.rejects(send('', 'claim', { code }), /401/)
+    return user(token)
+  }
+  return {
+    own,
+    pair,
+    send,
+    dir,
+    restart: async (change) => {
+      server.close()
+      if (change) {
+        const file = path.join(dir, 'workspace.json')
+        const data = JSON.parse(fs.readFileSync(file, 'utf8'))
+        change(data)
+        fs.writeFileSync(file, JSON.stringify(data))
+      }
+      server = await start(options)
+    },
+  }
+}
+
+const { execFileSync } = require('node:child_process')
+const { setTimeout: delay } = require('node:timers/promises')
+const http = require('node:http')
+const crypto = require('node:crypto')
+const { active } = require('../build/host/sharing.js')
+function tmp(t) {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'bb-v1-'))
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }))
+  return root
+}
+async function until(check, timeout = 6000) {
+  const start = Date.now()
+  do {
+    const v = await check()
+    if (v) return v
+    await delay(35)
+  } while (Date.now() - start < timeout)
+  throw Error('timeout: ' + check)
+}
+const plain = { engine: 'Codex', question: '测试' }
+const share = {
+  title: '基金助手',
+  engine: 'DSH',
+  about: '客服服务',
+  category: 'own',
+  team: true,
+  support: true,
+  auto: false,
+  qa: [['基金怎么查', '查看基金页面']],
+}
+const getThread = async (own, id) => (await own('state')).threads.find((t) => t.id === id)
+test('0.5 edit queue and steer independently, retain drafts, fork sanitized snapshots and isolate handoffs', async (t) => {
+  let release, additional
+  const hold = new Promise((r) => (release = r))
+  const calls = []
+  const { own, dir, pair, restart } = await fixture(t, async (_, name, prompt, signal, options) => {
+    calls.push({ name, prompt, images: options.images })
+    if (calls.length === 1) {
+      options.registerSteer(async (v) => {
+        additional = v
+      })
+      await hold
+    }
+    return '回答'
+  })
+  const phone = await pair('mobile', '手机')
+  const img = 'data:image/png;base64,iVBORw0KGgo='
+  const { id } = await own('private', { ...plain, images: [img] })
+  assert.equal(calls[0].images[0], img)
+  await own('queue', { id, action: 'steer', text: '补充' })
+  assert.equal(additional, '补充')
+  await own('queue', { id, action: 'add', text: '排队' })
+  const item = (await getThread(own, id)).queue[0].id
+  await own('queue', { id, action: 'edit', item, text: '修改后' })
+  await assert.rejects(phone('queue', { id, action: 'remove', item }), /403/)
+  release()
+  await until(async () => (await getThread(own, id)).pairs[1]?.status === 'done')
+  assert.match(calls[1].prompt, /修改后/)
+  const fork = await own('fork', { id, index: 0, side: true })
+  const copy = await getThread(own, fork.id)
+  assert.equal(copy.pairs.length, 1)
+  assert.equal(copy.pairs[0].inherited, true)
+  assert.equal(copy.codexSession, undefined)
+  const move = await own('handoff', { id, engine: 'OpenCode', confirm: true, text: '仅这条' })
+  assert.equal(calls.length, 2)
+  await own('save-draft', { key: 'thread:' + id, text: '另一个草稿' })
+  await restart()
+  assert.equal((await own('state')).drafts['thread:' + move.id], '仅这条')
+  assert.equal((await own('state')).drafts['thread:' + id], '另一个草稿')
+  assert.equal((await phone('state')).threads.length, 1)
+  assert.doesNotMatch(fs.readFileSync(path.join(dir, 'workspace.json'), 'utf8'), /iVBOR/)
+  assert.equal((await getThread(own, id)).pairs[0].steers[0], '补充')
+  await own('remove-thread', { id: move.id })
+  await own('save-draft', { key: 'thread:' + move.id, text: '关闭时迟到的草稿' })
+  assert.equal((await own('state')).drafts['thread:' + move.id], undefined)
+})
+test('0.5 local Codex JSONL, DSH zstd, OpenCode SQLite imports do not read tool records or invoke runners', async (t) => {
+  const root = tmp(t)
+  const save = (key, value) => {
+    const prev = process.env[key]
+    process.env[key] = value
+    t.after(() => {
+      if (prev === undefined) delete process.env[key]
+      else process.env[key] = prev
+    })
+  }
+  for (const e of ['CODEX_HOME', 'DSH_HOME']) save(e, path.join(root, e))
+  save('OPENCODE_DB', path.join(root, 'opencode.db'))
+  const dump = (e, f, records) => {
+    const base = path.join(root, e, 'sessions', 'test')
+    fs.mkdirSync(base, { recursive: true })
+    fs.writeFileSync(
+      path.join(base, f),
+      Buffer.concat(
+        records.map((r) => {
+          const data = Buffer.from(JSON.stringify(r) + '\n')
+          return f.endsWith('.zstd') ? require('node:zlib').zstdCompressSync(data) : data
+        })
+      )
+    )
+  }
+  dump('CODEX_HOME', 'session.jsonl', [
+    { type: 'session_meta', payload: { id: 'abc', cwd: root } },
+    ...['user', 'assistant', 'tool'].map((role) => ({
+      type: 'response_item',
+      payload: { role, type: 'message', content: [{ type: 'text', text: role }] },
+    })),
+  ])
+  dump('DSH_HOME', 'session.v4.jsonl.zstd', [
+    { type: 'session', id: 'abc', cwd: root },
+    { type: 'user/message', data: { role: 'user', content: [{ type: 'text', text: 'user' }] } },
+    {
+      type: 'assistant/message',
+      data: { message: { role: 'assistant', content: [{ type: 'text', text: 'assistant' }] } },
+    },
+  ])
+  const db = new (require('node:sqlite').DatabaseSync)(process.env.OPENCODE_DB)
+  db.exec(
+    'CREATE TABLE session(id,title,directory,time_updated);CREATE TABLE message(id,session_id,data,time_created);CREATE TABLE part(message_id,data,time_created)'
+  )
+  db.prepare('INSERT INTO session VALUES (?,?,?,?)').run('abc', '对话', root, Date.now())
+  for (const [idx, role] of ['user', 'assistant'].entries()) {
+    db.prepare('INSERT INTO message VALUES (?,?,?,?)').run(idx, 'abc', JSON.stringify({ role }), idx)
+    db.prepare('INSERT INTO part VALUES (?,?,?)').run(idx, JSON.stringify({ type: 'text', text: role }), idx)
+  }
+  db.close()
+  const { own, pair } = await fixture(t, async () => {
+    throw Error('unexpected invocation')
+  })
+  const phone = await pair('mobile', '手机')
+  for (const engine of engines) {
+    const { rows } = await own('history', { engine })
+    assert.equal(rows.length, 1, engine)
+    const { id } = await own('history', { engine, key: rows[0].key })
+    assert.equal((await getThread(own, id)).pairs[0].a, 'assistant')
+    assert.equal((await own('history', { engine, key: rows[0].key })).id, id)
+    await assert.rejects(phone('history', { engine }), /403/)
+  }
+  assert.equal((await phone('state')).threads.length, 0)
+})
+test('0.6 plan, private files, selective undo, conflicts, Git and terminal are scoped to the chosen project', async (t) => {
+  const root = tmp(t),
+    p = path.join(root, '项目')
+  fs.mkdirSync(p)
+  const git = (...args) => execFileSync('git', args, { cwd: p, windowsHide: true, encoding: 'utf8' })
+  git('init', '--quiet')
+  git('config', 'core.autocrlf', 'false')
+  git('config', 'user.email', 'local@example.invalid')
+  git('config', 'user.name', 'BullBear test')
+  const file = path.join(p, 'code.ts')
+  fs.writeFileSync(file, 'initial\n')
+  git('add', 'code.ts')
+  git('commit', '-qm', 'init')
+  const { own, dir, pair } = await fixture(
+    t,
+    async (_, name, input, signal, opts) => {
+      if (opts.write) {
+        fs.writeFileSync(file, 'edited\n')
+        fs.writeFileSync(path.join(p, 'new.md'), 'draft\n')
+        fs.writeFileSync(path.join(p, '.env'), 'ignored')
+      } else assert.match(input, /仅做计划/)
+      return '完成'
+    },
+    { chooseDirectory: async () => p }
+  )
+  const { id: projectId } = await own('add-project')
+  const { id } = await own('private', { ...plain, write: true, plan: true, projectId })
+  await until(async () => (await getThread(own, id)).pairs.at(-1).status === 'done')
+  assert.equal(fs.readFileSync(file, 'utf8'), 'initial\n')
+  await own('private', { ...plain, id, write: true, projectId, confirmWrite: projectId })
+  const { id: confirm } = await until(async () => (await getThread(own, id)).pairs.at(-1).review)
+  const view = await own('review', { id, index: 1 })
+  assert.equal(view.total, 2)
+  assert.ok(view.files.find((f) => f.name === 'code.ts').lines.includes('+edited'))
+  const mobile = await pair('mobile', '手机')
+  await assert.rejects(mobile('review', { id, index: 1 }), /403/)
+  fs.writeFileSync(file, 'later\n')
+  await assert.rejects(own('review', { id, index: 1, restore: ['new.md', 'code.ts'], confirm }), /再次修改/)
+  assert.ok(fs.existsSync(path.join(p, 'new.md')))
+  await own('review', { id, index: 1, restore: ['new.md'], confirm })
+  assert.equal(fs.existsSync(path.join(p, 'new.md')), false)
+  assert.equal(fs.readFileSync(file, 'utf8'), 'later\n')
+  const op = (action, value) => own('git', { projectId, action, value, confirm: projectId })
+  await op('stage', 'code.ts')
+  await assert.rejects(op('branch', 'feature'), /先处理工作区/)
+  await op('unstage', 'code.ts')
+  assert.equal(git('diff', '--cached', '--name-only'), '')
+  await op('stage', 'code.ts')
+  await op('commit', 'test-commit')
+  fs.unlinkSync(path.join(p, '.env'))
+  const branch = git('branch', '--show-current').trim()
+  await op('branch', 'feature')
+  assert.equal(git('branch', '--show-current').trim(), 'feature')
+  await op('switch', branch)
+  const bare = path.join(root, 'remote.git')
+  git('init', '--bare', '-q', bare)
+  git('remote', 'add', 'origin', bare)
+  git('config', 'push.default', 'current')
+  await op('push')
+  assert.equal(git('--git-dir=' + bare, 'rev-parse', 'refs/heads/' + branch), git('rev-parse', 'HEAD'))
+  assert.equal(git('log', '-1', '--format=%s').trim(), 'test-commit')
+  const tree = await op('worktree')
+  assert.equal(
+    fs.readFileSync(
+      path.join((await own('state')).projects.find((x) => x.id === tree.id).dir, 'code.ts'),
+      'utf8'
+    ),
+    'later\n'
+  )
+  await own('terminal', {
+    projectId,
+    action: 'send',
+    confirm: projectId,
+    command: process.platform === 'win32' ? 'Write-Output (13 + 18)' : 'echo $((13 + 18))',
+  })
+  await until(async () => (await own('terminal', { projectId, action: 'read' })).text.includes('31'))
+  await own('terminal', { projectId, action: 'stop', confirm: projectId })
+  await own('remove-thread', { id })
+  assert.equal(fs.existsSync(path.join(dir, 'reviews', confirm + '.json')), false)
+})
+test('0.8 grants belong to one phone, bind approvals once and deny elevated continuation', async (t) => {
+  const root = tmp(t),
+    calls = []
+  const { own, pair } = await fixture(
+    t,
+    async (_, name, input, signal, opts) => {
+      calls.push(opts)
+      if (opts.write)
+        return (await opts.approve({ kind: 'file', detail: 'edit selected fixture' }))
+          ? 'approved'
+          : 'rejected'
+      return 'read only'
+    },
+    { chooseDirectory: async () => root }
+  )
+  const phone = await pair('mobile', '手机'),
+    second = await pair('mobile', '备机')
+  const { id: projectId } = await own('add-project')
+  const { id } = await own('private', { ...plain, write: true, projectId, confirmWrite: projectId })
+  const device = (await own('state')).devices.find((d) => d.name === '手机').id
+  assert.equal((await phone('state')).remote.tasks.length, 0)
+  await own('remote-rights', { id: device, ids: [id], reply: true, approve: true })
+  const task = (await phone('state')).remote.tasks[0]
+  const approve = { id, action: 'decide', at: task.at, requestId: task.approval.requestId, allow: true }
+  await assert.rejects(second('remote-action', approve), /403/)
+  await phone('remote-action', approve)
+  await assert.rejects(phone('remote-action', approve), /409/)
+  await until(async () => (await getThread(own, id)).pairs[0].a === 'approved')
+  await phone('remote-action', {
+    id,
+    at: task.at,
+    action: 'reply',
+    engine: 'DSH',
+    write: true,
+    confirmWrite: projectId,
+    question: '补充',
+  })
+  assert.equal(calls[1].write, false)
+  const view = await phone('state')
+  assert.ok(!JSON.stringify(view.remote).includes(root))
+  assert.equal((await second('state')).remote.tasks.length, 0)
+  await own('remote-rights', { id: device, ids: [] })
+  assert.equal((await phone('state')).remote.tasks.length, 0)
+  await assert.rejects(phone('remote-action', approve), /403/)
+  await assert.rejects(phone('push-subscribe', { subscription: { endpoint: 'http://127.0.0.1' } }), /422/)
+  assert.equal((await phone('push-key')).key.length, 87)
+  await own('revoke', { id: device })
+  await assert.rejects(phone('state'), /401/)
+})
+test('0.9 published knowledge, consent windows, revisions and transfer strip the old draft', async (t) => {
+  const { own, pair } = await fixture(t)
+  const employee = await pair('member', '同事'),
+    cs = await pair('support', '客服')
+  await own('agent', share)
+  const a = (await own('state')).agents.at(-1)
+  await own('publish', { agent: a.id, revision: 1, question: '查询方式', answer: '基金页面', confirm: true })
+  await assert.rejects(
+    own('publish', { agent: a.id, revision: 1, question: '无效', answer: '回答', confirm: true }),
+    /409/
+  )
+  await assert.rejects(
+    own('publish', { agent: a.id, revision: 2, question: '手机号', answer: '回答', confirm: true }),
+    /422/
+  )
+  await employee('agent', { ...share, title: '转派助手', teamAuto: false })
+  const b = (await employee('state')).agents.at(-1)
+  const { id } = await cs('ask', { agent: a.id, question: '查询方式' })
+  assert.equal((await own('state')).tickets[0].draft, '基金页面')
+  await own('transfer', { id, revision: 1, agent: b.id, targetRevision: 1 })
+  const tkt = (await employee('state')).tickets[0]
+  assert.equal(tkt.draft, '')
+  assert.equal(tkt.question, '查询方式')
+  await assert.rejects(own('respond', { id, revision: 2, reply: '无权限' }), /403/)
+  await employee('respond', { id, revision: 2, reply: '人工答复' })
+  assert.equal((await cs('state')).tickets[0].reply, '人工答复')
+  await employee('agent', { ...share, agent: b.id, revision: 1, expiresAt: Date.now() - 1 })
+  await assert.rejects(cs('ask', { agent: b.id, question: '过期' }), /403/)
+  assert.equal(
+    active({ hours: { weekdays: true, from: '20:00', to: '02:00' } }, new Date('2026-01-03T01:00:00')),
+    true
+  )
+  assert.equal(
+    active({ hours: { weekdays: true, from: '09:00', to: '18:00' } }, new Date('2026-01-03T10:00:00')),
+    false
+  )
+})
+
+test('1.0 SSO verifies audience, expiry, role and replay; policy applies to host too; logs redact content', async (t) => {
+  const root = tmp(t),
+    keys = path.join(root, 'keys.json'),
+    policy = path.join(root, 'policy.json')
+  const { privateKey, publicKey } = crypto.generateKeyPairSync('ec', { namedCurve: 'prime256v1' })
+  fs.writeFileSync(keys, JSON.stringify({ keys: [{ ...publicKey.export({ format: 'jwk' }), kid: 'test' }] }))
+  fs.writeFileSync(
+    policy,
+    JSON.stringify({
+      requireSSO: true,
+      engines: ['DSH'],
+      models: ['DSH:approved'],
+      writes: false,
+      allowCliDrafts: false,
+      terminal: false,
+      handoff: false,
+      mobile: false,
+    })
+  )
+  const { own, send, dir } = await fixture(t, undefined, {
+    makeCatalog: () => ({ select: async (name, id = 'default', model = '') => ({ id, model, label: name }) }),
+    environment: {
+      BULLBEAR_POLICY_FILE: policy,
+      BULLBEAR_SSO_ISSUER: 'https://issuer.invalid',
+      BULLBEAR_SSO_AUDIENCE: 'desk',
+      BULLBEAR_SSO_JWKS: keys,
+    },
+  })
+  const { SignJWT } = await import('jose')
+  const sign = (groups = ['bullbear-member'], aud = 'desk', expiry = '4m') =>
+    new SignJWT({ groups, name: '成员' })
+      .setProtectedHeader({ alg: 'ES256', kid: 'test' })
+      .setIssuer('https://issuer.invalid')
+      .setAudience(aud)
+      .setSubject('fake-user')
+      .setIssuedAt()
+      .setJti(crypto.randomUUID())
+      .setExpirationTime(expiry)
+      .sign(privateKey)
+  const login = (jwt) => send('', 'sso', {}, { 'x-bullbear-identity': jwt })
+  assert.equal((await send('', 'auth-options')).sso, true)
+  for (const token of [
+    await sign(['other']),
+    await sign(undefined, 'other'),
+    await sign(undefined, 'desk', 1),
+    await sign(['bullbear-member', 'bullbear-support']),
+  ])
+    await assert.rejects(login(token), /401/)
+  const assertion = await sign(),
+    first = await login(assertion)
+  await assert.rejects(login(assertion), /401/)
+  const one = await send(first.token, 'state')
+  assert.equal(one.user.role, 'member')
+  assert.equal((await send((await login(await sign())).token, 'state')).user.id, one.user.id)
+  await assert.rejects(send(first.token, 'admin'), /403/)
+  await send(first.token, 'logout')
+  await assert.rejects(send(first.token, 'state'), /401/)
+  await assert.rejects(own('pair', { name: 'test', role: 'member' }), /403/)
+  await assert.rejects(own('private', plain), /403/)
+  await assert.rejects(own('private', { ...plain, engine: 'DSH' }), /422/)
+  await own('private', { engine: 'DSH', model: 'approved', question: 'private-text-fixture' })
+  const report = await own('admin')
+  assert.equal(report.policy.requireSSO, true)
+  assert.ok(report.recent.some((x) => x.action === 'private' && x.status === 200))
+  assert.ok(report.recent.some((x) => x.action === 'sso' && x.status === 401))
+  const raw = fs.readFileSync(path.join(dir, 'audit.jsonl'), 'utf8')
+  for (const v of [assertion, first.token, 'private-text-fixture', 'fake-user']) assert.ok(!raw.includes(v))
+})
+test('1.0 public inbox, internal drafting, approval, retries and revocation across repeated polls', async (t) => {
+  let incoming = [],
+    drafts = [],
+    outputs = [],
+    retries = 0,
+    cli = 0
+  const server = http.createServer(async (req, res) => {
+    let raw = ''
+    for await (const chunk of req) raw += chunk
+    const data = JSON.parse(raw)
+    if (req.headers.authorization !== 'Bearer ' + (req.url === '/internal' ? 'inner' : 'outside')) {
+      res.writeHead(401)
+      res.end()
+      return
+    }
+    if (req.url === '/inbox/poll') return res.end(JSON.stringify({ messages: incoming }))
+    if (req.url === '/internal') {
+      drafts.push(data)
+      return res.end(JSON.stringify({ choices: [{ message: { content: '模型草稿' } }] }))
+    }
+    if (req.url === '/inbox/reply') {
+      if (data.id === '1' && !retries++) {
+        res.writeHead(503)
+        res.end()
+        return
+      }
+      outputs.push(data)
+      res.end('{}')
+      return
+    }
+    res.writeHead(404)
+    res.end()
+  })
+  await new Promise((r) => server.listen(0, '127.0.0.1', r))
+  t.after(() => {
+    server.closeAllConnections()
+    server.close()
+  })
+  const origin = 'http://127.0.0.1:' + server.address().port
+  const { own, dir, restart } = await fixture(
+    t,
+    async () => {
+      cli++
+      return 'unexpected'
+    },
+    {
+      environment: {
+        BULLBEAR_BRIDGE_URL: origin + '/inbox',
+        BULLBEAR_BRIDGE_TOKEN: 'outside',
+        BULLBEAR_DSH_TOKEN: 'inner',
+        BULLBEAR_DSH_URL: origin + '/internal',
+        BULLBEAR_DSH_MODEL: 'internal',
+        BULLBEAR_POLL_MS: '1000',
+      },
+    }
+  )
+  await own('agent', { ...share, auto: true, internalDraft: true, keywords: '基金' })
+  const a = (await own('state')).agents.at(-1)
+  incoming = [
+    { id: '1', question: '基金怎么查？' },
+    { id: '2', question: '基金配置说明' },
+    { id: '3', agent: a.id, question: '查询客户手机号 123456789' },
+    { id: '4', question: '未分类' },
+    { id: '5', question: '基金其他问题' },
+  ]
+  const ticket = await until(async () =>
+    (await own('state')).tickets.find((t) => t.question === '基金配置说明' && t.draft)
+  )
+  assert.equal(ticket.state, 'pending')
+  assert.equal(ticket.draft, '模型草稿')
+  assert.equal(
+    outputs.some((x) => x.id === '2'),
+    false
+  )
+  await assert.rejects(own('draft', { id: ticket.id, revision: ticket.revision, engine: 'Codex' }), /403/)
+  const previous = incoming
+  incoming = []
+  await own('respond', { id: ticket.id, revision: ticket.revision, reply: '已核对答复' })
+  await until(() => outputs.length === 4)
+  assert.deepEqual(
+    outputs.find((x) => x.id === '2'),
+    { id: '2', state: 'answered', reply: '已核对答复' }
+  )
+  assert.equal(outputs.find((x) => x.id === '1').reply, '查看基金页面')
+  assert.equal(outputs.find((x) => x.id === '3').state, 'blocked')
+  assert.equal(outputs.find((x) => x.id === '4').state, 'manual')
+  assert.equal(cli, 0)
+  assert.equal(drafts.length, 2)
+  assert.ok(!JSON.stringify(drafts).includes('123456789'))
+  assert.ok(!JSON.stringify(outputs).includes('模型草稿'))
+  await own('agent', { ...share, agent: a.id, revision: 1, support: false })
+  await until(() => outputs.length === 5)
+  assert.equal(outputs.find((x) => x.id === '5').state, 'manual')
+  incoming = previous
+  await restart()
+  await until(async () => (await own('admin')).bridge.last)
+  assert.equal(outputs.length, 5)
+  assert.equal((await own('state')).tickets.filter((t) => t.external).length, 4)
+  assert.doesNotMatch(fs.readFileSync(path.join(dir, 'workspace.json'), 'utf8'), /123456789|outside|inner/)
+})
+
+test('project editing grants belong to a live thread and never follow forks, mobile users, archive or restart', async (t) => {
+  const project = tmp(t)
+  const seen = []
+  const { own, pair, restart, dir } = await fixture(
+    t,
+    async (_, engine, prompt, signal, opts) => {
+      seen.push({ engine, write: opts.write })
+      return 'ok'
+    },
+    { chooseDirectory: async () => project }
+  )
+  const { id: projectId } = await own('add-project')
+  const mobile = await pair('mobile', '测试手机')
+  for (const engine of engines) {
+    const msg = { engine, projectId, question: '任务', write: true }
+    const grant = { ...msg, confirmWrite: projectId, rememberWrite: true }
+    await assert.rejects(own('private', { ...msg, rememberWrite: true }), /403/)
+    await assert.rejects(own('private', { ...grant, plan: true }), /403/)
+    const { id } = await own('private', grant)
+    assert.deepEqual((await own('state')).editGrants, [id])
+    assert.equal((await mobile('state')).editGrants, undefined)
+    await assert.rejects(mobile('revoke-edit', { id }), /403/)
+    await assert.rejects(mobile('private', { ...grant, id }), /403/)
+    await assert.rejects(own('private', { ...msg, id, projectId: 'other' }), /409/)
+    await assert.rejects(own('private', { ...msg, id, confirmWrite: 'other' }), /403/)
+    await assert.rejects(own('private', msg), /403/)
+    const branch = await own('fork', { id, index: 0, side: true })
+    await assert.rejects(own('private', { ...msg, id: branch.id }), /403/)
+    await own('private', { ...msg, id })
+    assert.deepEqual(seen.at(-1), { engine, write: true })
+    await own('revoke-edit', { id })
+    await assert.rejects(own('private', { ...msg, id }), /403/)
+    await own('private', { ...grant, id })
+    await own('private', { ...msg, id, plan: true })
+    assert.equal(seen.at(-1).write, false)
+    await assert.rejects(own('private', { ...msg, id }), /403/)
+    await own('private', { ...grant, id })
+    await own('update-thread', { id, archived: true })
+    await own('update-thread', { id, archived: false })
+    await assert.rejects(own('private', { ...msg, id }), /403/)
+    await own('private', { ...grant, id })
+    assert.doesNotMatch(fs.readFileSync(path.join(dir, 'workspace.json'), 'utf8'), /editGrants|rememberWrite/)
+    await restart()
+    assert.deepEqual((await own('state')).editGrants, [])
+    await assert.rejects(own('private', { ...msg, id }), /403/)
+  }
+})
+test('queued project tasks honor session grants and pause after revocation, read-only downgrade is allowed', async (t) => {
+  const project = tmp(t),
+    calls = []
+  const { own } = await fixture(
+    t,
+    async (_, engine, input, signal, opts) => {
+      return new Promise((resolve) => calls.push({ write: opts.write, done: () => resolve('ok') }))
+    },
+    { chooseDirectory: async () => project }
+  )
+  const { id: projectId } = await own('add-project')
+  const { id } = await own('private', { ...plain, projectId, write: true, confirmWrite: projectId })
+  const enqueue = (text) => own('queue', { id, action: 'add', write: true, text })
+  await enqueue('排队一')
+  await enqueue('排队二')
+  calls[0].done()
+  await until(async () => (await getThread(own, id)).paused)
+  assert.equal(calls.length, 1)
+  const first = (await getThread(own, id)).queue[0].id
+  const resume = { id, action: 'resume', item: first }
+  await assert.rejects(own('queue', { ...resume, rememberWrite: true }), /403/)
+  await own('queue', { ...resume, confirmWrite: projectId, rememberWrite: true })
+  calls[1].done()
+  await until(() => calls.length === 3)
+  await enqueue('撤销后不能自动编辑')
+  await own('revoke-edit', { id })
+  calls[2].done()
+  await until(async () => (await getThread(own, id)).paused)
+  const next = (await getThread(own, id)).queue[0].id
+  await assert.rejects(own('queue', { ...resume, item: next }), /403/)
+  await own('queue', { ...resume, item: next, write: false })
+  calls[3].done()
+  await until(async () => !(await own('state')).running.length)
+  assert.deepEqual(
+    calls.map((c) => c.write),
+    [true, true, true, false]
+  )
+})
+test('granting an active project queue starts no duplicate task and drains in order', async (t) => {
+  const project = tmp(t),
+    calls = []
+  const { own } = await fixture(
+    t,
+    async (_, engine, prompt, signal, opts) =>
+      new Promise((resolve) => {
+        calls.push({ q: prompt.split('用户：').at(-1), write: opts.write, done: () => resolve('ok') })
+      }),
+    { chooseDirectory: async () => project }
+  )
+  const { id: projectId } = await own('add-project')
+  const { id } = await own('private', {
+    engine: 'DSH',
+    projectId,
+    write: true,
+    confirmWrite: projectId,
+    question: '首条',
+  })
+  const enqueue = (text) => own('queue', { id, action: 'add', write: true, text })
+  await enqueue('还有呢')
+  await enqueue('继续')
+  const top = (await getThread(own, id)).queue[0]
+  const auth = {
+    id,
+    item: top.id,
+    action: 'resume',
+    text: top.text,
+    write: true,
+    rememberWrite: true,
+    confirmWrite: projectId,
+  }
+  await assert.rejects(own('queue', { ...auth, confirmWrite: 'other' }), /403/)
+  await assert.rejects(own('queue', { ...auth, text: '过期' }), /409/)
+  await assert.rejects(own('queue', { ...auth, rememberWrite: false }), /403/)
+  assert.deepEqual((await own('state')).editGrants, [])
+  await own('queue', auth)
+  assert.equal(calls.length, 1)
+  assert.equal((await getThread(own, id)).queue.length, 2)
+  calls[0].done()
+  await until(() => calls.length === 2)
+  calls[1].done()
+  await until(() => calls.length === 3)
+  calls[2].done()
+  await until(async () => (await getThread(own, id)).pairs.at(-1).status === 'done')
+  assert.deepEqual(
+    calls.map((c) => c.q),
+    ['首条', '还有呢', '继续']
+  )
+  assert.ok(calls.every((c) => c.write))
+  const end = await getThread(own, id)
+  assert.equal(end.queue.length, 0)
+  assert.equal(end.paused, undefined)
+})
+test('a failed turn pauses its queue until a successful retry, restart requires explicit resumption', async (t) => {
+  const calls = []
+  const { own, restart } = await fixture(
+    t,
+    async (_, engine, prompt) =>
+      new Promise((resolve, reject) => {
+        calls.push({ done: () => resolve('ok'), fail: () => reject(Error('模拟异常')) })
+      })
+  )
+  const { id } = await own('private', plain)
+  const enqueue = (text) => own('queue', { id, action: 'add', text })
+  await enqueue('第二条')
+  calls[0].fail()
+  await until(async () => (await getThread(own, id)).paused === 'failed')
+  const last = (await getThread(own, id)).pairs.at(-1)
+  assert.equal(calls.length, 1)
+  await own('private', { engine: 'Codex', id, retry: true, previousAt: last.at })
+  calls[1].done()
+  await until(() => calls.length === 3)
+  await enqueue('第三条')
+  calls[2].fail()
+  await until(async () => (await getThread(own, id)).paused === 'failed')
+  await restart((data) => {
+    data.threads.find((t) => t.id === id).paused = true
+  })
+  const paused = await getThread(own, id)
+  assert.equal(paused.paused, 'restart')
+  assert.equal(calls.length, 3)
+  await own('queue', { id, action: 'resume', item: paused.queue[0].id })
+  calls[3].done()
+  await until(async () => (await getThread(own, id)).pairs.at(-1).status === 'done')
+  assert.equal((await getThread(own, id)).queue.length, 0)
+})
+test('DSH project tools prefer file operations and only pause PowerShell on sandbox startup failure', async (t) => {
+  const project = tmp(t),
+    calls = []
+  const { own, pair } = await fixture(
+    t,
+    async (_, engine, prompt, signal, opts) => {
+      assert.match(opts.dshSession?.instructions || prompt, /glob、grep/)
+      calls.push(opts.disablePowerShell)
+      if (calls.length === 1)
+        opts.progress({
+          tool: {
+            id: 'cmd',
+            label: '执行命令',
+            status: 'error',
+            detail: 'Get-ChildItem',
+            restriction: 'sandbox',
+          },
+        })
+      return 'ok'
+    },
+    { chooseDirectory: async () => project }
+  )
+  const { id: projectId } = await own('add-project')
+  const msg = { engine: 'DSH', question: '查看文件', projectId }
+  const { id } = await own('private', msg)
+  if (process.platform !== 'win32') await own('update-thread', { id, dshPowerShell: false })
+  await own('private', { ...msg, id })
+  const other = await pair('mobile', '只读设备')
+  await assert.rejects(other('update-thread', { id, dshPowerShell: true }), /403/)
+  await own('update-thread', { id, dshPowerShell: true })
+  await own('private', { ...msg, id })
+  assert.deepEqual(calls, [false, true, false])
+})
+
+test('Codex resolves a project by full path across pages and never creates after an invalid list', async (t) => {
+  const { codexProject } = require('../build/host/native-project.js')
+  const parent = tmp(t)
+  const dir = path.join(parent, 'A', '目录')
+  const project = { dir, name: '目录' }
+  const calls = []
+  const picked = await codexProject(project, async (method, params) => {
+    calls.push(method)
+    if (!params.cursor)
+      return {
+        data: [{ id: 'wrong', roots: [{ path: path.join(parent, 'B', '目录') }] }],
+        nextCursor: 'more',
+      }
+    return { data: [{ id: 'right', roots: [{ path: path.toNamespacedPath(dir) }] }] }
+  })
+  assert.equal(picked, 'right')
+  assert.deepEqual(calls, ['project/list', 'project/list'])
+  assert.equal(
+    await codexProject(project, async (method) => {
+      assert.equal(method, 'project/list')
+    }),
+    undefined
+  )
+  const keys = []
+  for (let i = 0; i < 2; i++) {
+    assert.equal(
+      await codexProject(project, async (method, params) => {
+        if (method === 'project/list') return { data: [] }
+        assert.equal(method, 'project/create')
+        keys.push(params.idempotencyKey)
+        return { project: { id: 'new', roots: params.roots } }
+      }),
+      'new'
+    )
+  }
+  assert.equal(keys[0], keys[1])
+})
+test('DSH project binding uses only the host record and skips standalone chat and one-off turns', async (t) => {
+  const dir = tmp(t),
+    calls = []
+  const stored = { id: 'session-one', scope: 'private', storage: 'local' }
+  const { own, restart, pair } = await fixture(
+    t,
+    async (_, engine, input, signal, opts) => {
+      const s = opts.dshSession
+      calls.push({ input, enabled: !!s, id: s?.existing?.id })
+      if (s && !s.existing) s.bind(stored)
+      return '答'
+    },
+    { chooseDirectory: async () => dir }
+  )
+  const { id: projectId } = await own('add-project')
+  const ask = { engine: 'DSH', question: '只发问题', dshSession: { id: 'spoof' }, sessionId: 'spoof' }
+  const { id } = await own('private', { ...ask, projectId })
+  assert.equal(calls[0].input, ask.question)
+  assert.equal(calls[0].id, undefined)
+  await restart()
+  await own('private', { ...ask, id, question: '追问' })
+  assert.equal(calls[1].input, '追问')
+  assert.equal(calls[1].id, stored.id)
+  await own('private', { ...ask, id, context: false })
+  await own('private', ask)
+  assert.equal(calls[2].enabled, false)
+  assert.equal(calls[3].enabled, false)
+  assert.deepEqual((await getThread(own, id)).dshSession, stored)
+  const mobile = await pair('mobile', '手机')
+  assert.doesNotMatch(JSON.stringify(await mobile('state')), /session-one/)
+  await assert.rejects(mobile('link-native', { id, sessionId: stored.id }), /403/)
+  await assert.rejects(own('link-native', { id, sessionId: 'spoof' }), /409/)
+})
+test('linking a Codex record keeps the original, rejects a different project and never overwrites native history', (t) => {
+  const { copyRollout } = require('../build/host/native-project.js')
+  const store = tmp(t),
+    home = tmp(t),
+    scope = 'a'.repeat(64),
+    id = crypto.randomUUID(),
+    project = { dir: tmp(t) }
+  const local = path.join(store, 'codex-sessions', scope)
+  const name = path.join('sessions', '2026', '12', '30', 'rollout-sample-' + id + '.jsonl')
+  const src = path.join(local, name)
+  fs.mkdirSync(path.dirname(src), { recursive: true })
+  const record = JSON.stringify({ type: 'session_meta', payload: { id, cwd: project.dir } }) + '\n'
+  fs.writeFileSync(src, record)
+  assert.throws(() => copyRollout(store, home, scope, id, { dir: home }))
+  const copy = () => copyRollout(store, home, scope, id, project)
+  copy()
+  copy()
+  assert.equal(fs.readFileSync(src, 'utf8'), record)
+  const dest = path.join(home, name)
+  fs.writeFileSync(dest, 'existing')
+  assert.throws(copy)
+  assert.equal(fs.readFileSync(dest, 'utf8'), 'existing')
+})

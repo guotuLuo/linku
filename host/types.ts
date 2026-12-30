@@ -1,0 +1,123 @@
+import type {
+  Activity,
+  Approval,
+  CodexSession,
+  NativeSession,
+  Device,
+  Engine,
+  Effort,
+  ServiceTier,
+  ModelRow,
+  Network,
+  Preferences,
+  Project,
+  ReviewTicket,
+  Sharing,
+  Thread,
+  Tool,
+} from '../shared/contracts'
+
+export interface StoredAgent extends Sharing {
+  id: string
+  title: string
+  engine: Engine
+  owner: string
+  author: string
+  about: string
+  revision: number
+  example: boolean
+}
+export interface StoredDevice extends Device {
+  realm?: string
+  assertion?: string
+  push?: import('web-push').PushSubscription
+  hash: string
+  user: string
+}
+export interface Workspace {
+  version: 1
+  preferences?: Preferences
+  seq: number
+  name: string
+  agents: StoredAgent[]
+  tickets: ReviewTicket[]
+  threads: Thread[]
+  devices: StoredDevice[]
+  accounts: Project[]
+  projects: Project[]
+  lastProjectId?: string
+  drafts?: Record<string, string>
+  assertions?: Record<string, number>
+  delivery?: Record<string, { ticket: string; receipt: string; sent?: number; drafted?: boolean }>
+}
+export interface Executable {
+  exe: string
+  env?: NodeJS.ProcessEnv
+  prefix?: string[]
+}
+export type Installed = Record<Engine, Executable | null>
+export interface LocalModel extends ModelRow {
+  home?: string
+  profile?: string
+  provider?: string
+  scope?: string
+}
+export interface Config {
+  id: string
+  label: string
+  model: string
+  serviceTier?: ServiceTier
+  configuredTier?: ServiceTier
+  configuredEffort?: Effort
+  base?: string
+  profile?: string
+  provider?: string
+  home?: string
+}
+export interface Connection {
+  name?: Network
+  options?: NodeJS.ProcessEnv
+}
+export type Progress = (
+  update: Partial<Omit<Activity, 'at' | 'engine' | 'approval'>> & { tool?: Tool }
+) => void
+export type Approve = (request: Approval) => Promise<boolean>
+export interface SessionOptions {
+  store: string
+  existing?: CodexSession
+  linkOnly?: boolean
+  title: string
+  bind: (session: CodexSession) => void
+}
+export interface HarnessSession {
+  store: string
+  instructions: string
+  existing?: NativeSession
+  bind: (session: NativeSession) => void
+}
+export interface RunOptions {
+  dshSession?: HarnessSession
+  images?: string[]
+  registerSteer?: (send: (message: string) => Promise<void>) => void
+  session?: SessionOptions
+  config?: Partial<Config>
+  project?: Project
+  write?: boolean
+  effort?: Effort
+  approve?: Approve
+  progress?: Progress
+  patch?: string | string[]
+  disablePowerShell?: boolean
+}
+export interface ProjectOptions extends RunOptions {
+  runtime?: import('./codex-runtime').CodexRuntime
+  chatOnly?: boolean
+  project: Project
+  write: boolean
+  config: Partial<Config>
+  effort: Effort
+  env: NodeJS.ProcessEnv
+  network?: Network
+  progress: Progress
+}
+export type ChooseDirectory = (kind: 'project' | 'account') => Promise<string | null>

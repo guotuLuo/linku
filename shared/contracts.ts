@@ -1,0 +1,464 @@
+// Shared wire formats. Local credentials, executable paths and device tokens stay in host/.
+export const engines = ['Codex', 'OpenCode', 'DSH'] as const
+export type Engine = (typeof engines)[number]
+export interface Preferences {
+  theme: 'system' | 'light' | 'dark'
+  start: 'project' | 'chat'
+  engine: Engine | 'auto'
+  prompts: boolean
+  tokens: boolean
+  timestamps: boolean
+  teamUI: boolean
+}
+export const defaultPreferences: Preferences = {
+  theme: 'system',
+  start: 'project',
+  engine: 'auto',
+  prompts: true,
+  tokens: true,
+  timestamps: true,
+  teamUI: false,
+}
+export const efforts = [
+  'minimal',
+  'low',
+  'medium',
+  'high',
+  'xhigh',
+  'max',
+  'ultra',
+  'persistent',
+  'default',
+] as const
+export type Effort = (typeof efforts)[number]
+// Omitted means inherit the Codex profile. "default" explicitly requests standard service.
+export type ServiceTier = 'priority' | 'default'
+export const isEngine = (v: unknown): v is Engine => engines.some((name) => name === v)
+export const isEffort = (v: unknown): v is Effort => efforts.some((level) => level === v)
+export const deviceRoles = ['mobile', 'member', 'support'] as const
+export type DeviceRole = (typeof deviceRoles)[number]
+export const isDeviceRole = (v: unknown): v is DeviceRole => deviceRoles.some((role) => role === v)
+export interface User {
+  id: string
+  name: string
+  role: DeviceRole | 'host'
+  device?: string
+}
+export interface RemoteRights {
+  ids: string[]
+  reply: boolean
+  approve: boolean
+  stop: boolean
+}
+export interface RemoteTask {
+  id: string
+  title: string
+  engine: Engine
+  project?: string
+  question: string
+  answer: string
+  status: Turn['status']
+  phase?: Activity['phase']
+  approval?: Activity['approval']
+  at: number
+}
+export interface Device {
+  rights?: RemoteRights
+  seen?: number
+  notifications?: boolean
+  id: string
+  name: string
+  role: DeviceRole
+  expires: number
+}
+export interface Invite {
+  url: string
+  expires: number
+  local: boolean
+}
+export interface Project {
+  id: string
+  name: string
+  dir: string
+  git?: boolean
+}
+export type ProjectContent =
+  | { type: 'directory'; entries: { name: string; folder: boolean }[]; truncated: boolean }
+  | { type: 'file'; text: string; truncated: boolean }
+export type Account = Pick<Project, 'id' | 'name'>
+export interface ModelChoice {
+  configId: string
+  model: string
+  serviceTier?: ServiceTier
+  label?: string
+  base?: string
+}
+export interface ModelInfo {
+  id: string
+  efforts?: string[]
+  defaultEffort?: Effort
+  defaultTier?: ServiceTier
+  fast?: boolean
+}
+export interface Limit {
+  used: number
+  minutes?: number | null
+  reset?: number | null
+}
+export interface ModelRow {
+  id: string
+  label: string
+  base: string
+  models: ModelInfo[]
+  configuredEffort?: Effort
+  configuredTier?: ServiceTier
+  required?: boolean
+  native?: boolean
+  plan?: string
+  limits?: Limit[]
+  checkedAt?: number
+}
+export type Answer = [question: string, answer: string]
+export interface Schedule {
+  from: string
+  to: string
+  weekdays: boolean
+}
+export interface Sharing {
+  hours?: Schedule
+  expiresAt?: number
+  keywords?: string
+  teamAuto?: boolean
+  internalDraft?: boolean
+  qa: Answer[]
+  team: boolean
+  support: boolean
+  auto: boolean
+}
+export interface AgentForm extends Sharing {
+  title: string
+  about: string
+  engine: Engine
+  category: 'own' | 'team' | 'dept'
+  revision?: number
+  agent?: string
+}
+export interface AgentSummary {
+  id: string
+  title: string
+  about: string
+  topics: string[]
+}
+interface InternalAgent extends AgentSummary {
+  engine: Engine
+  author: string
+  category: AgentForm['category']
+  example?: boolean
+}
+export type EditableAgent = InternalAgent & Sharing & { edit: true; revision: number }
+export type Agent =
+  | EditableAgent
+  | (InternalAgent & { edit: false } & Partial<Record<keyof Sharing, never>>)
+  | (AgentSummary &
+      Partial<Record<keyof Sharing | 'edit' | 'engine' | 'author' | 'category' | 'example', never>>)
+
+export type TicketState = 'pending' | 'answered' | 'manual' | 'blocked' | 'sample'
+export interface Ticket {
+  id: string
+  agent: string
+  title: string
+  question: string
+  reply: string
+  at: number
+  state: TicketState
+  type: 'support' | 'team'
+}
+export interface ReviewTicket extends Ticket {
+  autoAnswered?: string
+  external?: boolean
+  destinations?: { id: string; title: string; revision: number }[]
+  routed?: number
+  user: string
+  owner: string
+  author: string
+  draft: string
+  revision: number
+  example?: boolean
+}
+export type InboxTicket = ReviewTicket & { inbox: true }
+export type TicketView = InboxTicket | (Ticket & { inbox?: false; user?: never })
+
+export type Network = 'windows' | 'env' | 'default'
+export interface Usage {
+  input: number
+  output: number
+  cached: number
+  total: number
+  reasoning?: number
+  context?: number
+  occupied?: number
+}
+export interface Tool {
+  id: string
+  label: string
+  detail: string
+  status: 'busy' | 'done' | 'error' | 'interrupted'
+  exit?: number
+  reason?: string
+  restriction?: 'permission' | 'sandbox'
+}
+export interface Approval {
+  kind: 'file' | 'command'
+  detail: string
+  reason?: string
+}
+export type EditDecision = 'turn' | 'session' | 'read'
+export type Pending = {
+  id: string
+  text: string
+  write: boolean
+  plan?: boolean
+  context: boolean
+  at: number
+}
+export type NativeHistory = { key: string; title: string; at: number; count: number; folder: string }
+export interface Activity {
+  canSteer?: boolean
+  loop?: string
+  at: number
+  engine: Engine
+  phase: 'starting' | 'connected' | 'thinking' | 'tool' | 'formatting' | 'reconnecting' | 'retry'
+  network?: Network
+  actualModel?: string
+  attempt?: number
+  max?: number
+  usage?: Usage
+  partial?: string
+  approval?: Approval & { requestId: string }
+}
+export interface Turn {
+  steers?: string[]
+  review?: { id: string; count: number; partial: boolean; restored?: string[] }
+  plan?: boolean
+  imageCount?: number
+  inherited?: boolean
+  q: string
+  a: string
+  at: number
+  status: 'busy' | 'done' | 'error'
+  duration?: number
+  effort?: Effort
+  serviceTier?: ServiceTier
+  configuredTier?: ServiceTier
+  configuredEffort?: Effort
+  write?: boolean
+  context?: boolean
+  network?: Network
+  retries?: number
+  model?: string
+  actualModel?: string
+  configLabel?: string
+  baseModel?: string
+  usage?: Usage
+  tools?: (Tool & { at: number; ended?: number })[]
+}
+export interface NativeSession {
+  id: string
+  storage: 'native' | 'local'
+  scope: string
+}
+export interface CodexSession extends NativeSession {
+  projectId?: string
+  projectTools?: boolean
+}
+export interface Thread {
+  id: string
+  title: string
+  at: number
+  engine: Engine
+  pairs: Turn[]
+  pinned?: boolean
+  archived?: boolean
+  projectId?: string
+  configId?: string
+  codexSession?: CodexSession
+  dshSession?: NativeSession
+  dshPowerShell?: boolean
+  queue?: Pending[]
+  paused?: 'permission' | 'restart' | 'stopped' | 'failed' | 'blocked'
+  parentId?: string
+  sourceKey?: string
+  preset?: ModelChoice
+  side?: boolean
+  privateLocal?: boolean
+}
+export interface ChangedFile {
+  name: string
+  state: string
+  plus: number
+  minus: number
+  lines: string[]
+  note?: string
+}
+export interface ChangeSet {
+  branch: string
+  files: ChangedFile[]
+  total: number
+}
+export interface AuditRow {
+  at: number
+  action: string
+  role: string
+  actor: string
+  status: number
+  target?: string
+}
+export interface Snapshot {
+  preferences?: Preferences
+  remote?: {
+    name: string
+    rights: RemoteRights
+    tasks: RemoteTask[]
+    notifications: boolean
+    teamUI: boolean
+  }
+  drafts?: Record<string, string>
+  seq: number
+  user: User
+  agents: Agent[]
+  tickets: TicketView[]
+  threads: Thread[]
+  devices: Device[]
+  accounts: Account[]
+  projects: Project[]
+  lastProjectId?: string
+  canBrowse: boolean
+  canEditProjects?: boolean
+  editGrants?: string[]
+  remoteReady: boolean
+  engines: { name: Engine; found: boolean }[]
+  running: string[]
+  activity: Partial<Record<string, Activity>>
+}
+
+type Empty = Record<string, never>
+type Selection = { engine: Engine; model?: string; configId?: string; serviceTier?: ServiceTier }
+type ById = { id: string }
+type DirectoryResult = { cancelled: true; id?: never } | { id: string; cancelled?: false }
+type Endpoint<Request, Response = Empty> = { request: Request; response: Response }
+export interface Api {
+  'auth-options': Endpoint<Empty, { sso: boolean }>
+  sso: Endpoint<Empty, { token: string }>
+  admin: Endpoint<
+    Empty,
+    {
+      policy: Record<string, boolean | string[]>
+      sso: boolean
+      recent: AuditRow[]
+      bridge: { enabled: boolean; internal: boolean; last?: number; error?: string; waiting: number }
+    }
+  >
+  state: Endpoint<Empty, Snapshot>
+  claim: Endpoint<{ code: string }, { token: string }>
+  pair: Endpoint<{ name: string; role: DeviceRole }, Invite>
+  'cancel-pair': Endpoint<Empty>
+  'remote-rights': Endpoint<ById & RemoteRights>
+  'remote-action': Endpoint<
+    ById & {
+      action: 'decide' | 'reply' | 'stop'
+      requestId?: string
+      allow?: boolean
+      question?: string
+      at: number
+    },
+    Empty | ById
+  >
+  'push-key': Endpoint<Empty, { key: string }>
+  'push-subscribe': Endpoint<{ subscription: PushSubscriptionJSON | null }>
+  revoke: Endpoint<ById>
+  logout: Endpoint<Empty>
+  profile: Endpoint<{ name: string }>
+  preferences: Endpoint<Partial<Preferences>>
+  'clear-samples': Endpoint<Empty>
+  agent: Endpoint<AgentForm>
+  publish: Endpoint<{ agent: string; revision: number; question: string; answer: string; confirm: true }>
+  transfer: Endpoint<ById & { revision: number; agent: string; targetRevision: number }>
+  ask: Endpoint<{ agent: string; question: string }, ById & { status: TicketState }>
+  draft: Endpoint<ById & Selection & { revision: number }>
+  respond: Endpoint<ById & { revision: number; hold?: boolean; reply?: string }>
+  catalog: Endpoint<{ engine: Engine; refresh?: boolean }, { rows: ModelRow[] }>
+  diagnose: Endpoint<Empty, { name: Engine; version: string; profiles: number; models: number }[]>
+  handoff: Endpoint<ById & Selection & { text: string; confirm: boolean }, ById>
+  subscription: Endpoint<{ configId: string }, ModelRow>
+  'add-account': Endpoint<{ name: string }, DirectoryResult>
+  'remove-account': Endpoint<ById>
+  'add-project': Endpoint<Empty, DirectoryResult>
+  'select-project': Endpoint<{ projectId: string }>
+  'project-files': Endpoint<{ projectId: string; relative: string }, ProjectContent>
+  review: Endpoint<ById & { index: number; restore?: string[]; confirm?: string }, ChangeSet>
+  git: Endpoint<
+    {
+      projectId: string
+      action: 'status' | 'stage' | 'commit' | 'push' | 'worktree' | 'switch' | 'branch' | 'unstage'
+      value?: string
+      confirm?: string
+    },
+    { text?: string; id?: string; branches?: string[]; current?: string }
+  >
+  terminal: Endpoint<
+    { projectId: string; action: 'read' | 'send' | 'stop'; command?: string; confirm?: string },
+    { text: string }
+  >
+  'find-files': Endpoint<{ projectId: string; query: string }, { files: string[] }>
+  changes: Endpoint<{ projectId: string }, ChangeSet>
+  'save-draft': Endpoint<{ key: string; text: string }>
+  queue: Endpoint<
+    ById & {
+      action: 'add' | 'edit' | 'remove' | 'resume' | 'steer'
+      text?: string
+      item?: string
+      confirmWrite?: string
+      rememberWrite?: boolean
+      context?: boolean
+      write?: boolean
+      plan?: boolean
+    }
+  >
+  fork: Endpoint<ById & { index: number; side?: boolean }, ById>
+  history: Endpoint<
+    { engine: Engine; projectId?: string; key?: string },
+    { rows: NativeHistory[]; id?: string }
+  >
+  private: Endpoint<
+    Selection & {
+      id?: string
+      effort?: Effort
+      context?: boolean
+      projectId?: string
+      write?: boolean
+      confirmWrite?: string
+      rememberWrite?: boolean
+      question?: string
+      retry?: boolean
+      previousAt?: number
+      queued?: string
+      images?: string[]
+      plan?: boolean
+    },
+    ById
+  >
+  'update-thread': Endpoint<
+    ById & { title?: string; pinned?: boolean; archived?: boolean; dshPowerShell?: boolean }
+  >
+  'link-native': Endpoint<ById & { sessionId: string }>
+  'revoke-edit': Endpoint<ById>
+  'approve-tool': Endpoint<ById & { requestId: string; allow: boolean }>
+  'remove-thread': Endpoint<ById>
+  stop: Endpoint<ById>
+}
+export type Action = keyof Api
+export type Payload<K extends Action> = Api[K]['request']
+export type Result<K extends Action> = Api[K]['response']
+export type Save = <K extends Action>(name: K, body: Payload<K>) => Promise<Result<K>>
+export type Perform = <K extends Action>(name: K, body: Payload<K>) => Promise<Result<K> | null>
+export const errorMessage = (e: unknown) => (e instanceof Error ? e.message : '操作失败')

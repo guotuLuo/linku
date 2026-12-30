@@ -1,0 +1,407 @@
+import { useEffect, useRef, useState } from 'react'
+import {
+  Check,
+  ChevronDown,
+  ChevronRight,
+  RefreshCw,
+  Search,
+  LoaderCircle,
+  Plus,
+  FolderOpen,
+  SlidersHorizontal,
+  Cpu,
+  UserRound,
+  Zap,
+} from 'lucide-react'
+import { api } from './api'
+import { EngineIcon } from './ui'
+
+import {
+  errorMessage,
+  type Engine,
+  type Effort,
+  type ModelChoice,
+  type ModelRow,
+  type Save,
+  type Snapshot,
+} from '../shared/contracts'
+
+// Resolve a new DSH chat from the local catalog. Existing 'default' chats stay on headless.
+export const defaults = (engine?: Engine): ModelChoice => ({
+  configId: engine === 'DSH' ? '' : 'default',
+  model: '',
+})
+export interface ReasoningOptions {
+  efforts?: string[]
+  inherited?: Effort
+}
+const fallback: ModelRow = { base: '', id: 'default', label: '本机默认配置', models: [] }
+export function Quota({ row }: { row: ModelRow }) {
+  return (
+    <div className="limitInfo">
+      <strong>
+        <UserRound />
+        {row.plan?.toUpperCase()}
+      </strong>
+      {row.limits?.length ? (
+        row.limits.map((w, i) => {
+          const duration = w.minutes
+            ? w.minutes % 1440 === 0
+              ? w.minutes / 1440 + ' 天'
+              : w.minutes % 60 === 0
+                ? w.minutes / 60 + ' 小时'
+                : w.minutes + ' 分钟'
+            : '额度 ' + (i + 1)
+          const reset = w.reset
+            ? new Date(w.reset * 1000).toLocaleString('zh-CN', {
+                month: 'numeric',
+                day: 'numeric',
+                hour: '2-digit',
+                minute: '2-digit',
+              })
+            : ''
+          return (
+            <div key={i}>
+              <div className="limitLabel">
+                <span>
+                  {duration} · 剩余 {Math.max(0, 100 - w.used)}%
+                </span>
+                {reset && <span>{reset} 重置</span>}
+              </div>
+              <progress value={Math.max(0, 100 - w.used)} max="100" />
+            </div>
+          )
+        })
+      ) : (
+        <small>当前未返回可用额度</small>
+      )}
+    </div>
+  )
+}
+export function ModelPicker({
+  engine,
+  value,
+  onChange,
+  disabled,
+  compact = false,
+  onReasoning,
+}: {
+  engine: Engine
+  value: ModelChoice
+  onChange: (choice: ModelChoice) => void
+  disabled: boolean
+  compact?: boolean
+  onReasoning?: (options: ReasoningOptions) => void
+}) {
+  const [rows, setRows] = useState<ModelRow[]>([]),
+    [show, setShow] = useState(false),
+    [q, filter] = useState('')
+  const [active, changeActive] = useState(value.configId),
+    [error, setError] = useState('')
+  const [busy, setBusy] = useState(false),
+    [loading, load] = useState(false)
+  const anchor = useRef<HTMLButtonElement>(null),
+    popup = useRef<HTMLDivElement>(null),
+    sequence = useRef(0),
+    container = useRef<HTMLDivElement>(null)
+  const chosen = rows.find((r) => r.id === value.configId)
+  const selectedId = value.model || chosen?.base
+  const selected = chosen?.models.find((m) => m.id === selectedId)
+  const supportsFast = engine === 'Codex' && chosen?.native && selected?.fast
+  const fast =
+    supportsFast && (value.serviceTier ?? chosen?.configuredTier ?? selected.defaultTier) === 'priority'
+  const row = rows.find((r) => r.id === active) || chosen || rows[0] || fallback
+  const platforms = rows.length ? rows : [fallback]
+  const models = row.models.filter((m) => m.id.toLowerCase().includes(q.trim().toLowerCase()))
+  const custom =
+    (engine !== 'DSH' || !!rows.length) &&
+    /^[a-zA-Z0-9][a-zA-Z0-9_.:/@+-]{0,149}$/.test(q.trim()) &&
+    !models.some((m) => m.id === q.trim())
+  const reload = async (refresh: boolean) => {
+    const seq = ++sequence.current
+    setError('')
+    load(true)
+    try {
+      const r = await api('catalog', { engine, refresh })
+      if (sequence.current !== seq) return
+      setRows(r.rows)
+      const first = r.rows[0]
+      if (!value.configId && first) {
+        onChange({ configId: first.id, model: '', label: first.label, base: first.base })
+        changeActive(first.id)
+      }
+    } catch (e) {
+      if (sequence.current === seq) setError(errorMessage(e))
+    } finally {
+      if (sequence.current === seq) load(false)
+    }
+  }
+  useEffect(() => {
+    reload(false)
+    return () => {
+      sequence.current++
+    }
+  }, [engine])
+  useEffect(() => {
+    onReasoning?.({
+      efforts: selected?.efforts,
+      inherited: chosen?.configuredEffort ?? selected?.defaultEffort,
+    })
+  }, [selected, chosen, onReasoning])
+  useEffect(() => {
+    if (!show) return
+    const outside = (e: PointerEvent | KeyboardEvent) => {
+      if (
+        ('key' in e && e.key === 'Escape') ||
+        (e.type === 'pointerdown' && e.target instanceof Node && !container.current?.contains(e.target))
+      )
+        setShow(false)
+    }
+    const place = () => {
+      const rect = anchor.current?.getBoundingClientRect(),
+        el = popup.current
+      if (!rect || !el) return
+      el.style.left = Math.max(10, Math.min(rect.left, window.innerWidth - el.offsetWidth - 10)) + 'px'
+      const up = rect.top > window.innerHeight - rect.bottom
+      el.style.top = up ? 'auto' : rect.bottom + 7 + 'px'
+      el.style.bottom = up ? window.innerHeight - rect.top + 7 + 'px' : 'auto'
+      el.style.maxHeight =
+        Math.max(155, Math.min(470, (up ? rect.top : window.innerHeight - rect.bottom) - 18)) + 'px'
+    }
+    place()
+    document.addEventListener('pointerdown', outside)
+    document.addEventListener('keydown', outside)
+    window.addEventListener('resize', place)
+    return () => {
+      document.removeEventListener('pointerdown', outside)
+      document.removeEventListener('keydown', outside)
+      window.removeEventListener('resize', place)
+    }
+  }, [show])
+  const pick = (id: string) => {
+    const sameModel = row.id === value.configId && (id || row.base) === selectedId
+    onChange({
+      configId: row.id,
+      model: id,
+      label: row.label,
+      base: row.base,
+      serviceTier: sameModel && supportsFast ? value.serviceTier : undefined,
+    })
+    setShow(false)
+    filter('')
+  }
+  const inspect = async () => {
+    setBusy(true)
+    setError('')
+    try {
+      const next = await api('subscription', { configId: row.id })
+      setRows((old) => old.map((r) => (r.id === row.id ? next : r)))
+    } catch (e) {
+      setError(errorMessage(e))
+    } finally {
+      setBusy(false)
+    }
+  }
+  const label = selectedId || value.base || '默认模型'
+  return (
+    <div className={'modelChooser ' + (compact ? 'compact' : '')} ref={container}>
+      <button
+        ref={anchor}
+        className="modelToggle"
+        type="button"
+        title={(chosen?.label || value.label || '本机默认配置') + ' · ' + label + (fast ? ' · 快速模式' : '')}
+        aria-label="选择配置和模型"
+        aria-expanded={show}
+        disabled={disabled}
+        onClick={() => {
+          filter('')
+          changeActive(value.configId)
+          setShow(!show)
+        }}
+      >
+        {fast && <Zap className="fastIndicator" aria-label="快速模式已开启" />}
+        <span>{label}</span>
+        <ChevronDown />
+      </button>
+      {show && (
+        <div className="modelPopup" ref={popup} role="dialog" aria-label="模型与配置">
+          <div className="pickerHeader">
+            <span>
+              <EngineIcon name={engine} />
+              {engine}
+            </span>
+            <small>配置与模型</small>
+            <div className="expand" />
+            <button
+              type="button"
+              className="icon"
+              title="重新读取本机配置"
+              aria-label="重新读取本机配置"
+              disabled={busy || loading}
+              onClick={() => reload(true)}
+            >
+              <RefreshCw className={loading ? 'spin' : ''} />
+            </button>
+          </div>
+          <div className="profileStrip">
+            {platforms.map((r) => (
+              <button
+                type="button"
+                key={r.id}
+                title={r.label}
+                aria-pressed={row.id === r.id}
+                onClick={() => {
+                  changeActive(r.id)
+                  filter('')
+                  setError('')
+                }}
+              >
+                {engine === 'DSH' && r.id === 'default' && rows.some((x) => x.id.startsWith('desktop:'))
+                  ? 'headless'
+                  : engine === 'DSH'
+                    ? r.label.replace(/^DSH · /, '')
+                    : r.label}
+                {r.id === value.configId && <Check />}
+              </button>
+            ))}
+          </div>
+          {row.native && (
+            <div className="quotaStrip">
+              {row.plan && <Quota row={row} />}
+              <button className="quotaRead" type="button" onClick={inspect} disabled={busy || loading}>
+                {busy ? <LoaderCircle className="spin" /> : <RefreshCw />}
+                {row.plan ? '刷新' : '查看套餐与额度'}
+              </button>
+            </div>
+          )}
+          <label className="catalogSearch">
+            <Search />
+            <input
+              autoFocus
+              value={q}
+              placeholder="搜索模型或输入模型 ID"
+              aria-label="搜索模型或输入模型 ID"
+              onChange={(e) => filter(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && !e.nativeEvent.isComposing && q.trim()) {
+                  e.preventDefault()
+                  if (custom || models.some((m) => m.id === q.trim())) pick(q.trim())
+                  else if (models.length === 1) pick(models[0].id)
+                }
+              }}
+            />
+          </label>
+          {error && <div className="pickerError">{error}</div>}
+          <div className="modelOptions scroll" key={row.id}>
+            {!row.required && !q.trim() && (engine !== 'DSH' || !!rows.length) && (
+              <button type="button" onClick={() => pick('')}>
+                <SlidersHorizontal />
+                <span>跟随配置{row.base && <small>{row.base}</small>}</span>
+                {value.configId === row.id && !value.model && <Check />}
+              </button>
+            )}
+            {models.map((m) => (
+              <button type="button" key={m.id} title={m.id} onClick={() => pick(m.id)}>
+                <Cpu />
+                <span>{m.id}</span>
+                {value.configId === row.id && value.model === m.id && <Check />}
+              </button>
+            ))}
+            {custom && (
+              <button className="customModel" type="button" onClick={() => pick(q.trim())}>
+                <Plus />
+                <span>
+                  使用 {q.trim()}
+                  <small>手动指定，未验证可用性</small>
+                </span>
+                <ChevronRight />
+              </button>
+            )}
+            {!models.length && !custom && (
+              <small className="noneFound">
+                {loading
+                  ? '正在读取可用模型…'
+                  : row.required
+                    ? '输入此配置支持的模型 ID'
+                    : '可输入供应商支持的模型 ID'}
+              </small>
+            )}
+          </div>
+          {supportsFast && row.id === value.configId && !q.trim() && (
+            <div className="speedSetting">
+              <button
+                type="button"
+                role="switch"
+                aria-checked={!!fast}
+                aria-label="快速模式"
+                title={label + ' · 快速模式'}
+                disabled={disabled || busy || loading}
+                onClick={() => {
+                  onChange({ ...value, serviceTier: fast ? 'default' : 'priority' })
+                }}
+              >
+                <Zap />
+                快速模式
+                <span aria-hidden="true" className="speedTrack" />
+              </button>
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  )
+}
+export function Accounts({ data, save }: { data: Snapshot; save: Save }) {
+  const [name, rename] = useState(''),
+    [message, setMessage] = useState(''),
+    [working, setWorking] = useState(false)
+  const add = async () => {
+    setWorking(true)
+    setMessage('')
+    try {
+      const r = await save('add-account', { name })
+      if (!r.cancelled) {
+        rename('')
+        setMessage('已关联，可在 Codex 模型菜单中选择。')
+      }
+    } catch (e) {
+      setMessage(errorMessage(e))
+    } finally {
+      setWorking(false)
+    }
+  }
+  return (
+    <section className="settingsGroup">
+      <h2>Codex 账号与配置</h2>
+      <div className="accounts settingsCard settingsStack">
+        <small>关联已登录的 CODEX_HOME 目录，登录文件保留在原处。</small>
+        <div className="spread">
+          <input
+            placeholder="配置名称，例如 工作账号"
+            aria-label="配置名称"
+            value={name}
+            onChange={(e) => rename(e.target.value)}
+            maxLength={32}
+          />
+          <button className="outline" disabled={!name.trim() || working} onClick={add}>
+            <FolderOpen />
+            关联目录
+          </button>
+        </div>
+        {data.accounts.map((a) => (
+          <div className="spread" key={a.id}>
+            <span>{a.name}</span>
+            <button
+              className="text"
+              title="仅取消关联，不删除文件"
+              onClick={() => save('remove-account', { id: a.id }).catch((e) => setMessage(errorMessage(e)))}
+            >
+              取消关联
+            </button>
+          </div>
+        ))}
+        {message && <small>{message}</small>}
+      </div>
+    </section>
+  )
+}

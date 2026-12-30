@@ -1,0 +1,1320 @@
+import { useEffect, useImperativeHandle, useRef, useState } from 'react'
+import { flushSync } from 'react-dom'
+import { Publish } from './knowledge'
+import { Handoff, ContextMeter } from './usage'
+import { ArrowRightLeft } from 'lucide-react'
+import { DevPanel, ReviewTurn } from './develop'
+import { TerminalSquare, FileDiff } from 'lucide-react'
+import { Queue, BranchActions, ImportHistory, Mentions, Outline, useDraft } from './sessions'
+import { ArchiveRestore, ListPlus, CornerDownLeft } from 'lucide-react'
+import { CopyButton, ModelAnswer } from './answer'
+import {
+  Plus,
+  ArrowUp,
+  ArrowUpRight,
+  Square,
+  Check,
+  ChevronDown,
+  LockKeyhole,
+  ShieldCheck,
+  RotateCw,
+  AlertCircle,
+  Folder,
+  FileText,
+  X,
+  ChartNoAxesColumn,
+  History,
+  LoaderCircle,
+  Braces,
+  ListChecks,
+  CircleSlash,
+  Globe2,
+} from 'lucide-react'
+import { EngineIcon, Emblem, Dialog } from './ui'
+import { ModelPicker, defaults, type ReasoningOptions } from './providers'
+import { Changes, ProjectFiles, ToolLog } from './projects'
+import { FilePenLine, Eye } from 'lucide-react'
+
+import type { LucideIcon } from 'lucide-react'
+import {
+  efforts,
+  type EditDecision,
+  type Engine,
+  type Effort,
+  type Activity,
+  type Turn,
+  type Thread,
+  type Pending,
+  type Perform,
+  type Snapshot,
+  type ModelChoice,
+} from '../shared/contracts'
+
+export interface InitialChat {
+  key?: number
+  turn?: number
+  engine?: Engine
+  projectId?: string
+  text?: string
+  choice?: ModelChoice
+  effort?: Effort
+}
+export type DetailsMode = boolean | 'diff' | 'files'
+interface ChatProps {
+  data: Snapshot
+  beside: (id: string) => void
+  draft: React.Ref<InitialChat>
+  pendingDrafts: Map<string, string>
+  chooseFolder: () => void
+  filePath: string
+  setFilePath: (path: string) => void
+  clearFolder: () => void
+  thread?: Thread
+  perform: Perform
+  initial?: InitialChat
+  details: DetailsMode
+  open: (id: string | null, initial?: InitialChat) => void
+  showDetails: (mode: DetailsMode) => void
+}
+type Prompt = [LucideIcon, string, string]
+const when = (t: number) =>
+  new Date(t).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', hour12: false })
+const levels: Record<Effort, string> = {
+  minimal: '最低',
+  low: '低',
+  medium: '中',
+  high: '高',
+  xhigh: '超高',
+  max: 'Max',
+  ultra: 'Ultra',
+  persistent: '持续',
+  default: '跟随配置',
+}
+const quick: Prompt[] = [
+  [ListChecks, '梳理排障步骤', '帮我列一份排障清单，按验证成本从低到高排列。现象是 '],
+  [FileText, '整理要点', '请将以下内容整理成简明的要点和待办事项。\n'],
+  [Braces, '解释代码', '请解释下面代码的作用，并指出可能的边界情况。\n'],
+]
+export function LiveStatus({ job, since }: { job?: Activity; since?: number }) {
+  const [now, setNow] = useState(Date.now)
+  const start = job?.at || since || now
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 1000)
+    return () => clearInterval(timer)
+  }, [])
+  const elapsed = Math.max(0, Math.floor((now - start) / 1000))
+  const label = !job
+    ? '正在等待回复'
+    : job.approval
+      ? '等待你确认操作'
+      : {
+          starting: '正在启动',
+          connected: '正在连接模型',
+          thinking: '正在生成回复',
+          tool: '正在使用工具',
+          reconnecting: '正在重新连接',
+          retry: '连接中断，正在重试 ' + (job?.attempt || 1) + '/3',
+          formatting: '正在整理回复',
+        }[job.phase]
+  return (
+    <div className={'liveStatus ' + (job?.phase === 'retry' ? 'reconnect' : '')} role="status">
+      <i className="activityDots" aria-hidden="true">
+        <i />
+        <i />
+        <i />
+      </i>
+      <span>{label}</span>
+      <span className="timer">{elapsed} 秒</span>
+      {job?.network === 'windows' && (
+        <span className="routeNote">
+          <Globe2 />
+          系统代理
+        </span>
+      )}
+      {job?.loop && <small>{job.loop}</small>}
+      {elapsed >= 24 && job?.phase !== 'retry' && <small>等待时间较长，可以停止后重试。</small>}
+    </div>
+  )
+}
+function Exchange({
+  pair: p,
+  tokens,
+  engine,
+  last,
+  retry,
+  job,
+  canRetry,
+  actions,
+}: {
+  pair: Turn
+  tokens: boolean
+  engine: Engine
+  last: boolean
+  retry: () => void
+  job?: Activity
+  actions?: React.ReactNode
+  canRetry: boolean
+}) {
+  const stopped = p.status === 'error' && p.a === '已停止'
+  return (
+    <section className="exchange">
+      <div className="questionLine">
+        <div className="personalQuestion">
+          {p.q}
+          {!!p.imageCount && <small>图片 × {p.imageCount}</small>}
+          {p.steers?.map((s, i) => (
+            <small key={i}>追加 · {s}</small>
+          ))}
+          <time>{when(p.at)}</time>
+        </div>
+      </div>
+      <div className="answerLine">
+        <div className="byline">
+          <Emblem name={engine} />
+          <span>{when(p.at + (p.duration || 0))}</span>
+          {(p.actualModel || p.model || p.baseModel) && (
+            <span title={p.configLabel} className="modelTag">
+              {p.actualModel || p.model || p.baseModel}
+            </span>
+          )}
+          {p.status === 'done' && p.duration !== undefined && p.duration >= 1000 && (
+            <span>· &nbsp;{(p.duration / 1000).toFixed(1)} 秒</span>
+          )}
+        </div>
+        <ToolLog pair={p} />
+        {p.status === 'busy' && job?.partial && <ModelAnswer text={job.partial} />}
+        {p.status === 'busy' ? (
+          <LiveStatus job={job} since={p.at} />
+        ) : p.status === 'error' ? (
+          <div className={'failedTurn ' + (stopped ? 'stopped' : '')}>
+            {stopped ? <CircleSlash /> : <AlertCircle />}
+            <span>{stopped ? '已停止生成' : p.a}</span>
+            {actions}
+            {last && canRetry && (
+              <button className="retry" onClick={retry}>
+                <RotateCw />
+                重试
+              </button>
+            )}
+          </div>
+        ) : (
+          <ModelAnswer text={p.a}>
+            {actions}
+            {tokens && p.usage && p.usage.total > 0 && (
+              <small
+                title={'输入 ' + p.usage.input + ' · 输出 ' + p.usage.output + ' · 缓存 ' + p.usage.cached}
+              >
+                {p.usage.total.toLocaleString()} tokens
+              </small>
+            )}
+          </ModelAnswer>
+        )}
+      </div>
+    </section>
+  )
+}
+
+function Details({
+  thread,
+  perform,
+  dismiss,
+  jump,
+}: {
+  thread: Thread
+  perform: Perform
+  dismiss: () => void
+  jump: (i: number) => void
+}) {
+  const pair = thread.pairs.at(-1)
+  const [linking, setLinking] = useState(false)
+  const [confirmLink, setConfirmLink] = useState(false)
+  const native = thread.codexSession || thread.dshSession
+  const local = native?.storage === 'local'
+  if (!pair) return null
+  const network =
+    pair.network &&
+    { windows: 'Windows 本地代理', env: '环境变量代理', default: 'CLI 默认连接' }[pair.network]
+  const status =
+    pair.status === 'busy'
+      ? '处理中'
+      : pair.status === 'done'
+        ? '已回复'
+        : pair.a === '已停止'
+          ? '已停止'
+          : '未完成'
+  return (
+    <aside className="detailRail">
+      <header>
+        <strong>会话详情</strong>
+        <button className="icon" aria-label="关闭详情" onClick={dismiss}>
+          <X />
+        </button>
+      </header>
+      <div className="detailRows">
+        <div>
+          本机引擎
+          <Emblem name={thread.engine} />
+        </div>
+        {pair.configLabel && (
+          <div>
+            配置<span>{pair.configLabel}</span>
+          </div>
+        )}
+        {(pair.actualModel || pair.model || pair.baseModel) && (
+          <div>
+            模型<span>{pair.actualModel || pair.model || pair.baseModel}</span>
+          </div>
+        )}
+        <div>
+          最近状态<span>{status}</span>
+        </div>
+        {network && (
+          <div>
+            连接方式<span>{network}</span>
+          </div>
+        )}
+        {thread.engine === 'Codex' && pair.effort && (
+          <div>
+            推理强度
+            <span>
+              {levels[pair.effort === 'default' ? (pair.configuredEffort ?? 'default') : pair.effort]}
+            </span>
+          </div>
+        )}
+        {thread.engine === 'Codex' && (pair.serviceTier || pair.configuredTier) && (
+          <div>
+            快速模式<span>{(pair.serviceTier ?? pair.configuredTier) === 'priority' ? '开' : '关'}</span>
+          </div>
+        )}
+        {pair.duration !== undefined && pair.duration > 0 && (
+          <div>
+            用时<span>{(pair.duration / 1000).toFixed(1)} 秒</span>
+          </div>
+        )}
+        {pair.retries !== undefined && pair.retries > 0 && (
+          <div>
+            重连次数<span>{pair.retries}</span>
+          </div>
+        )}
+        <div>
+          历史上下文
+          <span>{pair.context === false ? '单轮' : native ? thread.engine + ' 会话' : '最近五轮'}</span>
+        </div>
+        {native && (
+          <div>
+            {local ? '工作台独立存储' : '本机 ' + thread.engine}
+            <span className="sessionId" title={native.id}>
+              …{native.id.slice(-8)}
+              <CopyButton text={native.id} label={'复制 ' + thread.engine + ' 会话 ID'} />
+            </span>
+          </div>
+        )}
+        {native && thread.projectId && (
+          <div>
+            项目归属
+            {!local && (thread.dshSession || thread.codexSession?.projectId) ? (
+              <span>已关联 {thread.engine}</span>
+            ) : !thread.archived ? (
+              <button
+                className="outline"
+                disabled={linking || pair.status === 'busy' || !!thread.queue?.length}
+                onClick={() => setConfirmLink(true)}
+              >
+                {linking ? '正在关联' : '关联到本机 ' + thread.engine}
+              </button>
+            ) : (
+              <span>仅工作台</span>
+            )}
+          </div>
+        )}
+        {confirmLink && native && (
+          <Dialog title={'关联到本机 ' + thread.engine + '？'} close={() => setConfirmLink(false)}>
+            <section className="fields">
+              <p>
+                {local ? '将这条会话复制到本机 ' + thread.engine + '，保留原件。' : ''}
+                {thread.engine === 'Codex' ? '会话将按文件夹归入已有或新建的项目。' : ''}后续消息沿用原会话
+                ID。
+              </p>
+            </section>
+            <footer className="actions">
+              <button className="text" onClick={() => setConfirmLink(false)}>
+                取消
+              </button>
+              <button
+                className="primary"
+                onClick={async () => {
+                  setConfirmLink(false)
+                  setLinking(true)
+                  try {
+                    await perform('link-native', { id: thread.id, sessionId: native.id })
+                  } finally {
+                    setLinking(false)
+                  }
+                }}
+              >
+                确认关联
+              </button>
+            </footer>
+          </Dialog>
+        )}
+        {pair.usage && (
+          <>
+            <div>
+              本轮输入 / 输出
+              <span>
+                {pair.usage.input.toLocaleString()} / {pair.usage.output.toLocaleString()}
+              </span>
+            </div>
+            <div>
+              缓存读取<span>{pair.usage.cached.toLocaleString()}</span>
+            </div>
+            <div>
+              会话已记录
+              <span>
+                {thread.pairs.reduce((n, p) => n + (p.usage?.total || 0), 0).toLocaleString()} tokens
+              </span>
+            </div>
+          </>
+        )}
+      </div>
+      <div className="detailTitle">会话目录 · {thread.pairs.length}</div>
+      <div className="scroll">
+        {thread.pairs.map((p, i) => (
+          <button key={i} onClick={() => jump(i)}>
+            <span>{p.q}</span>
+            <time>{when(p.at)}</time>
+          </button>
+        ))}
+      </div>
+    </aside>
+  )
+}
+export function PrivateChat({
+  data,
+  thread,
+  perform,
+  open,
+  initial,
+  details,
+  showDetails,
+  draft,
+  pendingDrafts,
+  beside,
+  chooseFolder,
+  filePath,
+  setFilePath,
+  clearFolder,
+}: ChatProps) {
+  const engines = data.engines
+  const [selected, select] = useState(
+    () =>
+      initial?.engine ||
+      engines.find((e) => e.found && e.name === data.preferences?.engine)?.name ||
+      engines.find((e) => e.found)?.name ||
+      'Codex'
+  )
+  const engine = thread?.engine || selected
+  const last = thread?.pairs.at(-1)
+  const project = data.projects?.find((p) => p.id === (thread?.projectId || initial?.projectId))
+  const [choice, setChoice] = useState<ModelChoice>(
+    () =>
+      initial?.choice ||
+      (!last && thread?.preset) || {
+        configId: thread ? thread.configId || 'default' : defaults(engine).configId,
+        model: last?.model || '',
+        label: last?.configLabel,
+        base: last?.baseModel,
+        serviceTier: last?.serviceTier,
+      }
+  )
+  const [{ efforts: supported, inherited }, setReasoning] = useState<ReasoningOptions>({})
+  const [effort, setEffort] = useState<Effort>(last?.effort || initial?.effort || 'default')
+  // The mode is a local preference. Only a live grant from the host allows a follow-up edit.
+  const canWrite = !!project && data.canEditProjects !== false
+  const dshWindows = !!project && engine === 'DSH' && navigator.platform.startsWith('Win')
+  const shellPaused = dshWindows && thread?.dshPowerShell === false
+  const toggleShell = () => {
+    if (thread && !busy && !sending)
+      void perform('update-thread', { id: thread.id, dshPowerShell: shellPaused })
+    setMenu('')
+  }
+  const granted = canWrite && !!thread && !!data.editGrants?.includes(thread.id)
+  const [coding, allowWrite] = useState(canWrite && (last?.write ?? !thread?.side)),
+    [confirm, setConfirm] = useState<{ retry: boolean } | null>(null)
+  const available = efforts.filter(
+    (k) =>
+      k === 'default' || (supported?.length ? supported.includes(k) : ['low', 'medium', 'high'].includes(k))
+  )
+  const mode = available.includes(effort) ? effort : 'default'
+  const effortLabel = levels[mode === 'default' ? (inherited ?? 'default') : mode]
+  const [context, setContext] = useState(last?.context !== false)
+  const [menu, setMenu] = useState('')
+  const { text, setText, clear } = useDraft(data, thread, project?.id, pendingDrafts, initial?.text)
+  const [images, setImages] = useState<string[]>([])
+  const [transfer, moveTo] = useState<number>()
+  const [reviewing, review] = useState<number>(),
+    [dev, setDev] = useState(false),
+    [plan, setPlan] = useState(!!last?.plan)
+  const write = canWrite && coding && !plan
+  const comment = (note: string) => {
+    review(undefined)
+    setDev(false)
+    setText((text + (text ? '\n' : '') + note).slice(0, 4000))
+    setTimeout(() => box.current?.focus(), 30)
+  }
+  const [importing, setImporting] = useState(false)
+  // Keep the unsent draft and model when changing folders, never history or edit permission.
+  useImperativeHandle(draft, () => ({ engine, text, choice, effort: mode }), [engine, text, choice, mode])
+  const [sending, setSending] = useState(false)
+  const [notice, setNotice] = useState('')
+  const scroll = useRef<HTMLDivElement>(null),
+    composer = useRef<HTMLDivElement>(null),
+    box = useRef<HTMLTextAreaElement>(null),
+    file = useRef<HTMLInputElement>(null)
+  const busy = last?.status === 'busy'
+  const host = data.user.role === 'host'
+  const found = engines.some((e) => e.name === engine && e.found)
+  const job = thread ? data.activity[thread.id] : undefined
+  const approval = job?.approval
+  const toggle = (name: string) => setMenu(menu === name ? '' : name)
+  useEffect(() => {
+    if (!menu) return
+    const outside = (e: PointerEvent | KeyboardEvent) => {
+      if (
+        !(e.target instanceof Element) ||
+        !composer.current?.contains(e.target) ||
+        e.target.closest('.modelChooser') ||
+        ('key' in e && e.key === 'Escape')
+      )
+        setMenu('')
+    }
+    document.addEventListener('pointerdown', outside)
+    document.addEventListener('keydown', outside)
+    return () => {
+      document.removeEventListener('pointerdown', outside)
+      document.removeEventListener('keydown', outside)
+    }
+  }, [menu])
+  useEffect(() => {
+    const el = scroll.current
+    if (!el) return
+    const answer = el.querySelector<HTMLElement>('.exchange:last-child .answerLine')
+    el.scrollTop = el.scrollHeight
+    if (answer && answer.offsetHeight > el.clientHeight - 24) answer.scrollIntoView({ block: 'start' })
+  }, [last?.at, last?.status, job?.approval?.requestId])
+  useEffect(() => {
+    if (initial?.turn !== undefined) {
+      scroll.current?.querySelectorAll('.exchange')[initial.turn]?.scrollIntoView({ block: 'start' })
+    }
+  }, [initial])
+  useEffect(() => {
+    if (window.matchMedia('(min-width: 760px)').matches) box.current?.focus()
+  }, [engine, thread?.id])
+  const queue = async (steer = false) => {
+    if (!thread || !text.trim() || sending) return
+    if (images.length) return setNotice('图片请在当前任务结束后发送')
+    setSending(true)
+    try {
+      if (
+        await perform('queue', { id: thread.id, action: steer ? 'steer' : 'add', text, context, write, plan })
+      )
+        clear()
+    } finally {
+      setSending(false)
+    }
+  }
+  const attach = async (f: File) => {
+    if (/^image\/(png|jpeg|webp)$/.test(f.type)) {
+      if (f.size > 2800000 || images.length >= 4) return setNotice('最多 4 张图片，单张不超过 2.8 MB')
+      const reader = new FileReader()
+      reader.onload = () => setImages((prev) => [...prev, String(reader.result)].slice(0, 4))
+      reader.readAsDataURL(f)
+      return
+    }
+    if (f.size > 16000 || !/\.(txt|md|log|csv|ts|tsx|js|json|py|sql|xml|java|cs|cpp)$/i.test(f.name))
+      return setNotice('可添加图片或小型文本文件')
+    const content = await f.text()
+    if (content.includes('\0') || content.length + text.length > 4000)
+      return setNotice('文本超过 4000 字或格式不支持')
+    setText((prev) => (prev + content).slice(0, 4000))
+  }
+  const readMode = async (planning: boolean) => {
+    if (granted) {
+      setSending(true)
+      const ok = await perform('revoke-edit', { id: thread.id })
+      setSending(false)
+      if (!ok) return
+    }
+    allowWrite(false)
+    setPlan(planning)
+  }
+  const permission = (decision?: EditDecision) => ({
+    confirmWrite: decision === 'turn' || decision === 'session' ? project?.id : undefined,
+    rememberWrite: decision === 'session',
+  })
+  const resume = async (item: Pending, decision?: EditDecision) => {
+    if (!thread || sending || (busy && decision !== 'session')) return
+    if (item.write && !granted && !decision) return
+    setSending(true)
+    const editing = item.write && decision !== 'read'
+    const ok = await perform('queue', {
+      id: thread.id,
+      action: 'resume',
+      item: item.id,
+      text: item.text,
+      write: editing,
+      ...permission(decision),
+    })
+    if (ok) {
+      allowWrite(editing)
+      setPlan(!!item.plan)
+    }
+    setSending(false)
+  }
+  const send = async (retry = false, decision?: EditDecision) => {
+    if (!host || busy || !found || !choice.configId || sending || (!retry && !text.trim() && !images.length))
+      return
+    if (retry && last?.imageCount) {
+      setText(last.q)
+      setNotice('请重新附加图片后发送')
+      return
+    }
+    if (!retry && images.length && engine === 'DSH')
+      return setNotice('DSH 当前命令行只接收文字，请移除图片或选择支持图片的引擎')
+    if (!retry && images.join('').length > 5800000) return setNotice('图片合计过大，请分次发送')
+    if (write && !granted && !decision) {
+      setConfirm({ retry })
+      return
+    }
+    setConfirm(null)
+    setMenu('')
+    setNotice('')
+    setSending(true)
+    const value = text
+    try {
+      const result = await perform('private', {
+        id: thread?.id,
+        engine,
+        effort: engine === 'Codex' ? mode : undefined,
+        serviceTier: engine === 'Codex' ? choice.serviceTier : undefined,
+        context,
+        model: choice.model,
+        configId: choice.configId,
+        projectId: project?.id,
+        write: write && decision !== 'read',
+        plan,
+        ...permission(decision),
+        ...(retry
+          ? { retry: true, previousAt: last?.at }
+          : { question: value.trim() || '请分析这张图片', images }),
+      })
+      if (result) {
+        if (decision === 'read') allowWrite(false)
+        if (!retry) {
+          clear()
+          setImages([])
+        }
+        if (!thread) open(result.id, { projectId: project?.id })
+      }
+    } finally {
+      setSending(false)
+    }
+  }
+  const decide = (decision: EditDecision) => {
+    if (confirm) void send(confirm.retry, decision)
+  }
+  const importFile = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const f = e.target.files?.[0]
+    if (f) void attach(f)
+    e.target.value = ''
+  }
+  const pickEngine = (name: Engine) => {
+    setMenu('')
+    if (thread && thread.engine !== name) {
+      open(null, { engine: name, text, projectId: project?.id })
+      return
+    }
+    if (name !== engine) {
+      setChoice(defaults(name))
+      setEffort('default')
+      setReasoning({})
+    }
+    select(name)
+    box.current?.focus()
+  }
+  const pickModel = (next: ModelChoice) => {
+    if (!choice.configId) return setChoice(next)
+    setMenu('')
+    const changed = next.configId !== choice.configId
+    if (changed && thread) {
+      open(null, {
+        engine,
+        text,
+        projectId: project?.id,
+        choice: next,
+        effort: 'default',
+      })
+      return
+    }
+    if (changed) setEffort('default')
+    setChoice(next)
+    box.current?.focus()
+  }
+  const prompts: Prompt[] =
+    project && write
+      ? [
+          [Braces, '实现功能', '请先查看现有实现，再完成以下功能并验证：\n'],
+          [FilePenLine, '修复问题', '请定位并修复以下问题，说明如何验证：\n'],
+          [ListChecks, '补充测试', '请为以下代码补充测试，覆盖关键边界情况：\n'],
+        ]
+      : project?.git === false
+        ? [
+            [Folder, '浏览目录', '列出当前文件夹的主要目录与文件，简述用途。'],
+            [FileText, '梳理文档', '根据当前文件夹的文档，整理主要内容并标明来源文件。'],
+            [ListChecks, '整理清单', '按用途对当前文件夹里的文件分类，给出整理建议。'],
+          ]
+        : project
+          ? [
+              [Folder, '了解项目', '阅读项目入口和文档，简述目录结构、运行方式与关键模块。'],
+              [Braces, '审查改动', '检查当前 Git 工作区变更，列出需要优先处理的具体问题。'],
+              [ListChecks, '检查测试', '分析现有测试和覆盖缺口，列出验证步骤。'],
+            ]
+          : quick
+  return (
+    <div className="chatBody">
+      <div className="chatColumn">
+        {thread && (
+          <Outline
+            thread={thread}
+            jump={(i) => scroll.current?.querySelectorAll('.exchange')[i]?.scrollIntoView({ block: 'start' })}
+          />
+        )}
+        {thread && transfer !== undefined && (
+          <Handoff
+            data={data}
+            thread={thread}
+            index={transfer}
+            close={() => moveTo(undefined)}
+            open={open}
+            perform={perform}
+          />
+        )}
+        {thread && reviewing !== undefined && (
+          <ReviewTurn
+            thread={thread}
+            index={reviewing}
+            close={() => review(undefined)}
+            comment={comment}
+            perform={perform}
+          />
+        )}
+        {project && dev && (
+          <DevPanel
+            project={project}
+            close={() => setDev(false)}
+            tree={(id) => open(null, { key: Date.now(), projectId: id })}
+            quote={comment}
+            perform={perform}
+          />
+        )}
+        {importing && (
+          <ImportHistory
+            perform={perform}
+            projectId={project?.id}
+            engine={engine}
+            close={() => setImporting(false)}
+            open={open}
+          />
+        )}
+
+        <div className={'scroll dialogue ' + (thread ? '' : 'introSpace')} ref={scroll}>
+          {thread ? (
+            <div className="talkWidth">
+              {thread.pairs.map((p, i) => (
+                <Exchange
+                  key={p.at + '-' + i}
+                  pair={p}
+                  tokens={data.preferences?.tokens !== false}
+                  engine={engine}
+                  last={p === last}
+                  job={job}
+                  canRetry={host && found && !sending}
+                  retry={() => send(true)}
+                  actions={
+                    host ? (
+                      <>
+                        {p.status === 'done' && (
+                          <BranchActions
+                            thread={thread}
+                            index={i}
+                            perform={perform}
+                            open={open}
+                            beside={beside}
+                          />
+                        )}
+                        {data.preferences?.teamUI && p.status === 'done' && (
+                          <Publish q={p.q} a={p.a} data={data} />
+                        )}
+                        {p.status === 'done' && (
+                          <button className="icon" title="交给其他 Agent" onClick={() => moveTo(i)}>
+                            <ArrowRightLeft />
+                          </button>
+                        )}
+                        {p.plan && p.status === 'done' && p === last && canWrite && (
+                          <button
+                            className="text"
+                            onClick={() => {
+                              setPlan(false)
+                              allowWrite(true)
+                              comment('按照上述计划实施并验证。')
+                            }}
+                          >
+                            <ListChecks />
+                            按计划编码
+                          </button>
+                        )}
+                        {p.review && (
+                          <button className="text" onClick={() => review(i)}>
+                            <FileDiff />
+                            本轮变更 {p.review.count}
+                          </button>
+                        )}
+                      </>
+                    ) : null
+                  }
+                />
+              ))}
+            </div>
+          ) : (
+            <section className="startChat">
+              <div className="starterIcon">
+                <EngineIcon name={engine} />
+              </div>
+              <h1>
+                {project ? (
+                  <button className="projectName" title={project.dir} onClick={() => showDetails('files')}>
+                    {project.name}
+                  </button>
+                ) : (
+                  '想和 ' + engine + ' 聊点什么？'
+                )}
+              </h1>
+              {data.preferences?.prompts !== false && (
+                <div className="quickPrompts">
+                  {prompts.map(([Icon, label, prompt]) => (
+                    <button
+                      key={label}
+                      onClick={() => {
+                        setText(prompt)
+                        box.current?.focus()
+                      }}
+                    >
+                      <Icon />
+                      {label}
+                      <ArrowUpRight />
+                    </button>
+                  ))}
+                </div>
+              )}
+            </section>
+          )}
+        </div>
+        {host ? (
+          <div className="inputDock talkWidth" ref={composer}>
+            {thread && approval && (
+              <section className="approvalCard" aria-label="工具批准">
+                <div className="spread">
+                  <strong>{approval.kind === 'file' ? 'Codex 请求修改文件' : 'Codex 请求执行命令'}</strong>
+                  <small>仅本次 · 2 分钟内有效</small>
+                </div>
+                {approval.reason && <small>{approval.reason}</small>}
+                <pre>{approval.detail}</pre>
+                <div className="approvalButtons">
+                  {[false, true].map((allow) => (
+                    <button
+                      key={String(allow)}
+                      className={allow ? 'primary' : 'outline'}
+                      onClick={() =>
+                        perform('approve-tool', { id: thread.id, requestId: approval.requestId, allow })
+                      }
+                    >
+                      {allow ? '仅允许这一次' : '拒绝'}
+                    </button>
+                  ))}
+                </div>
+              </section>
+            )}
+            {notice && (
+              <button className="fileNotice" onClick={() => setNotice('')}>
+                {notice}
+              </button>
+            )}
+            {thread && <Queue {...{ thread, perform, busy, sending, granted, canWrite, resume }} />}
+            {project && (
+              <Mentions
+                text={text}
+                projectId={project.id}
+                pick={(v) => {
+                  setText(v)
+                  box.current?.focus()
+                }}
+              />
+            )}
+            {images.length > 0 && (
+              <div className="imageStrip">
+                {images.map((img, i) => (
+                  <button
+                    title="移除图片"
+                    key={i}
+                    onClick={() => setImages(images.filter((_, j) => i !== j))}
+                  >
+                    <img src={img} alt={'图片 ' + (i + 1)} />
+                    <X />
+                  </button>
+                ))}
+              </div>
+            )}
+            <div
+              className="inputPanel"
+              onDragOver={(e) => e.preventDefault()}
+              onDrop={(e) => {
+                e.preventDefault()
+                for (const f of Array.from(e.dataTransfer.files)) void attach(f)
+              }}
+            >
+              <textarea
+                ref={box}
+                aria-label="输入问题"
+                readOnly={sending}
+                onPaste={(e) => {
+                  if (e.clipboardData.files.length) {
+                    e.preventDefault()
+                    for (const f of Array.from(e.clipboardData.files)) void attach(f)
+                  }
+                }}
+                rows={2}
+                maxLength={4000}
+                value={text}
+                placeholder={
+                  found
+                    ? project
+                      ? write
+                        ? '让 ' + engine + ' 修改代码…'
+                        : '询问 ' + engine + ' 项目中的问题…'
+                      : '发消息给 ' + engine + '…'
+                    : '未检测到 ' + engine + '，请检查本机安装'
+                }
+                onChange={(e) => setText(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing && e.keyCode !== 229) {
+                    e.preventDefault()
+                    if (busy) void queue(e.ctrlKey && !!job?.canSteer)
+                    else void send()
+                  }
+                }}
+              />
+              <div className="inputActions">
+                <div className="popupBase">
+                  <button
+                    className="icon attach"
+                    aria-label="输入选项"
+                    title="输入选项"
+                    aria-expanded={menu === 'extras'}
+                    onClick={() => toggle('extras')}
+                  >
+                    <Plus />
+                  </button>
+                  <input
+                    ref={file}
+                    type="file"
+                    hidden
+                    accept=".md,.txt,.log,.csv,.json,.py,.ts,.sql,.java,image/png,image/jpeg,image/webp"
+                    onChange={importFile}
+                  />
+                  {menu === 'extras' && (
+                    <div className="miniMenu extras">
+                      <button
+                        onClick={() => {
+                          setMenu('')
+                          file.current?.click()
+                        }}
+                      >
+                        <FileText />
+                        添加图片或文本
+                      </button>
+                      {project && (
+                        <button
+                          onClick={() => {
+                            setMenu('')
+                            setDev(true)
+                          }}
+                        >
+                          <TerminalSquare />
+                          {project.git ? 'Git 与终端' : '本机终端'}
+                        </button>
+                      )}
+                      {thread && dshWindows && (
+                        <button
+                          disabled={busy || sending}
+                          aria-pressed={!shellPaused}
+                          title="仅影响此会话的 DSH 命令工具，保留内置文件工具"
+                          onClick={toggleShell}
+                        >
+                          <TerminalSquare />
+                          使用 PowerShell
+                          {!shellPaused && <Check />}
+                        </button>
+                      )}
+                      <button
+                        onClick={() => {
+                          setMenu('')
+                          setImporting(true)
+                        }}
+                      >
+                        <ArchiveRestore />
+                        导入本机会话
+                      </button>
+                      <button
+                        aria-pressed={context}
+                        onClick={() => {
+                          setContext(!context)
+                          setMenu('')
+                        }}
+                      >
+                        <History />
+                        {engine === 'Codex' || (engine === 'DSH' && project)
+                          ? '保存并续接 ' + engine + ' 会话'
+                          : '携带最近五轮对话'}
+                        {context && <Check />}
+                      </button>
+                    </div>
+                  )}
+                </div>
+                <div className="popupBase">
+                  <button
+                    className="enginePick"
+                    aria-label="选择引擎"
+                    aria-expanded={menu === 'agents'}
+                    onClick={() => toggle('agents')}
+                    disabled={busy}
+                  >
+                    <Emblem name={engine} />
+                    <ChevronDown />
+                  </button>
+                  {menu === 'agents' && (
+                    <div className="miniMenu agentMenu">
+                      <small>{thread ? '切换引擎会新建个人会话' : '本机引擎'}</small>
+                      {engines.map((e) => (
+                        <button
+                          key={e.name}
+                          aria-pressed={engine === e.name}
+                          onClick={() => pickEngine(e.name)}
+                        >
+                          <EngineIcon name={e.name} />
+                          <span>{e.name}</span>
+                          {!e.found ? <small>未检测到</small> : engine === e.name ? <Check /> : null}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+                <ModelPicker
+                  key={engine + '-' + data.accounts.length}
+                  engine={engine}
+                  value={choice}
+                  onChange={pickModel}
+                  disabled={busy}
+                  onReasoning={setReasoning}
+                />
+                {engine === 'Codex' && (
+                  <div className="popupBase">
+                    <button
+                      className="effort"
+                      aria-label="推理强度"
+                      title={
+                        '推理强度 · ' + effortLabel + (mode === 'default' && inherited ? '（跟随配置）' : '')
+                      }
+                      onClick={() => toggle('level')}
+                      aria-expanded={menu === 'level'}
+                      disabled={busy}
+                    >
+                      <ChartNoAxesColumn />
+                      <span>{effortLabel}</span>
+                      <ChevronDown />
+                    </button>
+                    {menu === 'level' && (
+                      <div className="miniMenu levelMenu">
+                        <small>Codex 推理强度</small>
+                        {available.map((key) => (
+                          <button
+                            key={key}
+                            aria-pressed={key === mode}
+                            onClick={() => {
+                              setEffort(key)
+                              setMenu('')
+                            }}
+                          >
+                            {levels[key]}
+                            {key === 'default' && inherited && inherited !== 'default'
+                              ? ' · ' + levels[inherited]
+                              : ''}
+                            {key === mode && <Check />}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                )}
+                <div className="expand" />
+                <ContextMeter usage={job?.usage || last?.usage} />
+                {!context && (
+                  <button className="noHistory" onClick={() => setContext(true)}>
+                    单轮
+                  </button>
+                )}
+                {busy && text.trim() && (
+                  <>
+                    {job?.canSteer && (
+                      <button className="text" title="Ctrl+Enter" onClick={() => queue(true)}>
+                        <CornerDownLeft />
+                        追加
+                      </button>
+                    )}
+                    <button className="text" title="Enter" onClick={() => queue()}>
+                      <ListPlus />
+                      排队
+                    </button>
+                  </>
+                )}
+                {busy && thread ? (
+                  <button
+                    className="goButton stopButton"
+                    aria-label="停止"
+                    title="停止"
+                    onClick={() => perform('stop', { id: thread.id })}
+                  >
+                    <Square fill="currentColor" />
+                  </button>
+                ) : (
+                  <button
+                    className="goButton"
+                    aria-label="发送"
+                    title={write && !granted ? '确认编辑权限 (Enter)' : '发送 (Enter)'}
+                    disabled={!found || !choice.configId || (!text.trim() && !images.length) || sending}
+                    onClick={() => send()}
+                  >
+                    {sending ? <LoaderCircle className="spin" /> : <ArrowUp />}
+                  </button>
+                )}
+              </div>
+            </div>
+            <div className="footnote">
+              {data.canBrowse ? (
+                <div className="folderControl">
+                  <button
+                    className="folderFoot"
+                    aria-label="选择文件夹"
+                    disabled={busy || sending}
+                    title={project ? project.dir + ' · 切换文件夹并新建会话' : '选择本地文件夹'}
+                    onClick={chooseFolder}
+                  >
+                    <Folder />
+                    <span>{project?.name || '选择文件夹'}</span>
+                    <ChevronDown />
+                  </button>
+                  {project && (
+                    <button
+                      className="icon"
+                      aria-label="回到临时工作区"
+                      title="回到临时工作区"
+                      disabled={busy || sending}
+                      onClick={clearFolder}
+                    >
+                      <X />
+                    </button>
+                  )}
+                </div>
+              ) : (
+                <span className="folderFoot" title={project?.dir || '临时工作区'}>
+                  <Folder />
+                  {project?.name || '临时工作区'}
+                </span>
+              )}
+              {project ? (
+                <div className="taskMode" role="group" aria-label="工作区权限">
+                  {granted ? (
+                    <button
+                      className="editScope"
+                      aria-pressed={write}
+                      aria-label="撤销会话编辑权限"
+                      title={busy ? '撤销后续编辑权限，当前任务仍会继续' : '撤销会话编辑权限并切换到只读'}
+                      disabled={sending}
+                      onClick={() => readMode(false)}
+                    >
+                      <ShieldCheck />
+                      会话可编辑
+                      <X />
+                    </button>
+                  ) : (
+                    <button
+                      disabled={busy || sending || !canWrite}
+                      aria-pressed={write}
+                      onClick={() => {
+                        allowWrite(true)
+                        setPlan(false)
+                      }}
+                      title={canWrite ? '发送时选择本轮或本会话授权' : '当前策略禁止编辑'}
+                    >
+                      <FilePenLine />
+                      编码
+                    </button>
+                  )}
+                  <button
+                    disabled={busy || sending}
+                    aria-pressed={!write && !plan}
+                    onClick={() => readMode(false)}
+                    title="仅分析，不修改文件"
+                  >
+                    <Eye />
+                    只读
+                  </button>
+                  <button
+                    disabled={busy || sending}
+                    aria-pressed={plan}
+                    onClick={() => readMode(true)}
+                    title="先查看代码并给出实施计划"
+                  >
+                    <ListChecks />
+                    计划
+                  </button>
+                </div>
+              ) : (
+                <span>
+                  <LockKeyhole />
+                  仅自己可见
+                </span>
+              )}
+              {shellPaused && (
+                <button
+                  className="shellPaused"
+                  aria-label="恢复 PowerShell"
+                  title="PowerShell 已暂停，点击恢复本会话的命令工具"
+                  disabled={busy || sending}
+                  onClick={toggleShell}
+                >
+                  <TerminalSquare />
+                  <span>PowerShell 已暂停</span>
+                  <RotateCw />
+                </button>
+              )}
+            </div>
+          </div>
+        ) : (
+          <div className="footnote mobileRead">
+            <LockKeyhole />
+            只读
+          </div>
+        )}
+      </div>
+      {confirm && project && (
+        <Dialog title={'允许 ' + engine + ' 编辑此项目？'} close={() => setConfirm(null)}>
+          <section className="fields permissionPrompt">
+            <div className="notice">
+              <Folder />
+              <span>
+                {project.dir.split(/(?<=[\\/])/).map((part, i) => (
+                  <span key={i}>
+                    {part}
+                    <wbr />
+                  </span>
+                ))}
+              </span>
+            </div>
+            <div>
+              <p>
+                {engine === 'OpenCode' || shellPaused
+                  ? '可读取和编辑项目文件。'
+                  : '可在工作区内执行命令和修改文件。'}
+                所选模型可能接收项目内容。
+              </p>
+              <small>会话授权包含排队消息，切换到只读或计划、退出工作台后失效。</small>
+            </div>
+            <small>
+              {choice.label || '本机 ' + engine} · {choice.model || choice.base || '跟随配置'}
+            </small>
+          </section>
+          <footer className="permissionOptions">
+            <button className="text" onClick={() => setConfirm(null)}>
+              取消
+            </button>
+            <button className="text" onClick={() => decide('read')}>
+              只读发送
+            </button>
+            {canWrite && (
+              <>
+                <button className="outline" onClick={() => decide('turn')}>
+                  允许本轮编辑
+                </button>
+                <button className="primary" onClick={() => decide('session')}>
+                  允许本会话编辑
+                </button>
+              </>
+            )}
+          </footer>
+        </Dialog>
+      )}
+      {details === 'files' && project ? (
+        <>
+          <button className="railShade" aria-label="收起项目文件" onClick={() => showDetails(false)} />
+          <ProjectFiles
+            key={project.id}
+            project={project}
+            relative={filePath}
+            navigate={setFilePath}
+            dismiss={() => showDetails(false)}
+            refreshKey={String(last?.at) + ':' + last?.status}
+            reference={(relative) => {
+              const token = '@' + (/\s/.test(relative) ? JSON.stringify(relative) : relative) + ' '
+              const start = box.current?.selectionStart ?? text.length
+              const end = box.current?.selectionEnd ?? start
+              const updated = text.slice(0, start) + token + text.slice(end)
+              if (updated.length > 4000) return setNotice('输入不可超过 4000 字')
+              // Set the caret before the next input event can replace the user's selection.
+              flushSync(() => setText(updated))
+              if (window.matchMedia('(max-width: 1000px)').matches) showDetails(false)
+              box.current?.focus()
+              box.current?.setSelectionRange(start + token.length, start + token.length)
+            }}
+          />
+        </>
+      ) : details === 'diff' && project && project.git !== false ? (
+        <>
+          <button className="railShade" aria-label="收起代码变更" onClick={() => showDetails(false)} />
+          <Changes
+            comment={host ? comment : undefined}
+            project={project}
+            dismiss={() => showDetails(false)}
+            refreshKey={String(last?.at) + ':' + last?.status}
+          />
+        </>
+      ) : (
+        details &&
+        thread && (
+          <>
+            <button className="railShade" aria-label="收起详情面板" onClick={() => showDetails(false)} />
+            <Details
+              key={thread.id}
+              thread={thread}
+              perform={perform}
+              dismiss={() => showDetails(false)}
+              jump={(i) => {
+                scroll.current?.querySelectorAll('.exchange')[i]?.scrollIntoView({ block: 'start' })
+                if (window.matchMedia('(max-width: 1000px)').matches) showDetails(false)
+              }}
+            />
+          </>
+        )
+      )}
+    </div>
+  )
+}
