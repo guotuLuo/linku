@@ -415,7 +415,7 @@
 .usageSummary .segments button {
   min-height: 27px;
   padding: 2px 4px;
-  font-size: 12.5px;
+  font-size: 13px;
 }
 .usageToolbar .segments {
   width: 120px;
@@ -638,7 +638,7 @@ dialog .patch {
   line-height: 1.65;
 }
 .permissionPrompt .notice {
-  font-size: 12.5px;
+  font-size: 13px;
   padding: 8px 10px;
 }
 .permissionPrompt .notice span {

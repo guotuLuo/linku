@@ -5,7 +5,6 @@ import { Handoff, ContextMeter } from './usage'
 import { ArrowRightLeft } from 'lucide-react'
 import { DevPanel, ReviewTurn } from './develop'
 import { Panel } from './panels'
-import { WelcomePattern } from './welcome-pattern'
 import { TerminalSquare, FileDiff } from 'lucide-react'
 import { Queue, BranchActions, ImportHistory, Mentions, Outline, useDraft, useQueueDraft } from './sessions'
 import { ArchiveRestore, ListPlus, CornerDownLeft } from 'lucide-react'
@@ -758,8 +757,10 @@ export function PrivateChat({
           : quick
   return (
     <div className="chatBody">
-      <div className={thread ? 'chatColumn' : 'chatColumn newChatHome'}>
-        {!thread && data.preferences?.illustrations !== false && <WelcomePattern />}
+      <div
+        className={thread ? 'chatColumn' : 'chatColumn newChatHome'}
+        data-mascot={!thread && !!data.preferences?.illustrations}
+      >
         {thread && (
           <Outline
             thread={thread}

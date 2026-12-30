@@ -31,7 +31,7 @@ dialog.settingsDialog {
 }
 .settingsPage small {
   color: var(--settingsQuiet);
-  font-size: 12.5px;
+  font-size: 13px;
   line-height: 1.55;
 }
 .settingsRail {
@@ -124,7 +124,7 @@ dialog.settingsDialog {
   border-radius: 7px;
 }
 .settingsBrand small {
-  font-size: 11.5px;
+  font-size: 12px;
   margin-left: auto;
 }
 .settingsHeader {
@@ -290,7 +290,7 @@ dialog.settingsDialog {
   padding: 2px;
   min-height: 26px;
   gap: 5px;
-  font-size: 12.5px;
+  font-size: 13px;
 }
 .prefTheme svg {
   width: 14px;
@@ -399,7 +399,7 @@ dialog.settingsDialog {
   padding-block: 36px;
 }
 .settingsPage .pairingPanel .notice {
-  font-size: 12.5px;
+  font-size: 13px;
   padding: 10px 14px;
   margin: 0;
 }
@@ -515,7 +515,7 @@ dialog.settingsDialog {
     gap: 4px;
   }
   .settingsPage .archiveTitle {
-    font-size: 12.5px;
+    font-size: 13px;
   }
   .settingsPage .archiveRow time {
     font-size: 11px;
@@ -528,7 +528,7 @@ dialog.settingsDialog {
   }
   .settingsPage .prefRow strong,
   .settingsPage .switchline strong {
-    font-size: 13.5px;
+    font-size: 14px;
   }
   .settingsPage .prefRow:has(.prefSelect) small {
     display: none;

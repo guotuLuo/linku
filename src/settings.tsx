@@ -329,8 +329,8 @@ export function Settings({ data, prefs, save, close, openThread }: SettingsProps
                   </Row>
                   <Switch
                     label="新会话插画"
-                    detail="显示牛熊和背景图案。"
-                    on={prefs.illustrations !== false}
+                    detail="在新会话输入框上方显示牛熊。"
+                    on={!!prefs.illustrations}
                     set={(illustrations) => change({ illustrations })}
                   />
                   <Row label="启动时打开">
@@ -385,7 +385,7 @@ export function Settings({ data, prefs, save, close, openThread }: SettingsProps
                 <Group title="侧边栏">
                   <Switch
                     label="会话时间"
-                    detail="在会话标题右侧显示最后更新时间。"
+                    detail="鼠标悬停或键盘选中会话时显示更新时间。"
                     on={prefs.timestamps}
                     set={(timestamps) => change({ timestamps })}
                   />

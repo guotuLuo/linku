@@ -29,7 +29,7 @@ export const stamp = (t: number) =>
 
 type ThreadTitleProps = Pick<
   ComponentProps<'button'>,
-  'className' | 'title' | 'aria-current' | 'children'
+  'className' | 'title' | 'aria-current' | 'aria-description' | 'children'
 > & {
   name: string
   open?: () => void

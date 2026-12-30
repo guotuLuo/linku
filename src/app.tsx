@@ -758,12 +758,12 @@ function Workspace({
     host ? (title: string) => perform('update-thread', { id: t.id, title }) : undefined
   const renderThread = (t: Thread) => {
     const last = t.pairs.at(-1)
-    const model = last?.actualModel || last?.model || last?.baseModel || t.preset?.model
     return (
       <ThreadTitle
         key={t.id}
         name={t.title}
-        title={[t.title, data.projects.find((p) => p.id === t.projectId)?.dir, t.engine, model, stamp(t.at)]
+        aria-description={t.engine}
+        title={[t.title, data.projects.find((p) => p.id === t.projectId)?.dir, t.engine, stamp(t.at)]
           .filter(Boolean)
           .join(' · ')}
         aria-current={route.id === t.id ? 'page' : undefined}
@@ -773,12 +773,8 @@ function Workspace({
         menu={menuFor(t)}
         menuOpen={menu?.id === t.id}
       >
+        <EngineIcon name={t.engine} />
         <span>{t.title}</span>
-        <small className="sessionMeta" aria-hidden="true">
-          <EngineIcon name={t.engine} />
-          <b>{t.engine}</b>
-          {model && <i title={model}>{model}</i>}
-        </small>
         {unread.includes(t.id) && <i className="unread" title="未读" />}
         {t.pinned && <Pin className="pinned" />}
         {data.activity?.[t.id]?.approval ? (
@@ -786,15 +782,15 @@ function Workspace({
         ) : last?.status === 'busy' ? (
           <LoaderCircle className="spin" />
         ) : (
-          <time>
+          <>
             {last?.status === 'error' &&
               (last.a === '已停止' ? (
-                <CirclePause aria-label="已停止" />
+                <CirclePause className="stopped" aria-label="已停止" />
               ) : (
                 <CircleAlert className="fault" aria-label="发送失败" />
               ))}
-            {prefs.timestamps && short(t.at)}
-          </time>
+            {prefs.timestamps && <time>{short(t.at)}</time>}
+          </>
         )}
       </ThreadTitle>
     )
@@ -850,10 +846,7 @@ function Workspace({
     )
   } else if (route.page === 'private' && (thread || host)) {
     title = !thread ? (
-      <>
-        {project ? '项目' : '对话'}
-        <span className="newContext">{project?.name || '新会话'}</span>
-      </>
+      '新会话'
     ) : (
       <>
         {project && <span className="threadPath">{project.name} / </span>}
@@ -1013,7 +1006,6 @@ function Workspace({
             >
               <SquarePen />
               新建会话
-              <kbd aria-hidden="true">Ctrl N</kbd>
             </button>
             {data.canBrowse && item(<FolderOpen />, '打开文件夹', chooseFolder, false)}
           </nav>
@@ -1033,7 +1025,7 @@ function Workspace({
                   onClick={() => setProjectsFolded(!projectsFolded)}
                   aria-expanded={!projectsFolded}
                 >
-                  项目<small aria-hidden="true">{data.projects.length}</small>
+                  项目
                   {projectsFolded ? <ChevronRight /> : <ChevronDown />}
                 </button>
               </div>
@@ -1055,7 +1047,7 @@ function Workspace({
             <section className="recentThreads" aria-label="最近会话">
               <div className="label split">
                 <button className="sectionToggle" onClick={() => setFold(!fold)} aria-expanded={!fold}>
-                  最近<small aria-hidden="true">{recent.length}</small>
+                  最近
                   {fold ? <ChevronRight /> : <ChevronDown />}
                 </button>
                 {host && (
@@ -1124,8 +1116,10 @@ function Workspace({
             </Dialog>
           )}
           <div className="account">
-            <div className="profileName">
+            <span className="person">
               <UserRound />
+            </span>
+            <div className="grow">
               <strong title={data.user.name}>{data.user.name}</strong>
             </div>
             {data.user.device && (
@@ -1143,7 +1137,7 @@ function Workspace({
             </button>
             {host && (
               <button
-                className="icon settingsButton"
+                className="icon"
                 title="设置 (Ctrl+,)"
                 aria-label="设置"
                 onClick={() => {

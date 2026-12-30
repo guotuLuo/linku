@@ -90,14 +90,30 @@ async function checkStartLayout(page){
         aligned:Math.abs(heading.left-panel.left)<5,
         fit:home.scrollWidth<=home.clientWidth+1 && actions.height<=40 &&
           buttons.every(b=>b.bottom<panel.top&&b.left>=panel.left&&b.right<=panel.right),
-        illustrated:!!home.querySelector('.welcomePattern')&&image.backgroundImage.startsWith('url("data:image/'),
-        pet:image.display!=='none'
+        plain:!home.querySelector('.welcomePattern')&&image.backgroundImage==='none'&&
+          getComputedStyle(home).backgroundImage==='none'
       }
     })
-    assert.deepEqual(layout,{centered:true,aligned:true,fit:true,illustrated:true,pet:width>445},'New chat at '+width)
+    assert.deepEqual(layout,{centered:true,aligned:true,fit:true,plain:true},'New chat at '+width)
   }
   await page.setViewportSize(original)
-  console.log('New chat layout, illustration, actions and alignment from 320 to 1560 px OK')
+  assert.ok(await page.locator('.account').evaluate(b=>{
+    const bounds=selector=>b.querySelector(selector).getBoundingClientRect()
+    const person=bounds('.person'),name=bounds('strong'),theme=bounds('[aria-label="切换外观"]'),settings=bounds('[aria-label="设置"]')
+    return person.right<=name.left&&name.right<=theme.left&&theme.right<=settings.left&&
+      theme.top===settings.top&&Math.abs(person.top-theme.top)<2
+  }))
+  console.log('Plain background, composer from 320 to 1560 px and original account layout OK')
+}
+async function checkThreadRows(rows){
+  assert.ok(await rows.evaluateAll(items=>items.length>0&&items.every(row=>{
+    const icon=row.querySelector(':scope > svg.engineIcon'),title=row.querySelector(':scope > span')
+    if(!icon||!title||row.querySelector('.sessionMeta'))return false
+    const a=icon.getBoundingClientRect(),b=title.getBoundingClientRect()
+    return row.offsetHeight<=36&&a.right<b.left&&Math.abs(a.top+a.height/2-b.top-b.height/2)<1&&
+      title.scrollHeight===title.clientHeight&&getComputedStyle(title).whiteSpace==='nowrap'&&
+      icon.classList.contains(row.getAttribute('aria-description').toLowerCase())
+  })),'Rows should have one aligned engine icon and title, including while running')
 }
 async function checkEngineMenu(page,selected){
   const rows=await page.locator('.agentMenu').evaluate(menu=>{
@@ -177,7 +193,7 @@ async function checkPersonalSettings(page){
   await page.locator('html[data-theme=dark]').waitFor()
   await shot('settings-dark')
   await toggle('新会话插画').click()
-  await settings.locator('[aria-label="新会话插画"][aria-checked=false]').waitFor()
+  await settings.locator('[aria-label="新会话插画"][aria-checked=true]').waitFor()
   await toggle('快捷提示').click()
   await settings.locator('[aria-label="快捷提示"][aria-checked=false]').waitFor()
   await click('关闭')
@@ -191,13 +207,15 @@ async function checkPersonalSettings(page){
   await shown('想和 OpenCode 聊点什么？')
   assert.equal(await page.locator('.quickPrompts').count(),0)
   assert.equal(await page.locator('.welcomePattern').count(),0)
+  assert.ok(await page.locator('.inputPanel').evaluate(panel=>
+    getComputedStyle(panel,'::before').backgroundImage.startsWith('url("data:image/')))
   await page.locator('html[data-theme=dark]').waitFor()
   await click('设置')
   assert.equal(await page.getByLabel('启动时打开').inputValue(),'chat')
   await click('恢复默认偏好')
   await click('确认恢复')
   await page.locator('html[data-theme=light]').waitFor()
-  assert.equal(await page.locator('.welcomePattern').count(),1)
+  assert.equal(await page.locator('.inputPanel').evaluate(panel=>getComputedStyle(panel,'::before').backgroundImage),'none')
   assert.equal(await settings.getByLabel('默认引擎').inputValue(),'auto')
   assert.equal(await settings.getByLabel('显示名称').inputValue(),'小林')
   await settings.getByLabel('显示名称').fill('我')
@@ -485,7 +503,7 @@ async function testUI(){
     await click('发送')
     await who.locator('.spin').waitFor()
     assert.equal(await page.locator('.welcomePattern').count(),0)
-    assert.match(await who.locator('.sessionMeta').innerText(),/Codex/)
+    await checkThreadRows(who)
     await page.locator('.answerLine .answerBlock code').filter({hasText:'const ready = true'}).waitFor()
     await page.evaluate(()=>{
       window.streamCopies=[]
@@ -1906,6 +1924,17 @@ async function testDesktop(target,loopback=false,repository=path.join(root,'demo
         if(process.argv.includes('--frame'))await verifyCaption(app,page)
         const tasks=page.locator('.projectTree .thread')
         assert.equal(await tasks.count(),8)
+        await checkThreadRows(tasks)
+        const row=tasks.first()
+        if(await page.evaluate(()=>matchMedia('(hover: hover)').matches)){
+          await row.hover()
+          await row.locator('time').waitFor()
+          assert.ok(await row.evaluate(b=>b.querySelector('time').getBoundingClientRect().right<=
+            b.parentElement.querySelector('.rowActions').getBoundingClientRect().left))
+          await page.mouse.move(0,0)
+          await row.locator('time').waitFor({state:'hidden'})
+          await row.locator('.stopped').waitFor()
+        }
         assert.equal(await page.locator('.recentThreads .thread').count(),2)
         await click('demo-repository')
         await page.locator('.projectFiles .fileEntry').getByText('hello.txt').waitFor()

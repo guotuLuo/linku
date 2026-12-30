@@ -22,7 +22,7 @@ export const defaultPreferences: Preferences = {
   start: 'project',
   engine: 'auto',
   prompts: true,
-  illustrations: true,
+  illustrations: false,
   tokens: true,
   timestamps: true,
   teamUI: false,

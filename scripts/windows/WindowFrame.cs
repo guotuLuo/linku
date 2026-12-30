@@ -10,6 +10,7 @@ internal sealed partial class Workbench
     // Keep WS_CAPTION, WS_THICKFRAME and the system menu. Windows still manages
     // the resize borders, shadows, Aero Snap, keyboard shortcuts and work area.
     private const int WM_NCCALCSIZE = 0x83, WM_NCHITTEST = 0x84, WM_SYSCOMMAND = 0x112;
+    private const int WM_DPICHANGED = 0x02E0;
     private const int HTTOP = 12, HTTOPLEFT = 13, HTTOPRIGHT = 14;
     private const int SC_MINIMIZE = 0xF020, SC_MAXIMIZE = 0xF030, SC_RESTORE = 0xF120, SC_CLOSE = 0xF060;
     private const int SWP_FRAMECHANGED = 0x20, SWP_NOMOVE = 2, SWP_NOSIZE = 1, SWP_NOZORDER = 4, SWP_NOACTIVATE = 0x10;
@@ -24,6 +25,14 @@ internal sealed partial class Workbench
     private bool integrated, wasMaximized;
     private int resizeBand = 4;
 
+    private void UpdateFrameMetrics(double dpi, Rectangle work)
+    {
+        double scale = dpi / 96.0;
+        resizeBand = Math.Max(4, (int)Math.Round(4 * scale));
+        MinimumSize = new Size(Math.Min(work.Width, (int)Math.Round(780 * scale)),
+            Math.Min(work.Height, (int)Math.Round(580 * scale)));
+    }
+
     private async Task PrepareWindowFrame(CoreWebView2 browser, Uri start)
     {
         // WebView2 does the native caption hit testing for CSS app-region:drag,
@@ -34,12 +43,8 @@ internal sealed partial class Workbench
           catch (NotSupportedException) { return; }
           catch (COMException) { return; }
 
-        using (Graphics g = CreateGraphics()) {
-            resizeBand = Math.Max(4, (int)Math.Round(4 * g.DpiX / 96.0));
-            Rectangle work = Screen.FromControl(this).WorkingArea;
-            MinimumSize = new Size(Math.Min(work.Width, (int)Math.Round(780 * g.DpiX / 96.0)),
-                Math.Min(work.Height, (int)Math.Round(580 * g.DpiY / 96.0)));
-        }
+        using (Graphics g = CreateGraphics())
+            UpdateFrameMetrics(g.DpiX, Screen.FromControl(this).WorkingArea);
         string origin = start.GetLeftPart(UriPartial.Authority);
         await browser.AddScriptToExecuteOnDocumentCreatedAsync(
             "if (window === top && location.origin === '" + origin + "' && location.pathname === '/') " +
@@ -70,7 +75,7 @@ internal sealed partial class Workbench
 
     private void UpdateFrame(bool dark)
     {
-        BackColor = dark ? Color.FromArgb(14, 18, 24) : Color.FromArgb(252, 253, 255);
+        BackColor = dark ? Color.FromArgb(17, 20, 24) : Color.White;
         int theme = dark ? 1 : 0, edge = dark ? 0x342923 : 0xF0EAE7;
         // Older Windows builds simply ignore the optional theme attributes.
         DwmSetWindowAttribute(Handle, 20, ref theme, sizeof(int));
@@ -113,6 +118,17 @@ internal sealed partial class Workbench
 
     protected override void WndProc(ref Message m)
     {
+        if (m.Msg == WM_DPICHANGED && m.LParam != IntPtr.Zero) {
+            // Use the OS-suggested physical bounds. WebView2 handles its own raster scale.
+            Rectangle target = Rectangle.FromLTRB(Marshal.ReadInt32(m.LParam, 0), Marshal.ReadInt32(m.LParam, 4),
+                Marshal.ReadInt32(m.LParam, 8), Marshal.ReadInt32(m.LParam, 12));
+            UpdateFrameMetrics((int)(m.WParam.ToInt64() & 0xffff), Screen.FromRectangle(target).WorkingArea);
+            SetWindowPos(m.HWnd, IntPtr.Zero, target.X, target.Y, target.Width, target.Height,
+                SWP_NOZORDER | SWP_NOACTIVATE);
+            if (integrated && !closing) SyncWindowState();
+            m.Result = IntPtr.Zero;
+            return;
+        }
         if (integrated && m.Msg == WM_NCCALCSIZE && m.LParam != IntPtr.Zero) {
             // RECT is first in NCCALCSIZE_PARAMS, and is the entire argument
             // when wParam == 0. Keep the native sides and bottom. Maximized

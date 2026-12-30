@@ -2,23 +2,19 @@
 :root {
   --surface: light-dark(#fff, #171d25);
   --panel-shadow: 0 1px 3px light-dark(#222a3c07, #02071320), 0 8px 36px light-dark(#35416b09, #0000001f);
-  --navigation: linear-gradient(155deg, #f1edf9, #f5f4fa 44%, #eff3f9 92%);
   --control: #ffffff99;
   --control-line: #42547a18;
 }
 [data-theme='dark'] {
-  --navigation:
-    radial-gradient(ellipse 125% 75% at 0% 29%, #4d173438, transparent 92%),
-    linear-gradient(153deg, #25192f 0%, #201a31 38%, #1a1d28 70%, #141928 100%);
   --control: #edefff0b;
   --control-line: #d6dfff14;
 }
 
 .sidebar {
-  --muted: light-dark(#6c7086, #a19eaf);
+  --muted: light-dark(#60697a, #a6afbd);
   --hover: light-dark(#474a8010, #e8e4ff0d);
-  --selection: light-dark(#fff, #e3dcff15);
-  background: var(--navigation);
+  --selection: light-dark(#e5e9f0, #2a2f3a);
+  background: var(--sidebar);
   box-shadow: inset -1px 0 var(--control-line);
 }
 :root.native .shell:not(.collapsed) .work {
@@ -57,20 +53,12 @@
   gap: 12px;
   color: var(--ink);
   font-size: 14px;
-  font-weight: 470;
+  font-weight: 400;
 }
 .sidebar nav .navitem svg {
   width: 18px;
   height: 18px;
   color: var(--text);
-}
-.workspaceNav kbd {
-  font:
-    450 11px Inter,
-    sans-serif;
-  margin-left: auto;
-  color: var(--muted);
-  letter-spacing: 0.2px;
 }
 .navbody {
   margin-top: 15px;
@@ -92,11 +80,6 @@
   gap: 6px;
   font-weight: 530;
 }
-.sectionToggle small {
-  font-size: 12px;
-  font-variant-numeric: tabular-nums;
-  opacity: 0.8;
-}
 .sectionToggle svg {
   opacity: 0.75;
 }
@@ -110,7 +93,7 @@
   background: var(--hover);
 }
 .projectHeading .folderName {
-  font-size: 13.5px;
+  font-size: 14px;
   gap: 8px;
   color: var(--ink);
 }
@@ -135,116 +118,72 @@
 }
 .sidebar .historyRow .navitem.thread,
 .phoneThreads .navitem.thread {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) repeat(3, auto);
-  grid-template-rows: auto auto;
-  padding: 7px 10px;
-  min-height: 52px;
-  row-gap: 2px;
-  column-gap: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-block: 6px;
+  padding-left: 10px;
+  min-height: 34px;
   font-size: 14px;
-  line-height: 1.45;
-  font-weight: 470;
+  line-height: 20px;
+  font-weight: 400;
+  color: var(--text);
+  border-radius: 8px;
+}
+.sidebar .historyRow .navitem.thread.selected {
   color: var(--ink);
-  border-radius: 10px;
+  font-weight: 500;
 }
 .thread > span {
-  grid-area: 1 / 1;
-  text-align: left;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
-.thread > :is(svg, i, time, .needsAction) {
-  grid-area: 1 / auto;
-  align-self: center;
-  margin-left: 6px;
+.thread > :is(i, time, .needsAction) {
+  flex: none;
+  white-space: nowrap;
+}
+.thread > svg.engineIcon {
+  width: 16px;
+  height: 16px;
+}
+.sidebar .thread > :is(.fault, .stopped) {
+  color: var(--muted);
+  width: 13px;
+  height: 13px;
+}
+.sidebar .thread > .fault {
+  color: var(--warn);
 }
 .sidebar .thread time {
-  font-size: 11px;
-  white-space: nowrap;
+  font-size: 12px;
+}
+@media (hover: hover) {
+  .sidebar .historyRow:not(:hover, :focus-within) time {
+    display: none;
+  }
 }
 .sidebar .thread .unread {
   background: var(--green);
 }
-.thread .sessionMeta {
-  display: flex;
-  align-items: center;
-  grid-area: 2 / 1 / 3 / -1;
-  gap: 6px;
-  font-size: 12px;
-  color: var(--muted);
-}
-.sessionMeta :is(b, i) {
-  font: inherit;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.sessionMeta b {
-  flex: none;
-}
-.sessionMeta i:not(:empty)::before {
-  content: '·';
-  margin-right: 6px;
-}
-.thread .sessionMeta svg.engineIcon {
-  width: 14px;
-  height: 14px;
-  color: currentColor;
-}
 .account {
-  margin: 0;
-  padding: 12px 3px;
-  gap: 8px;
-  justify-content: space-between;
-  border-top: none;
+  border-top-color: var(--control-line);
 }
-.account button.icon,
-.profileName,
-.threadActions button.icon {
-  border-radius: 99px;
-  background: var(--control);
-  border: 1px solid var(--control-line);
-  box-shadow:
-    inset 0 1px 0 #ffffff06,
-    0 1px 4px #14162505;
-  height: 34px;
-  color: var(--text);
-}
-.account button.icon,
 .threadActions button.icon {
   width: 34px;
-}
-.account .settingsButton {
-  order: -1;
-}
-.account button.icon svg {
-  width: 18px;
-  height: 18px;
-}
-.profileName {
-  display: flex;
-  justify-content: center;
-  align-items: center;
-  gap: 7px;
-  padding-inline: 14px;
-}
-.profileName svg {
-  color: var(--muted);
-  width: 15px;
-  height: 15px;
+  height: 34px;
+  border-radius: 50%;
+  background: var(--control);
+  border: 1px solid var(--control-line);
+  color: var(--text);
 }
 .threadActions {
   gap: 8px;
 }
-.toolbar .newContext {
-  margin-left: 10px;
-  color: var(--muted);
-  font-size: 13.5px;
-  font-weight: 420;
-}
 .toolbar .threadPath {
   color: var(--muted);
-  font-weight: 430;
-  font-size: 13.5px;
+  font-weight: 400;
+  font-size: 14px;
 }
 .threadActions button.icon[aria-pressed='true'] {
   background: var(--selection);
@@ -254,19 +193,6 @@
 /* The start view and active chat share the same composer and width. */
 .newChatHome {
   justify-content: safe center;
-}
-.welcomePattern {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  pointer-events: none;
-  color: light-dark(#668cb7, #48c9d4);
-  opacity: 0.16;
-  mask-image: radial-gradient(ellipse 72% 59% at 51% 49%, #000 6%, #000a 46%, transparent 92%);
-}
-[data-theme='dark'] .welcomePattern {
-  opacity: 0.22;
 }
 .newChatHome > .talkWidth {
   position: relative;
@@ -279,14 +205,11 @@
   padding: 2px;
   container-type: inline-size;
 }
-.startChat h1 {
-  text-shadow: 0 0 16px var(--paper);
-}
 .startChat .projectName:hover:not(:disabled) {
   background: none;
   color: var(--blue);
 }
-.newChatHome:has(.welcomePattern) .startChat {
+.newChatHome[data-mascot='true'] .startChat {
   --mascot-space: min(150px, 28%);
 }
 .quickPrompts,
@@ -305,7 +228,7 @@
   position: relative;
   container-type: inline-size;
 }
-.newChatHome:has(.welcomePattern):not(:has(.suggestions)) .inputPanel::before {
+.newChatHome[data-mascot='true']:not(:has(.suggestions)) .inputPanel::before {
   content: '';
   position: absolute;
   pointer-events: none;
@@ -392,7 +315,7 @@
   height: 22px;
 }
 .prose {
-  line-height: 1.8;
+  line-height: 26px;
   margin-top: 12px;
 }
 .blockTools {
@@ -492,11 +415,11 @@
     padding-bottom: max(10px, env(safe-area-inset-bottom));
   }
   .footnote {
-    font-size: 11.5px;
+    font-size: 12px;
     gap: 5px;
   }
   .taskMode button {
-    font-size: 11.5px;
+    font-size: 12px;
     padding-inline: 6px;
   }
   .threadActions {
@@ -504,7 +427,7 @@
   }
 }
 @media (max-width: 445px), (max-height: 490px) {
-  .newChatHome:has(.welcomePattern) .startChat {
+  .newChatHome[data-mascot='true'] .startChat {
     --mascot-space: 0px;
   }
   .newChatHome .inputPanel::before {

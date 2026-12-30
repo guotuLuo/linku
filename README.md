@@ -1,12 +1,18 @@
 # BullBear · 个人工作台
 
-Windows x64 1.1.11 测试版。请先退出旧窗口并解压完整目录。应用未签名，适合在允许使用的测试机器上验证。新版可以继续读取 0.1 至 1.1.10 的本机工作区。首次升级前请备份整个数据目录。
+Windows x64 1.1.12 测试版。请先退出旧窗口并解压完整目录。应用未签名，适合在允许使用的测试机器上验证。新版可以继续读取 0.1 至 1.1.11 的本机工作区。首次升级前请备份整个数据目录。
 
 双击安装版 **BullBear.exe** 或 **BullBear 工作台** 快捷方式启动。请先退出旧版本，否则重复启动会激活原窗口。工作台优先使用本机安装的 Node.js 22.18 或更新版本和 WebView2，也可以通过 BULLBEAR_NODE 指定 node.exe 的绝对路径。
 
 未找到系统 Node.js 时，EXE 可以使用内置运行时。在 Electron 初始化时遇到 0x80000003 或系统工作区不可写时，启动器会改用 Microsoft Edge WebView2 打开同一个桌面工作台。该模式需要本机已安装 WebView2 运行时，支持项目和账号目录选择。应用不会关闭浏览器沙箱。Windows 如果显示发布者确认，请遵循公司对未签名程序的要求。
 
 如果桌面窗口无法打开，可在个人可写目录中解压，双击 **BullBear-Web.cmd**，用本机默认浏览器打开工作台。保持命令行窗口开启，按回车退出。便携浏览器版默认将会话保存在与 `BullBear-win-x64` 文件夹同级的 `BullBear-Web-Data` 目录。该目录包含个人数据，请勿共享。浏览器版不导入桌面会话，不能通过系统对话框添加项目或账号目录。
+
+## 1.1.12 简洁视图与文字显示
+
+- 侧栏会话改为一行显示引擎图标和标题。悬停或键盘聚焦时可查看时间，运行、未读与错误状态仍然可见。底部左侧显示头像和名称，右侧切换外观和打开设置。
+- 新会话使用纯色背景，移除线条图案。牛熊默认隐藏，可在「设置 → 通用 → 新会话插画」单独打开，已保存的插画开关保持有效。
+- Windows 优先使用系统界面字体，统一常用文字字号，窗口随显示器 DPI 调整。
 
 ## 1.1.11 工作台布局
 
@@ -38,7 +44,7 @@ Windows x64 1.1.11 测试版。请先退出旧窗口并解压完整目录。应�
 
 ## Windows 安装版
 
-在允许安装的机器上，解压后运行 PowerShell 脚本 `Install-BullBear.ps1 -UpdateShortcut`。脚本按版本安装到 `%LOCALAPPDATA%\Programs\BullBear\1.1.11`，逐个校验文件，将解压目录旁的「BullBear 工作台」快捷方式指向安装版 EXE。不要求管理员权限，不修改 Windows 安全设置。开发版可用 `./scripts/windows/install.ps1 -Source ./release/BullBear-1.1.11-win-x64 -UpdateShortcut` 安装。
+在允许安装的机器上，解压后运行 PowerShell 脚本 `Install-BullBear.ps1 -UpdateShortcut`。脚本按版本安装到 `%LOCALAPPDATA%\Programs\BullBear\1.1.12`，逐个校验文件，将解压目录旁的「BullBear 工作台」快捷方式指向安装版 EXE。不要求管理员权限，不修改 Windows 安全设置。开发版可用 `./scripts/windows/install.ps1 -Source ./release/BullBear-1.1.12-win-x64 -UpdateShortcut` 安装。
 
 如果原解压目录旁已有本人的 `BullBear-Desktop-Data`，安装版通过安装根目录内的 `portable-root.txt` 沿用它。请保留该数据目录。安装不会迁移、合并或覆盖会话。工作区缺失时先恢复原目录。启动前设置的 BULLBEAR_DATA 仍优先。
 
