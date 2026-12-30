@@ -1,0 +1,17 @@
+{
+  "requireSSO": true,
+  "pairing": false,
+  "mobile": false,
+  "remoteApprovals": false,
+  "pushNotifications": false,
+  "sharing": true,
+  "customer": true,
+  "writes": false,
+  "terminal": false,
+  "gitPush": false,
+  "handoff": false,
+  "history": false,
+  "allowCliDrafts": false,
+  "engines": [],
+  "draftEngines": []
+}

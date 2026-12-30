@@ -1,0 +1,567 @@
+.panes,
+.secondary {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  position: relative;
+}
+.secondary {
+  flex-direction: column;
+  border-left: 1px solid var(--line);
+}
+.threadMenu {
+  position: fixed;
+  z-index: 100;
+  display: flex;
+  flex-direction: column;
+  width: min(184px, calc(100vw - 12px));
+  max-height: calc(100dvh - 56px);
+  overflow-y: auto;
+  padding: 5px;
+  color: var(--ink);
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: 13px;
+  box-shadow:
+    0 3px 9px #00000009,
+    0 10px 32px #00000014;
+}
+.threadMenu button {
+  justify-content: flex-start;
+  gap: 10px;
+  padding: 6px 10px;
+  min-height: 33px;
+  font-weight: 420;
+}
+.threadMenu button:focus-visible {
+  outline: 0;
+  background: var(--hover);
+}
+.threadMenu svg {
+  width: 15px;
+  height: 15px;
+  color: var(--text);
+}
+.threadMenu kbd {
+  margin-left: auto;
+  font: inherit;
+  font-size: 11px;
+  color: var(--muted);
+}
+.threadMenu button.danger,
+.threadMenu .danger svg {
+  color: light-dark(#c23632, #ff8881);
+}
+.threadMenu button.danger:is(:hover, :focus-visible):enabled {
+  background: light-dark(#fff1f0, #49292a);
+}
+.threadMenu [role='separator'] {
+  border-top: 1px solid var(--line);
+  margin: 4px 6px;
+}
+.toolbar.hasSplit {
+  position: relative;
+  --controls: 12px;
+}
+.secondaryHeading {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+@media (min-width: 901px) {
+  .toolbar.hasSplit,
+  :root.native .toolbar.hasSplit {
+    padding-right: calc(50% + 12px);
+  }
+  :root.native .toolbar.hasSplit {
+    --controls: max(148px, calc(100vw - env(titlebar-area-width, 100vw) + 10px));
+  }
+  :root.native .toolbar.hasSplit::after {
+    position: absolute;
+    right: var(--controls);
+  }
+  .secondaryHeading {
+    position: absolute;
+    left: calc(50% - 0.5px);
+    inset-block: 0;
+    right: var(--controls);
+    border-left: 1px solid var(--line);
+    padding: 0 8px 0 16px;
+  }
+}
+@media (max-width: 900px) {
+  .toolbar.hasSplit > :is(h1, svg, .threadActions) {
+    display: none;
+  }
+  .secondaryHeading {
+    flex: 1;
+  }
+}
+.divided .chatBody :is(.detailRail, .changesRail) {
+  position: absolute;
+  inset: 0 0 0 auto;
+  max-width: 100%;
+  z-index: 5;
+}
+.divided .talkWidth {
+  max-width: calc(100% - 20px);
+}
+.divided .inputActions {
+  flex-wrap: wrap;
+}
+.divided .modelToggle {
+  max-width: 120px;
+}
+.clip {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.unread {
+  width: 7px;
+  height: 7px;
+  background: var(--blue);
+  border-radius: 50%;
+}
+.queue,
+.imageStrip,
+.suggestions {
+  background: var(--tint);
+  border-radius: 12px;
+  margin: 4px 0;
+  padding: 5px 10px;
+  max-height: 18vh;
+  overflow: auto;
+  font-size: 12px;
+}
+.queue input {
+  padding: 3px 6px;
+  min-height: 27px;
+}
+.imageStrip {
+  display: flex;
+}
+.imageStrip img {
+  max-height: 62px;
+  max-width: 88px;
+  object-fit: contain;
+}
+.responseTools {
+  align-items: center;
+  flex-wrap: wrap;
+}
+.responseTools button.icon {
+  width: 24px;
+  height: 23px;
+  min-height: 22px;
+}
+.responseTools button.icon svg {
+  height: 14px;
+  width: 14px;
+}
+.choices button[aria-pressed='true'] {
+  background: var(--selection);
+}
+.pickList {
+  display: flex;
+  flex-direction: column;
+  max-height: 50vh;
+  overflow: auto;
+}
+.pickList button {
+  justify-content: flex-start;
+  flex-shrink: 0;
+}
+.pickList button small {
+  flex: none;
+}
+.suggestions {
+  max-height: 155px;
+}
+.outlineNav {
+  position: absolute;
+  right: 11px;
+  top: 5px;
+  z-index: 3;
+}
+.outlineNav > .icon {
+  background: var(--paper);
+  opacity: 0.65;
+}
+.outlineNav .pickList {
+  position: absolute;
+  right: 0;
+  top: 32px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  box-shadow: 0 6px 26px #0001;
+  background: var(--paper);
+  padding: 6px;
+  width: min(310px, 74vw);
+}
+@media (max-width: 900px) {
+  .divided > .chatBody {
+    display: none;
+  }
+  .secondary {
+    border-left: 0;
+  }
+  .outlineNav {
+    right: 3px;
+  }
+  .inputActions {
+    flex-wrap: wrap;
+  }
+}
+.console {
+  font:
+    12px/1.65 Consolas,
+    monospace;
+  margin: 0;
+  background: #202329;
+  color: #eee;
+  padding: 12px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  border-radius: 9px;
+  min-height: 120px;
+  max-height: 42vh;
+  overflow: auto;
+}
+.codeLines div[title] {
+  cursor: crosshair;
+}
+.codeLines div[title]:hover {
+  box-shadow: inset 3px 0 var(--blue);
+  background: var(--selection);
+}
+.statBlock summary {
+  font-weight: 600;
+  cursor: pointer;
+  padding: 8px 0;
+}
+.statBlock .inline,
+.statBlock .spread {
+  margin: 7px 0;
+  gap: 7px;
+}
+.statBlock progress {
+  width: 85px;
+  height: 5px;
+  accent-color: var(--blue);
+}
+.usageSummary {
+  display: grid;
+  gap: 14px;
+  padding: 6px 0 16px;
+  border-bottom: 1px solid var(--line);
+  font-variant-numeric: tabular-nums;
+}
+.usageToolbar,
+.usageTotal {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+}
+.usageSummary .segments button {
+  min-height: 27px;
+  padding: 2px 4px;
+  font-size: 12.5px;
+}
+.usageToolbar .segments {
+  width: 120px;
+}
+.usageDate,
+.usageTotal small {
+  display: flex;
+  align-items: center;
+  white-space: nowrap;
+}
+.usageDate .icon {
+  width: 28px;
+  height: 28px;
+  min-height: 28px;
+}
+.usageDate small {
+  color: var(--text);
+  text-align: center;
+  min-width: 11ch;
+}
+.usageTotal {
+  align-items: baseline;
+}
+.usageTotal strong {
+  font-size: 20px;
+  line-height: 1.3;
+}
+.usageTotal strong span {
+  font-size: 13px;
+  font-weight: 450;
+  color: var(--muted);
+}
+.usageTotal small {
+  gap: 2px 14px;
+  flex-wrap: wrap;
+}
+.usageBreakdown {
+  display: grid;
+  grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr) minmax(8ch, max-content);
+  align-items: center;
+  gap: 12px 16px;
+}
+.usageRow {
+  display: contents;
+}
+.usageRow .clip {
+  font-variant-numeric: normal;
+}
+.usageRow small {
+  font-size: 13px;
+  font-weight: 500;
+  text-align: right;
+  white-space: nowrap;
+  color: var(--text);
+}
+.usageRow progress {
+  appearance: none;
+  display: block;
+  width: 100%;
+  height: 6px;
+  border: none;
+  border-radius: 6px;
+  overflow: hidden;
+  background: var(--line);
+}
+.usageRow progress::-webkit-progress-bar {
+  background: transparent;
+}
+.usageRow progress::-webkit-progress-value {
+  background: var(--blue);
+  border-radius: 6px;
+}
+.usageRow progress::-moz-progress-bar {
+  background: var(--blue);
+  border-radius: 6px;
+}
+@media (max-width: 530px) {
+  .usageBreakdown {
+    grid-template-columns: minmax(0, 1.8fr) minmax(0, 1fr) max-content;
+    column-gap: 10px;
+  }
+  .usageToolbar .segments {
+    width: 104px;
+  }
+}
+@media (max-width: 410px) {
+  .usageBreakdown {
+    grid-template-columns: 100%;
+  }
+  .usageRow {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) max-content;
+    gap: 5px 12px;
+  }
+  .usageRow small {
+    grid-area: 1 / 2;
+  }
+  .usageRow progress {
+    grid-column: 1 / -1;
+  }
+}
+.meter {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  margin-right: 6px;
+}
+.meter progress {
+  width: 36px;
+  height: 5px;
+  accent-color: var(--blue);
+}
+.fields select,
+.statBlock select {
+  max-width: 100%;
+  padding: 8px 12px;
+  font: inherit;
+  background: var(--paper);
+  color: inherit;
+  border-radius: 9px;
+  border: 1px solid var(--line);
+}
+.plainAnswer {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  line-height: 1.7;
+}
+
+.panes,
+.chatBody,
+.secondary,
+.chatColumn,
+.inputPanel,
+.inputActions .modelChooser,
+.modelToggle {
+  min-width: 0;
+}
+.divided .talkWidth {
+  padding-inline: 16px;
+}
+.divided .dialogue > .talkWidth {
+  padding-top: 36px;
+}
+.inputActions .goButton {
+  margin-left: auto;
+}
+.divided .inputActions .modelChooser {
+  max-width: 29%;
+}
+.divided .inputActions .enginePick,
+.divided .inputActions .effort {
+  padding-inline: 4px;
+}
+.divided .inputActions .meter progress {
+  display: none;
+}
+.divided .taskMode button {
+  padding-inline: 5px;
+}
+.divided .footnote {
+  gap: 5px;
+}
+.dialogue .outlineNav {
+  right: 4px;
+}
+dialog:has(.patch, .console) {
+  width: min(760px, calc(100vw - 24px));
+}
+dialog .patchScroll {
+  max-height: 43vh;
+}
+dialog .patch {
+  overflow: auto;
+}
+@media (max-width: 1150px) {
+  .divided .effort span,
+  .divided .taskMode button svg,
+  .divided .enginePick > span > span {
+    display: none;
+  }
+}
+@media (max-width: 680px) {
+  .inputActions .meter progress {
+    display: none;
+  }
+  .inputActions .modelChooser {
+    max-width: 30%;
+  }
+  .inputActions .goButton {
+    margin-left: auto;
+  }
+}
+
+.lineNote {
+  position: sticky;
+  left: 0;
+  width: min(330px, 75vw);
+  padding: 9px;
+  background: var(--tint);
+  white-space: normal;
+}
+.lineNote textarea {
+  resize: vertical;
+  font: 13px/1.5 system-ui;
+}
+.lineNote .inline {
+  justify-content: flex-end;
+  margin-top: 4px;
+}
+.lineNote button {
+  font-size: 12px;
+  min-height: 26px;
+}
+
+.permissionPrompt {
+  gap: 12px;
+  padding-block: 16px;
+}
+.permissionPrompt small {
+  line-height: 1.65;
+}
+.permissionPrompt .notice {
+  font-size: 12.5px;
+  padding: 8px 10px;
+}
+.permissionPrompt .notice span {
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+}
+.queueActions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 5px;
+  margin-top: 4px;
+  padding: 7px 2px 3px;
+  border-top: 1px solid var(--edge);
+}
+.queueActions span {
+  color: var(--muted);
+  margin-right: auto;
+}
+.queueActions button,
+.queueActions button.primary {
+  min-height: 26px;
+  padding: 4px 9px;
+  font-size: 12px;
+}
+dialog .permissionOptions {
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.permissionOptions button:first-child {
+  margin-right: auto;
+}
+.taskMode button.editScope[aria-pressed='true'] {
+  color: var(--blue);
+}
+.taskMode button.editScope svg:last-child {
+  width: 11px;
+  height: 11px;
+}
+.footnote .shellPaused {
+  gap: 5px;
+  font-size: inherit;
+  min-height: 24px;
+  padding: 1px 4px;
+  color: var(--warn);
+  flex: none;
+}
+.toolRestricted {
+  color: var(--warn);
+}
+.divided .shellPaused span,
+.divided .shellPaused svg:last-child {
+  display: none;
+}
+@media (max-width: 650px) {
+  .footnote .shellPaused span,
+  .footnote .shellPaused svg:last-child {
+    display: none;
+  }
+}
+@media (max-width: 470px) {
+  dialog .permissionOptions {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+  }
+  .permissionOptions button:first-child {
+    margin-right: 0;
+  }
+  .permissionOptions button {
+    padding-inline: 4px;
+  }
+}

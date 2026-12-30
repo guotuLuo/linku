@@ -1,0 +1,51 @@
+{
+  "name": "bullbear",
+  "productName": "BullBear",
+  "version": "1.1.7",
+  "private": true,
+  "description": "BullBear 个人工作台",
+  "main": "build/host/desktop.js",
+  "scripts": {
+    "typecheck": "tsc --noEmit -p tsconfig.host.json && tsc -p tsconfig.json && tsc -p tsconfig.sw.json",
+    "build": "tsc -p tsconfig.host.json && tsc -p tsconfig.json && tsc -p tsconfig.sw.json && node scripts/build.mjs",
+    "start": "npm run build && electron .",
+    "web": "npm run build && node build/host/web.js",
+    "test": "npm run build && node --test tests/*.test.cjs",
+    "check:adapters": "npm run build && node scripts/check-adapters.cjs",
+    "smoke": "npm run build && node scripts/smoke.cjs",
+    "dist": "npm run build && node scripts/package.mjs"
+  },
+  "engines": {
+    "node": ">=22.18.0"
+  },
+  "dependencies": {
+    "@fontsource-variable/inter": "6.0.1",
+    "@fontsource-variable/noto-sans-sc": "6.0.1",
+    "diff": "^8.0.4",
+    "jose": "^6.3.1",
+    "jsonc-parser": "3.3.1",
+    "lucide-react": "0.577.0",
+    "markdown-it": "14.4.1",
+    "qrcode": "1.5.4",
+    "react": "19.2.6",
+    "react-dom": "19.2.6",
+    "smol-toml": "1.9.1",
+    "web-push": "^3.6.7",
+    "yaml": "2.9.1"
+  },
+  "devDependencies": {
+    "@electron/asar": "4.2.0",
+    "@types/markdown-it": "14.2.0",
+    "@types/node": "22.20.8",
+    "@types/qrcode": "1.5.6",
+    "@types/react": "19.3.4",
+    "@types/react-dom": "19.3.0",
+    "@types/web-push": "^3.6.4",
+    "electron": "42.5.1",
+    "esbuild": "0.28.2",
+    "playwright-core": "1.62.1",
+    "rcedit": "5.0.2",
+    "sharp": "0.34.5",
+    "typescript": "5.9.3"
+  }
+}

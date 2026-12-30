@@ -1,0 +1,442 @@
+import { spawn } from 'node:child_process'
+import fs from 'node:fs'
+import path from 'node:path'
+import os from 'node:os'
+import { routeFor, codexEvents } from './codex-run'
+import { usage, toolEvent, harnessTools } from './workspace'
+import { projectTurn } from './project-codex'
+import { chatDirectory, prepareCodex } from './codex-runtime'
+import { dshRuntime } from './dsh'
+import { copyRollout, directoryKey } from './native-project'
+
+import { createInterface } from 'node:readline'
+import { engines, efforts, type Engine, type Effort, type Usage } from '../shared/contracts'
+import type { Executable, Installed, RunOptions, Connection } from './types'
+import type { AgentItem, TokenCounts, HarnessEvent } from './workspace'
+
+function detect(env = process.env): Installed {
+  const win = process.platform === 'win32'
+  const find = (file: string, envName: string, candidates: string[]) => {
+    const names = [
+      env[envName],
+      ...candidates,
+      ...(env.PATH || '')
+        .split(path.delimiter)
+        .filter(Boolean)
+        .map((dir) => path.join(dir, win ? file + '.exe' : file)),
+    ]
+    return (
+      names.find((p) => p && path.isAbsolute(p) && fs.statSync(p, { throwIfNoEntry: false })?.isFile()) ||
+      null
+    )
+  }
+  const npm = path.join(env.APPDATA || os.homedir(), 'npm/node_modules')
+  const codex = find('codex', 'BULLBEAR_CODEX', [
+    path.join(
+      npm,
+      '@openai/codex/node_modules/@openai/codex-win32-x64/vendor/x86_64-pc-windows-msvc/bin/codex.exe'
+    ),
+  ])
+  const opencode = find('opencode', 'BULLBEAR_OPENCODE', [path.join(npm, 'opencode-ai/bin/opencode.exe')])
+  const dsh = find('dsh', 'BULLBEAR_DSH', [])
+  const dshDir = path.join(env.LOCALAPPDATA || os.homedir(), 'Programs/DeepSeek Harness')
+  const desktop = path.join(dshDir, 'DeepSeek Harness.exe')
+  const node = win ? find('node', 'BULLBEAR_NODE', []) : null
+  let deep: Executable | null = dsh ? { exe: dsh } : null
+  if (!deep && win && fs.existsSync(desktop) && fs.existsSync(path.join(dshDir, 'resources/app.asar'))) {
+    deep = {
+      exe: desktop,
+      prefix: [
+        '--expose-internals',
+        path.join(dshDir, 'resources/app.asar/dsh/node_modules/@deepseek-ai/dsh-desktop-host/lib/cli.js'),
+      ],
+      env: { ELECTRON_RUN_AS_NODE: '1' },
+    }
+  }
+  if (!deep && node) {
+    const base = path.join(npm, '@deepseek-ai/dsh')
+    try {
+      const { bin } = JSON.parse(fs.readFileSync(path.join(base, 'package.json'), 'utf8'))
+      const cli = path.join(base, typeof bin === 'string' ? bin : bin.dsh)
+      if (fs.existsSync(cli)) deep = { exe: node, prefix: [cli] }
+    } catch {}
+  }
+  return { Codex: codex ? { exe: codex } : null, OpenCode: opencode ? { exe: opencode } : null, DSH: deep }
+}
+
+// All path and profile settings are resolved by the host, never passed as raw shell arguments.
+function invocation(
+  name: Engine,
+  out: string,
+  effort: Effort = 'default',
+  { config = {}, project, write = false, patch, dshSession }: RunOptions = {}
+) {
+  const { model, provider, profile } = config
+  switch (name) {
+    case 'Codex':
+      return [
+        'exec',
+        '--json',
+        '--ephemeral',
+        '--skip-git-repo-check',
+        '--sandbox',
+        project && write ? 'workspace-write' : 'read-only',
+        '--disable',
+        'apps',
+        '--disable',
+        'plugins',
+        ...(!project ? ['--disable', 'shell_tool'] : []),
+        ...(profile ? ['--profile', profile] : []),
+        ...(provider ? ['-c', 'model_provider=' + JSON.stringify(provider)] : []),
+        ...(model ? ['--model', model] : []),
+        ...(config.serviceTier ? ['--service-tier', config.serviceTier] : []),
+        '--web-search',
+        'disabled',
+        '--no-read-memories',
+        '--no-subagents',
+        '--color',
+        'never',
+        ...(effort !== 'default' && efforts.includes(effort) ? ['--effort', effort] : []),
+        '--output-last-message',
+        out,
+        '-',
+      ]
+    case 'OpenCode':
+      return [
+        'run',
+        '--pure',
+        '--agent',
+        project && write ? 'build' : 'plan',
+        '--format',
+        'json',
+        ...(model ? ['--model', provider ? provider + '/' + model : model] : []),
+      ]
+    case 'DSH':
+      return [
+        '--profile',
+        'headless',
+        ...(patch ? (Array.isArray(patch) ? patch : [patch]).flatMap((file) => ['--patch', file]) : []),
+        '--permission-mode',
+        project && write ? 'workspace-write' : 'read-only',
+        ...(project && dshSession?.existing ? ['--session-id', dshSession.existing.id] : []),
+        '--json',
+        '-',
+      ]
+    default:
+      throw Error('未知引擎')
+  }
+}
+function extract(name: Engine, text: string, out: string) {
+  if (name === 'Codex') return fs.readFileSync(out, 'utf8').trim()
+  const parts = []
+  for (const line of text.split(/\r?\n/)) {
+    try {
+      const event = JSON.parse(line)
+      if (name === 'DSH' && event.type === 'final' && typeof event.text === 'string') return event.text.trim()
+      if (event.type === 'text' && typeof event.part?.text === 'string') parts.push(event.part.text)
+    } catch {}
+  }
+  return parts.join('\n').trim()
+}
+function run(
+  spec: Executable | null,
+  name: Engine,
+  input: string,
+  signal: AbortSignal,
+  {
+    progress = () => {},
+    effort = 'default',
+    config = {},
+    project,
+    write = false,
+    approve,
+    session,
+    dshSession,
+    images,
+    registerSteer,
+    disablePowerShell,
+  }: RunOptions = {}
+): Promise<string> {
+  if (!spec) return Promise.reject(Error(name + ' 未安装或路径未配置'))
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bullbear-'))
+  const output = path.join(dir, 'reply.txt')
+  const cleanup = () => fs.promises.rm(dir, { recursive: true, force: true, maxRetries: 3 }).catch(() => {})
+  return new Promise((resolve, reject) => {
+    const env = { ...process.env }
+    const codex = name === 'Codex',
+      network: Connection = codex ? routeFor(env) : {}
+    if (network.options) {
+      for (const key of Object.keys(env)) if (/^no_proxy$/i.test(key)) delete env[key]
+      Object.assign(env, network.options)
+    }
+    for (const key of Object.keys(env))
+      if (/^BULLBEAR_/i.test(key) || key === 'ELECTRON_RUN_AS_NODE') delete env[key]
+    let chatDir = dir
+    let runtime
+    try {
+      if (codex) {
+        config = { ...config, home: config.home || env.CODEX_HOME || path.join(os.homedir(), '.codex') }
+        env.CODEX_HOME = config.home
+        if (session && !project) chatDir = chatDirectory(session.store)
+        runtime = prepareCodex(env, config, session)
+        if (session?.linkOnly && session.existing?.storage === 'local') {
+          if (!project || runtime)
+            throw Error('当前无法写入本机 Codex，请退出后用「BullBear 工作台」快捷方式打开。')
+          try {
+            copyRollout(session.store, config.home!, session.existing.scope, session.existing.id, project)
+          } catch {
+            throw Error('无法复制原会话，请核对原账号、项目和目录权限。已有记录未被覆盖。')
+          }
+        }
+      }
+    } catch (e) {
+      cleanup()
+      reject(e instanceof Error && !('code' in e) ? e : Error('无法创建 Codex 临时工作区'))
+      return
+    }
+    if (codex && (project || runtime || session || images?.length)) {
+      progress({ phase: 'starting', network: network.name })
+      projectTurn(spec, input, signal, {
+        project: project || { id: '', name: '', dir: chatDir },
+        chatOnly: !project,
+        runtime,
+        session,
+        images,
+        registerSteer,
+        write,
+        config,
+        effort,
+        progress,
+        approve,
+        env,
+        network: network.name,
+      })
+        .then(resolve, reject)
+        .finally(cleanup)
+      return
+    }
+    if (name === 'OpenCode')
+      env.OPENCODE_CONFIG_CONTENT = JSON.stringify({
+        permission: {
+          '*': 'deny',
+          ...(project ? { read: 'allow', glob: 'allow', grep: 'allow', list: 'allow' } : {}),
+          ...(project && write ? { edit: 'allow' } : {}),
+          external_directory: 'deny',
+          bash: 'deny',
+          task: 'deny',
+        },
+        share: 'disabled',
+      })
+    let patch
+    let persistence: ReturnType<typeof dshRuntime>['persistence']
+    let cwd = dir
+    if (name === 'DSH') {
+      try {
+        const runtime = dshRuntime(dir, {
+          config,
+          disablePowerShell,
+          session: dshSession,
+          projectDir: project?.dir,
+        })
+        persistence = runtime.persistence
+        env.DSH_HOME = runtime.home
+        patch = runtime.patches
+        cwd = path.join(dir, 'work')
+        fs.mkdirSync(cwd)
+      } catch (e) {
+        cleanup()
+        reject(e instanceof Error && !('code' in e) ? e : Error('无法创建 DSH 临时模型配置'))
+        return
+      }
+    }
+    progress({ phase: 'starting', network: network.name })
+    let cp
+    try {
+      const attachments =
+        name === 'OpenCode'
+          ? (images || []).flatMap((img, i) => {
+              const [meta, body] = img.split(',')
+              const file = path.join(dir, 'image' + i + '.' + meta.split('/')[1].split(';')[0])
+              fs.writeFileSync(file, Buffer.from(body, 'base64'), { mode: 0o600 })
+              return ['--file', file]
+            })
+          : []
+      cp = spawn(
+        spec.exe,
+        [
+          ...(spec.prefix || []),
+          ...invocation(name, output, effort, { config, project, write, patch, dshSession }),
+          ...attachments,
+        ],
+        {
+          cwd: project?.dir || cwd,
+          windowsHide: true,
+          env: { ...env, ...spec.env },
+          shell: false,
+          stdio: ['pipe', 'pipe', codex ? 'pipe' : 'ignore'],
+        }
+      )
+    } catch {
+      cleanup()
+      reject(Error('无法启动 ' + name + '，请检查安装路径'))
+      return
+    }
+    if (!cp.stdin || !cp.stdout) {
+      cp.kill()
+      cleanup()
+      reject(Error('无法连接 ' + name))
+      return
+    }
+    let stdout = '',
+      received = 0,
+      done = false,
+      closed = false,
+      timer: NodeJS.Timeout
+    const finish = (text: string, err?: string) => {
+      if (done) return
+      done = true
+      clearTimeout(timer)
+      signal?.removeEventListener('abort', cancel)
+      if (text) resolve(text.slice(0, 30000))
+      else reject(Error(err || name + ' 没有返回有效答复，请在本机检查登录、默认模型和 CLI 版本。'))
+    }
+    const kill = () => {
+      if (!closed && cp.pid && cp.exitCode === null) {
+        if (process.platform === 'win32') {
+          const child = spawn(
+            path.join(process.env.SystemRoot || 'C:\\Windows', 'System32/taskkill.exe'),
+            ['/PID', String(cp.pid), '/T', '/F'],
+            { windowsHide: true, stdio: 'ignore' }
+          )
+          child.on('error', () => cp.kill())
+          child.on('exit', (code) => {
+            if (code !== 0 && !closed) cp.kill()
+          })
+        } else cp.kill()
+      }
+    }
+    const stop = (why: string) => {
+      if (!done) {
+        finish('', why)
+        kill()
+      }
+    }
+    const cancel = () => stop('已停止')
+    timer = setTimeout(
+      () => stop('等待 ' + name + ' 回复超时，请检查连接后重试。'),
+      project ? 600000 : 150000
+    )
+    const events = codex
+      ? codexEvents(
+          network.name,
+          progress,
+          (text) => {
+            // Codex may keep MCP processes alive for seconds after its last public event.
+            finish(text)
+            if (!closed) timer = setTimeout(kill, 12000)
+          },
+          stop
+        )
+      : null
+    signal?.addEventListener('abort', cancel, { once: true })
+    if (signal?.aborted) cancel()
+    let dshId: string | undefined
+    if (!codex) {
+      const harness = harnessTools()
+      const totals: Usage = { input: 0, output: 0, cached: 0, reasoning: 0, total: 0 }
+      createInterface({ input: cp.stdout }).on('line', (line) => {
+        if (done) return
+        let x: HarnessEvent & {
+          sessionId?: string
+          cwd?: string
+          part?: AgentItem & { tokens?: TokenCounts }
+          usage?: TokenCounts
+        }
+        try {
+          x = JSON.parse(line)
+        } catch {
+          return
+        }
+        if (name === 'DSH' && persistence && dshSession && project && x.type === 'session') {
+          const id = x.sessionId
+          if (
+            !id ||
+            !/^session-[a-zA-Z0-9-]{1,100}$/.test(id) ||
+            typeof x.cwd !== 'string' ||
+            directoryKey(x.cwd) !== directoryKey(project.dir) ||
+            (dshSession.existing && id !== dshSession.existing.id) ||
+            (dshId && dshId !== id)
+          ) {
+            stop('DSH 返回的会话或项目不匹配，已停止。')
+            return
+          }
+          dshId = id
+          if (!dshSession.existing) {
+            const { storage, scope } = persistence
+            try {
+              dshSession.bind({ id, storage, scope })
+            } catch {
+              stop('无法保存 DSH 会话关联。')
+              return
+            }
+          }
+        }
+        const counts = x.type === 'step_finish' ? x.part?.tokens : x.type === 'status' ? x.usage : null
+        if (counts) {
+          const delta = usage(counts)
+          for (const key of ['input', 'output', 'cached', 'reasoning', 'total'] as const)
+            totals[key] = (totals[key] || 0) + (delta[key] || 0)
+          progress({ usage: { ...totals } })
+        }
+        const tool = name === 'DSH' ? harness(x) : x.type === 'tool_use' ? toolEvent(x.part) : null
+        if (tool) progress({ tool })
+        if (['step_start', 'status'].includes(x.type)) progress({ phase: 'thinking' })
+      })
+    }
+    cp.stdout.setEncoding('utf8')
+    cp.stdout.on('data', (s) => {
+      if (done) return
+      received += s.length
+      if (received > 4_000_000) {
+        stop('响应过长，已停止')
+        return
+      }
+      if (events) events.data(s)
+      else stdout += s
+    })
+    if (events && cp.stderr) {
+      let rest = ''
+      cp.stderr.setEncoding('utf8')
+      cp.stderr.on('data', (chunk) => {
+        if (done) return
+        const lines = (rest + chunk).split(/\r?\n/)
+        rest = (lines.pop() || '').slice(-2000)
+        for (const line of lines) events.diagnostic(line)
+      })
+      cp.stderr.on('end', () => {
+        if (!done && rest) events.diagnostic(rest)
+      })
+    }
+    cp.on('error', () => finish('', '无法启动 ' + name + '，请检查安装路径'))
+    cp.on('close', (code) => {
+      closed = true
+      clearTimeout(timer)
+      const error = events && !done ? events.finish() : ''
+      let answer = ''
+      if (!done && code === 0)
+        try {
+          answer = extract(name, stdout, output)
+        } catch {}
+      const missing = !!persistence && !dshId && !answer
+      finish(
+        answer,
+        error ||
+          (missing && dshSession?.existing ? '无法续接 DSH 会话，请确认原会话仍在当前项目中。' : undefined)
+      )
+      cleanup()
+    })
+    cp.stdin.on('error', () => {})
+    cp.stdin.end(input, 'utf8')
+  })
+}
+export { engines, detect, run, invocation, extract, efforts }

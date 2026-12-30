@@ -1,0 +1,9 @@
+/node_modules/
+/web/
+/release/
+/.stage/
+/tmp/
+/.env
+*.log
+
+/build/
