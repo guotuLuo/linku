@@ -45,6 +45,8 @@ import {
   Composer,
   Message,
   stamp,
+  shortDate,
+  when,
   statuses,
   explanations,
   Pick,
@@ -666,7 +668,10 @@ function Workspace({
   useEffect(() => {
     const done = activeJobs.current.filter((k) => !data.running.includes(k))
     activeJobs.current = data.running
-    setUnread((old) => [...new Set([...old, ...done])].filter((id) => id !== route.id && id !== side?.id))
+    setUnread((old) => {
+      if (!done.length && !old.some((id) => id === route.id || id === side?.id)) return old
+      return [...new Set([...old, ...done])].filter((id) => id !== route.id && id !== side?.id)
+    })
   }, [data.running, route.id, side?.id])
   const sideList = useRef<HTMLDivElement>(null)
   const draft = useRef<InitialChat>(null)
@@ -684,7 +689,9 @@ function Workspace({
     .map((k) => data.agents.find((a) => a.id === k))
     .filter((a) => a !== undefined)
   const close = () => setModal(null)
+  const previousSelection = useRef<{ id: string; restore: () => void } | null>(null)
   const nav: Nav = (page, id, initial) => {
+    previousSelection.current = null
     dismissMenu()
     if (page !== 'private' || id === split) setSplit('')
     go({ page, id, initial })
@@ -692,14 +699,36 @@ function Workspace({
     setDrawer(false)
     const target =
       page === 'private' && (initial?.projectId || data.threads.find((t) => t.id === id)?.projectId)
-    if (target && target !== project?.id && data.projects.some((p) => p.id === target)) {
-      void perform('select-project', { projectId: target })
-    }
     if (target && target === project?.id) {
       if (details === true) showDetails(false)
     } else {
       setFilePath('')
       showDetails(target && window.matchMedia('(min-width: 1001px)').matches ? 'files' : false)
+    }
+  }
+  const selectThread = (id: string) => {
+    if (route.page === 'private' && route.id === id) {
+      previousSelection.current = null
+      dismissMenu()
+      setDrawer(false)
+      return
+    }
+    // Keep just the previous navigation state, not an extra mounted conversation.
+    const previous =
+      !thread && route.page === 'private'
+        ? { ...route, initial: { ...route.initial, ...draft.current } }
+        : route
+    nav('private', id)
+    previousSelection.current = {
+      id,
+      restore: () => {
+        go(previous)
+        showDetails(details)
+        setFilePath(filePath)
+        setSplitId(split)
+        setSideMode(sideMode)
+        setSidePath(sidePath)
+      },
     }
   }
   const team = () => nav('team')
@@ -728,6 +757,12 @@ function Workspace({
       return null
     }
   }
+  // Persist the final project only once after rapid clicks or an inline rename.
+  useEffect(() => {
+    if (!host || !project || project.id === data.lastProjectId) return
+    const timer = window.setTimeout(() => void perform('select-project', { projectId: project.id }), 300)
+    return () => window.clearTimeout(timer)
+  }, [host, project?.id, data.lastProjectId])
   const chooseFolder = async () => {
     const result = await perform('add-project', {})
     if (!result?.id) return
@@ -788,12 +823,8 @@ function Workspace({
     })
     return () => cancelAnimationFrame(id)
   }, [route, project?.id, thread?.id, thread?.at, thread?.archived])
-  const short = (t: number) => {
-    const d = new Date(t)
-    return d.toDateString() === new Date().toDateString()
-      ? d.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', hour12: false })
-      : d.toLocaleDateString('zh-CN', { month: 'numeric', day: 'numeric' })
-  }
+  const today = new Date().toDateString()
+  const short = (t: number) => (new Date(t).toDateString() === today ? when(t) : shortDate(t))
   const renameThread = (t: Thread) =>
     host ? (title: string) => perform('update-thread', { id: t.id, title }) : undefined
   const renderThread = (t: Thread) => {
@@ -808,7 +839,11 @@ function Workspace({
           .join(' · ')}
         aria-current={route.id === t.id ? 'page' : undefined}
         className={'navitem thread ' + (route.id === t.id ? 'selected' : '')}
-        open={() => nav('private', t.id)}
+        open={() => selectThread(t.id)}
+        restoreOnRename={() => {
+          if (previousSelection.current?.id === t.id) previousSelection.current.restore()
+          previousSelection.current = null
+        }}
         rename={renameThread(t)}
         menu={menuFor(t)}
         menuOpen={menu?.id === t.id}

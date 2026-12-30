@@ -18,14 +18,18 @@ import type { ComponentProps, ReactNode } from 'react'
 import type { MenuAnchor } from './thread-menu'
 import type { LucideIcon } from 'lucide-react'
 import { engines, isEngine, type Agent, type Engine, type TicketState } from '../shared/contracts'
-export const stamp = (t: number) =>
-  new Date(t).toLocaleString('zh-CN', {
-    month: 'numeric',
-    day: 'numeric',
-    hour: '2-digit',
-    minute: '2-digit',
-    hour12: false,
-  })
+const clock = new Intl.DateTimeFormat('zh-CN', { hour: '2-digit', minute: '2-digit', hour12: false })
+const date = new Intl.DateTimeFormat('zh-CN', { month: 'numeric', day: 'numeric' })
+const timestamp = new Intl.DateTimeFormat('zh-CN', {
+  month: 'numeric',
+  day: 'numeric',
+  hour: '2-digit',
+  minute: '2-digit',
+  hour12: false,
+})
+export const stamp = (t: number) => timestamp.format(t)
+export const when = (t: number) => clock.format(t)
+export const shortDate = (t: number) => date.format(t)
 
 type ThreadTitleProps = Pick<
   ComponentProps<'button'>,
@@ -33,12 +37,22 @@ type ThreadTitleProps = Pick<
 > & {
   name: string
   open?: () => void
+  restoreOnRename?: () => void
   rename?: (name: string) => void
   menu?: (anchor: MenuAnchor) => void
   menuOpen?: boolean
 }
 
-export function ThreadTitle({ name, open, rename, menu, menuOpen, children, ...props }: ThreadTitleProps) {
+export function ThreadTitle({
+  name,
+  open,
+  restoreOnRename,
+  rename,
+  menu,
+  menuOpen,
+  children,
+  ...props
+}: ThreadTitleProps) {
   const [editing, setEditing] = useState(false)
   const pending = useRef<number | undefined>(undefined)
   const cancelOpen = () => window.clearTimeout(pending.current)
@@ -94,14 +108,20 @@ export function ThreadTitle({ name, open, rename, menu, menuOpen, children, ...p
             return
           }
           if (!rename || e.detail === 0) return open()
-          // Let a double click rename an inactive thread without discarding the current draft.
-          if (e.detail === 1) pending.current = window.setTimeout(open, 250)
+          if (e.detail !== 1) return
+          // The sidebar can reverse the first click. Opening an archive closes its settings dialog.
+          if (restoreOnRename) open()
+          else pending.current = window.setTimeout(open, 250)
         }}
         onMouseDown={(e) => {
           if (e.detail === 2) cancelOpen()
         }}
         onBlur={cancelOpen}
-        onDoubleClick={edit}
+        onDoubleClick={() => {
+          if (!rename) return
+          restoreOnRename?.()
+          edit()
+        }}
         onKeyDown={(e) => {
           if (menu && (e.key === 'ContextMenu' || (e.shiftKey && e.key === 'F10'))) {
             e.preventDefault()

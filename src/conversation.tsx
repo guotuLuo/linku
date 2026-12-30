@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { flushSync } from 'react-dom'
 import {
   ChevronUp,
   ChevronDown,
@@ -14,13 +15,66 @@ import { Dialog } from './ui'
 import { CopyButton } from './answer'
 import type { Thread, Snapshot, Perform } from '../shared/contracts'
 
+// Mount only the recent turns on entry. Indices in the rest of the UI always refer to the full thread.
+const pageSize = 10
+export function useTurnHistory(
+  root: React.RefObject<HTMLDivElement | null>,
+  count: number,
+  initial?: { query?: string; turn?: number }
+) {
+  const [offset, setOffset] = useState(() => Math.max(0, count - pageSize))
+  const first =
+    initial?.query || initial?.turn !== undefined ? 0 : Math.min(offset, Math.max(0, count - pageSize))
+
+  // Measure immediately around a prepend so the first visible line stays in place,
+  // even when the browser has already applied its own scroll anchoring.
+  const prepend = useCallback(
+    (start: number) => {
+      const view = root.current
+      if (!view || start >= first) return
+      const top = view.scrollTop,
+        height = view.scrollHeight
+      flushSync(() => setOffset(start))
+      view.scrollTop = top + (view.scrollHeight - height)
+    },
+    [first, root]
+  )
+
+  useEffect(() => {
+    const view = root.current,
+      head = view?.querySelector('.exchange')
+    if (!view || !head || first === 0) return
+    const observer = new IntersectionObserver(
+      ([entry]) => {
+        if (entry.isIntersecting && head.isConnected && head === view.querySelector('.exchange')) {
+          prepend(Math.max(0, first - pageSize))
+        }
+      },
+      { root: view, rootMargin: '480px 0px 0px 0px' }
+    )
+    observer.observe(head)
+    return () => observer.disconnect()
+  }, [root, first, prepend])
+
+  const jump = (index: number) => {
+    if (index < first) prepend(0)
+    root.current
+      ?.querySelector<HTMLElement>('[data-turn="' + index + '"]')
+      ?.scrollIntoView({ block: 'start' })
+  }
+  const showAll = useCallback(() => prepend(0), [prepend])
+  return { first, jump, showAll }
+}
+
 export function ConversationTools({
   root,
+  showAll,
   thread,
   initial,
   quote,
 }: {
   root: React.RefObject<HTMLDivElement | null>
+  showAll: () => void
   thread: Thread
   initial?: { query?: string; turn?: number }
   quote: (v: string) => void
@@ -41,7 +95,10 @@ export function ConversationTools({
     if (initial?.query) {
       query(initial.query)
       setShow(true)
-      requestAnimationFrame(() => input.current?.focus())
+      const id = requestAnimationFrame(() => {
+        if (!document.activeElement?.matches('.threadRename')) input.current?.focus()
+      })
+      return () => cancelAnimationFrame(id)
     }
   }, [initial])
   useEffect(() => {
@@ -56,6 +113,7 @@ export function ConversationTools({
       const target = document.activeElement?.closest('.chatBody')
       if (target ? target !== parent : parent !== document.querySelector('.chatBody')) return
       e.preventDefault()
+      showAll()
       setShow(true)
       requestAnimationFrame(() => input.current?.select())
     }
@@ -89,11 +147,11 @@ export function ConversationTools({
       el.removeEventListener('keyup', up)
       el.removeEventListener('scroll', hide)
     }
-  }, [root])
+  }, [root, showAll])
   const last = thread.pairs.at(-1)
   useEffect(() => {
     if (!show || !root.current || !q) {
-      set([])
+      set((old) => (old.length ? [] : old))
       return
     }
     const needle = q.toLowerCase(),

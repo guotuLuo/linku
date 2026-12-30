@@ -2708,13 +2708,106 @@ async function permissionUI(){
   }catch(e){await shot('permission-failure');throw e}
   finally{finish();await browser.close();srv.close()}
 }
+async function navigationUI(exe){
+  const dir=exe?path.join(root,'store'):path.join(root,'navigation')
+  fs.mkdirSync(dir)
+  const data=require('../build/host/data.js').seed()
+  const sizes=[2,3,100,5,24,120]
+  const answer=['## 变更说明','','完成了 **一处修改**，已验证测试数据。','','- 源数据和目标列','- [x] 检查运行状态','','~~~ts','const next = values.map(v => v + 1)','~~~','','|对象|数量|','|---|---:|','|测试项|8|',''].join('\n')
+  for(let j=0;j<14;j++){
+    const id='perf'+j,n=sizes[j]||3,at=Date.now()-10000*j
+    const pairs=Array.from({length:n},(_,i)=>({
+      q:'问题 '+id+' 轮 '+i,a:answer+'\n第'+i+'轮结果 '+id+'-'+i+'。',status:'done',at:at-1000*(n-i)
+    }))
+    data.threads.push({id,engine:'Codex',title:'会话 '+id,at,pairs})
+  }
+  fs.writeFileSync(path.join(dir,'workspace.json'),JSON.stringify(data))
+  const srv=exe?null:await start({dir,environment:{},installed:{Codex:true,OpenCode:true,DSH:true},runner:async()=>{throw Error('Unexpected send')}})
+  const app=exe?await windowsApp(exe):await chromium.launch({executablePath:process.env.CHROME_PATH||'C:/Program Files/Google/Chrome/Application/chrome.exe',headless:true,chromiumSandbox:true})
+  try{
+    const page=exe?await app.firstWindow():await app.newPage({viewport:{width:1440,height:880}})
+    page.setDefaultTimeout(6500)
+    const {click}=ui(page)
+    const rows=page.locator('.recentThreads .thread')
+    let catalogs=0
+    const errors=[]
+    page.on('request',r=>{if(r.url().endsWith('/api/catalog'))catalogs++})
+    page.on('pageerror',e=>errors.push(e.message))
+    if(srv)await page.goto(srv.url)
+    await rows.first().waitFor()
+    await page.evaluate(()=>document.fonts.ready)
+    const stats=[]
+    for(const j of [0,1,2,3,4,5,0,1,2,0,4,5,1]){
+      const id='perf'+j
+      await page.evaluate(({id,n})=>{
+        window.switchSample=null
+        document.addEventListener('click',()=>{
+          const start=performance.now()
+          let selected=false
+          requestAnimationFrame(()=>{selected=document.querySelector('.recentThreads .thread.selected span')?.textContent==='会话 '+id})
+          const observer=new MutationObserver(()=>{
+            const last=document.querySelector('.exchange:last-child .prose')
+            if(!last?.textContent.includes(id+'-'+(n-1)+'。'))return
+            const dom=performance.now()-start
+            observer.disconnect()
+            requestAnimationFrame(()=>requestAnimationFrame(()=>{
+              window.switchSample={n,selected,dom:Math.round(dom),frame:Math.round(performance.now()-start),mounted:document.querySelectorAll('.exchange').length}
+            }))
+          })
+          observer.observe(document.querySelector('.shell'),{subtree:true,childList:true,characterData:true})
+        },{capture:true,once:true})
+      },{id,n:sizes[j]})
+      await rows.nth(j).click()
+      await page.waitForFunction(()=>window.switchSample)
+      stats.push(await page.evaluate(()=>window.switchSample))
+    }
+    const med=a=>a.sort((x,y)=>x-y)[Math.floor(a.length/2)]
+    const summary=group=>({dom:med(group.map(s=>s.dom)),frame:med(group.map(s=>s.frame))})
+    console.log('Navigation medians (ms), short',summary(stats.filter(s=>s.n<10)),'100+ turns',summary(stats.filter(s=>s.n>=100)),'catalog requests',catalogs)
+    assert.ok(stats.every(s=>s.selected&&s.mounted<=10),JSON.stringify(stats))
+    if(!exe)assert.equal(catalogs,1)
+    const input=page.getByLabel('输入问题')
+    await input.fill('未发送的草稿')
+    for(const j of [0,5,2])await rows.nth(j).click()
+    const view=page.locator('.dialogue')
+    await view.getByText('问题 perf2 轮 99',{exact:false}).waitFor()
+    const y=await view.evaluate(el=>{
+      el.scrollTop=160
+      return el.querySelector('[data-turn="90"]').getBoundingClientRect().top
+    })
+    await view.locator('[data-turn="80"]').waitFor({state:'attached'})
+    const after=await view.locator('[data-turn="90"]').evaluate(el=>el.getBoundingClientRect().top)
+    assert.ok(Math.abs(y-after)<2,'History prepend moved the reading position')
+    await click('消息大纲')
+    await page.locator('.outlineNav .pickList button').first().click()
+    await page.waitForFunction(()=>document.querySelector('[data-turn="0"]')?.getBoundingClientRect().top<160)
+    await rows.nth(1).click()
+    assert.equal(await input.inputValue(),'未发送的草稿')
+    await rows.nth(5).click()
+    await input.press('Control+f')
+    await page.getByLabel('在会话中查找').fill('perf5-0。')
+    await page.locator('.findTurns small').getByText('1/1').waitFor()
+    await click('关闭查找')
+    await page.keyboard.press('Control+k')
+    const search=page.getByLabel('搜索关键词')
+    await search.fill('perf2-6。')
+    await search.press('Enter')
+    await page.waitForFunction(()=>{
+      const turn=document.querySelector('[data-turn="6"] .prose')
+      return turn?.textContent.includes('perf2-6。')&&turn.getBoundingClientRect().top<innerHeight&&turn.getBoundingClientRect().bottom>0
+    })
+    assert.deepEqual(errors,[])
+    console.log('First-frame selection, bounded history, scroll anchoring, rapid switching, drafts, outline and full search OK')
+  }finally{await app.close();srv?.close()}
+}
 async function main(){
   try{
     const version=require('../package.json').version
     const exe=process.argv.includes('--installed')?
       path.join(process.env.LOCALAPPDATA,'Programs','BullBear',version,'BullBear.exe'):
       portableLauncher(version)
-    if(process.argv.includes('--web-exe'))await testPortable(exe)
+    if(process.argv.includes('--navigation'))await navigationUI(process.argv.includes('--exe')?exe:null)
+    else if(process.argv.includes('--web-exe'))await testPortable(exe)
     else if(process.argv.includes('--folder-picker'))await testFolderPicker(exe)
     else if(process.argv.includes('--folder-layout'))await testFolderLayout(exe)
     else if(process.argv.includes('--codex-loopback'))await codexLoopback(exe)
@@ -2727,7 +2820,7 @@ async function main(){
     else if(process.argv.includes('--permissions'))await permissionUI()
     else if(process.argv.includes('--desk'))await deskUI()
     else if(process.argv.includes('--attachments'))await attachmentUI()
-    else {await attachmentUI();await permissionUI();await testUI()}
+    else {await attachmentUI();await permissionUI();await navigationUI();await testUI()}
   }finally{
     // Allow the WebView2 browser process to release its profile handles after Form.Close.
     await fs.promises.rm(root,{recursive:true,force:true,maxRetries:8,retryDelay:150})

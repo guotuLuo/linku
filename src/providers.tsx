@@ -82,8 +82,32 @@ export function Quota({ row }: { row: ModelRow }) {
     </div>
   )
 }
+// The accounts array belongs to a single workspace snapshot. Never reuse a list
+// across snapshots, users or engines. A manual refresh replaces the entry.
+type ModelCache = Partial<Record<Engine, ModelRow[] | Promise<ModelRow[]>>>
+const catalogs = new WeakMap<Snapshot['accounts'], ModelCache>()
+function listModels(engine: Engine, refresh: boolean, accounts?: Snapshot['accounts']) {
+  const cache: ModelCache = (accounts && catalogs.get(accounts)) || {}
+  if (accounts) catalogs.set(accounts, cache)
+  const current = cache[engine]
+  if (!refresh && current) return current
+  const request = api('catalog', { engine, refresh }).then(
+    ({ rows }) => {
+      if (cache[engine] === request) cache[engine] = rows
+      return rows
+    },
+    (error) => {
+      if (cache[engine] === request) delete cache[engine]
+      throw error
+    }
+  )
+  cache[engine] = request
+  return request
+}
+
 export function ModelPicker({
   engine,
+  accounts,
   value,
   onChange,
   disabled,
@@ -91,13 +115,17 @@ export function ModelPicker({
   onReasoning,
 }: {
   engine: Engine
+  accounts?: Snapshot['accounts']
   value: ModelChoice
   onChange: (choice: ModelChoice) => void
   disabled: boolean
   compact?: boolean
   onReasoning?: (options: ReasoningOptions) => void
 }) {
-  const [rows, setRows] = useState<ModelRow[]>([]),
+  const [rows, setRows] = useState<ModelRow[]>(() => {
+      const cached = accounts && catalogs.get(accounts)?.[engine]
+      return Array.isArray(cached) ? cached : []
+    }),
     [show, setShow] = useState(false),
     [q, filter] = useState('')
   const [active, changeActive] = useState(value.configId),
@@ -124,12 +152,13 @@ export function ModelPicker({
   const reload = async (refresh: boolean) => {
     const seq = ++sequence.current
     setError('')
-    load(true)
     try {
-      const r = await api('catalog', { engine, refresh })
+      const entry = listModels(engine, refresh, accounts)
+      if (!Array.isArray(entry)) load(true)
+      const rows = Array.isArray(entry) ? entry : await entry
       if (sequence.current !== seq) return
-      setRows(r.rows)
-      const first = r.rows[0]
+      setRows(rows)
+      const first = rows[0]
       if (!value.configId && first) {
         onChange({ configId: first.id, model: '', label: first.label, base: first.base })
         changeActive(first.id)

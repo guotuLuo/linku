@@ -1,7 +1,7 @@
-import { useEffect, useImperativeHandle, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useImperativeHandle, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
 import { Publish } from './knowledge'
-import { ConversationTools, Revision } from './conversation'
+import { ConversationTools, Revision, useTurnHistory } from './conversation'
 import { commands, EngineContext, Notes } from './controls'
 import { DocumentInput, hasDocuments } from './document-input'
 import { BookOpen, ListTree, SquareSlash } from 'lucide-react'
@@ -38,7 +38,7 @@ import {
   CircleSlash,
   Globe2,
 } from 'lucide-react'
-import { EngineIcon, Emblem, Dialog } from './ui'
+import { EngineIcon, Emblem, Dialog, when } from './ui'
 import { ModelPicker, defaults, type ReasoningOptions } from './providers'
 import { Changes, ProjectFiles, ToolLog } from './projects'
 import { FilePenLine, Eye } from 'lucide-react'
@@ -89,8 +89,6 @@ interface ChatProps {
   showDetails: (mode: DetailsMode) => void
 }
 type Prompt = [LucideIcon, string, string]
-const when = (t: number) =>
-  new Date(t).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', hour12: false })
 const levels: Record<Effort, string> = {
   minimal: '最低',
   low: '低',
@@ -149,6 +147,7 @@ export function LiveStatus({ job, since }: { job?: Activity; since?: number }) {
   )
 }
 function Exchange({
+  index,
   pair: p,
   revise,
   tokens,
@@ -159,6 +158,7 @@ function Exchange({
   canRetry,
   actions,
 }: {
+  index: number
   pair: Turn
   revise?: React.ReactNode
   tokens: boolean
@@ -171,7 +171,7 @@ function Exchange({
 }) {
   const stopped = p.status === 'error' && p.a === '已停止'
   return (
-    <section className="exchange">
+    <section className="exchange" data-turn={index}>
       <div className="questionLine">
         {revise}
         <div className="personalQuestion">
@@ -588,26 +588,27 @@ export function PrivateChat({
       document.removeEventListener('keydown', outside)
     }
   }, [menu])
-  useEffect(() => {
+  const history = useTurnHistory(scroll, thread?.pairs.length ?? 0, initial)
+  useLayoutEffect(() => {
     const el = scroll.current
     if (!el) return
     const answer = el.querySelector<HTMLElement>('.exchange:last-child .answerLine')
     el.scrollTop = el.scrollHeight
     if (answer && answer.offsetHeight > el.clientHeight - 24) answer.scrollIntoView({ block: 'start' })
   }, [last?.at, last?.status, job?.approval?.requestId])
-  useEffect(() => {
-    if (initial?.turn !== undefined) {
-      scroll.current?.querySelectorAll('.exchange')[initial.turn]?.scrollIntoView({ block: 'start' })
-    }
+  useLayoutEffect(() => {
+    if (initial?.turn !== undefined) history.jump(initial.turn)
   }, [initial])
   useEffect(() => {
-    if (window.matchMedia('(min-width: 760px)').matches) box.current?.focus()
+    if (window.matchMedia('(min-width: 760px)').matches && !document.activeElement?.matches('.threadRename'))
+      box.current?.focus({ preventScroll: true })
   }, [engine, thread?.id])
   useEffect(() => {
     if (!editing) return
     setMenu('')
     setNotice('')
     const el = box.current
+    if (document.activeElement?.matches('.threadRename')) return
     el?.focus()
     el?.setSelectionRange(el.value.length, el.value.length)
   }, [editing?.edit?.id])
@@ -886,14 +887,15 @@ export function PrivateChat({
         />
       )}
       <div className={thread ? 'chatColumn' : 'chatColumn newChatHome'}>
-        {thread && (
-          <Outline
-            thread={thread}
-            jump={(i) => scroll.current?.querySelectorAll('.exchange')[i]?.scrollIntoView({ block: 'start' })}
-          />
-        )}
+        {thread && <Outline thread={thread} jump={history.jump} />}
         {thread && host && (
-          <ConversationTools root={scroll} initial={initial} thread={thread} quote={comment} />
+          <ConversationTools
+            root={scroll}
+            showAll={history.showAll}
+            initial={initial}
+            thread={thread}
+            quote={comment}
+          />
         )}
         {thread && transfer !== undefined && (
           <Handoff
@@ -940,60 +942,64 @@ export function PrivateChat({
         <div className={'scroll dialogue ' + (thread ? '' : 'introSpace talkWidth')} ref={scroll}>
           {thread ? (
             <div className="talkWidth">
-              {thread.pairs.map((p, i) => (
-                <Exchange
-                  key={p.at + '-' + i}
-                  pair={p}
-                  revise={host ? <Revision {...{ data, thread, perform, open }} index={i} /> : null}
-                  tokens={data.preferences?.tokens !== false}
-                  engine={engine}
-                  last={p === last}
-                  job={job}
-                  canRetry={host && found && !sending && !editing}
-                  retry={() => send(true)}
-                  actions={
-                    host ? (
-                      <>
-                        {p.status === 'done' && (
-                          <BranchActions
-                            thread={thread}
-                            index={i}
-                            perform={perform}
-                            open={open}
-                            beside={beside}
-                          />
-                        )}
-                        {data.preferences?.teamUI && p.status === 'done' && (
-                          <Publish q={p.q} a={p.a} data={data} />
-                        )}
-                        {p.status === 'done' && (
-                          <button className="icon" title="交给其他 Agent" onClick={() => moveTo(i)}>
-                            <ArrowRightLeft />
-                          </button>
-                        )}
-                        {p.plan && p.status === 'done' && p === last && canWrite && (
-                          <button
-                            className="text"
-                            onClick={() => {
-                              setProjectMode('ask')
-                              comment('按照上述计划实施并验证。')
-                            }}
-                          >
-                            <ListChecks />
-                            按计划编码
-                          </button>
-                        )}
-                        {p.review && (
-                          <button className="text" onClick={() => review(i)}>
-                            <FileDiff />
-                            本轮变更 {p.review.count}
-                          </button>
-                        )}
-                      </>
-                    ) : null
-                  }
-                />
-              ))}
+              {thread.pairs.slice(history.first).map((p, offset) => {
+                const i = history.first + offset
+                return (
+                  <Exchange
+                    index={i}
+                    key={p.at + '-' + i}
+                    pair={p}
+                    revise={host ? <Revision {...{ data, thread, perform, open }} index={i} /> : null}
+                    tokens={data.preferences?.tokens !== false}
+                    engine={engine}
+                    last={p === last}
+                    job={job}
+                    canRetry={host && found && !sending && !editing}
+                    retry={() => send(true)}
+                    actions={
+                      host ? (
+                        <>
+                          {p.status === 'done' && (
+                            <BranchActions
+                              thread={thread}
+                              index={i}
+                              perform={perform}
+                              open={open}
+                              beside={beside}
+                            />
+                          )}
+                          {data.preferences?.teamUI && p.status === 'done' && (
+                            <Publish q={p.q} a={p.a} data={data} />
+                          )}
+                          {p.status === 'done' && (
+                            <button className="icon" title="交给其他 Agent" onClick={() => moveTo(i)}>
+                              <ArrowRightLeft />
+                            </button>
+                          )}
+                          {p.plan && p.status === 'done' && p === last && canWrite && (
+                            <button
+                              className="text"
+                              onClick={() => {
+                                setProjectMode('ask')
+                                comment('按照上述计划实施并验证。')
+                              }}
+                            >
+                              <ListChecks />
+                              按计划编码
+                            </button>
+                          )}
+                          {p.review && (
+                            <button className="text" onClick={() => review(i)}>
+                              <FileDiff />
+                              本轮变更 {p.review.count}
+                            </button>
+                          )}
+                        </>
+                      ) : null
+                    }
+                  />
+                )
+              })}
             </div>
           ) : (
             <section className="startChat">
@@ -1340,6 +1346,7 @@ export function PrivateChat({
                 </div>
                 <ModelPicker
                   key={engine + '-' + data.accounts.length}
+                  accounts={data.accounts}
                   engine={engine}
                   value={choice}
                   onChange={pickModel}
@@ -1710,7 +1717,7 @@ export function PrivateChat({
               perform={perform}
               dismiss={() => showDetails(false)}
               jump={(i) => {
-                scroll.current?.querySelectorAll('.exchange')[i]?.scrollIntoView({ block: 'start' })
+                history.jump(i)
                 if (window.matchMedia('(max-width: 1000px)').matches) showDetails(false)
               }}
             />
