@@ -9,8 +9,10 @@ import { TerminalSquare, FileDiff } from 'lucide-react'
 import { Queue, BranchActions, ImportHistory, Mentions, Outline, useDraft, useQueueDraft } from './sessions'
 import { ArchiveRestore, ListPlus, CornerDownLeft } from 'lucide-react'
 import { CopyButton, ModelAnswer } from './answer'
+import { Attachments, largePaste, pastedText, readUploads } from './attachments'
 import {
   Plus,
+  Paperclip,
   ArrowUp,
   ArrowUpRight,
   Square,
@@ -39,6 +41,9 @@ import { FilePenLine, Eye } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
 import {
   efforts,
+  draftKey,
+  errorMessage,
+  type Upload,
   type EditDecision,
   type Engine,
   type Effort,
@@ -162,7 +167,10 @@ function Exchange({
       <div className="questionLine">
         <div className="personalQuestion">
           {p.q}
-          {!!p.imageCount && <small>图片 × {p.imageCount}</small>}
+          <Attachments files={p.attachments} />
+          {!!p.imageCount && !p.attachments?.length && (
+            <small title="旧版本未保存原图">图片 × {p.imageCount}</small>
+          )}
           {p.steers?.map((s, i) => (
             <small key={i}>引导 · {s}</small>
           ))}
@@ -455,7 +463,15 @@ export function PrivateChat({
   const queueDraft = useQueueDraft(editing)
   const { text, setText } = editing ? queueDraft : composerDraft
   const { clear } = composerDraft
-  const [images, setImages] = useState<string[]>([])
+  const fileKey = editing?.edit ? 'queue:' + editing.edit.id : draftKey(thread?.id, project?.id)
+  const attachments = (editing?.edit ? editing.edit.attachments : data.draftFiles?.[fileKey]) || []
+  const fileIds = attachments.map((f) => f.id)
+  const [attaching, setAttaching] = useState(false)
+  const ready = !attaching && (!!text.trim() || !!attachments.length)
+  const message =
+    text.trim() ||
+    (attachments.length === 1 && attachments[0].type !== 'text' ? '请分析这张图片' : '请分析附件')
+  const invalidImage = engine === 'DSH' && attachments.some((f) => f.type !== 'text')
   const [transfer, moveTo] = useState<number>()
   const [reviewing, review] = useState<number>(),
     [dev, setDev] = useState(false),
@@ -464,7 +480,9 @@ export function PrivateChat({
   const comment = (note: string) => {
     review(undefined)
     setDev(false)
-    setText((text + (text ? '\n' : '') + note).slice(0, 4000))
+    const value = text + (text ? '\n' : '') + note
+    if (value.length > 4000) void attach([pastedText(note, attachments)])
+    else setText(value)
     setTimeout(() => box.current?.focus(), 30)
   }
   const [importing, setImporting] = useState(false)
@@ -530,7 +548,7 @@ export function PrivateChat({
     el?.setSelectionRange(el.value.length, el.value.length)
   }, [editing?.edit?.id])
   const finishEdit = async (cancel = false) => {
-    if (!editing?.edit || !thread || sending || (!cancel && !text.trim())) return
+    if (!editing?.edit || !thread || sending || attaching || (!cancel && !ready)) return
     setSending(true)
     try {
       await perform('queue', {
@@ -538,7 +556,8 @@ export function PrivateChat({
         item: editing.id,
         editId: editing.edit.id,
         action: cancel ? 'cancel-edit' : 'edit',
-        text: cancel ? undefined : text,
+        text: cancel ? undefined : message,
+        fileIds: cancel ? undefined : fileIds,
       })
       box.current?.focus()
     } finally {
@@ -546,15 +565,17 @@ export function PrivateChat({
     }
   }
   const queue = async (steer = false) => {
-    if (!thread || !text.trim() || sending || editing) return
-    if (images.length) return setNotice('图片请在当前任务结束后发送')
+    if (!thread || !ready || sending || editing) return
+    if (invalidImage) return setNotice('DSH 当前只接收文字，请移除图片或切换引擎')
+    if (steer && attachments.length) return setNotice('含附件的消息请按 Enter 排队')
     setSending(true)
     try {
       if (
         await perform('queue', {
           id: thread.id,
           action: steer ? 'steer' : 'add',
-          text,
+          text: message,
+          fileIds: steer ? undefined : fileIds,
           context,
           write,
           plan,
@@ -566,21 +587,40 @@ export function PrivateChat({
       setSending(false)
     }
   }
-  const attach = async (f: File) => {
-    if (editing) return setNotice('排队消息只支持文字')
-    if (/^image\/(png|jpeg|webp)$/.test(f.type)) {
-      if (f.size > 2800000 || images.length >= 4) return setNotice('最多 4 张图片，单张不超过 2.8 MB')
-      const reader = new FileReader()
-      reader.onload = () => setImages((prev) => [...prev, String(reader.result)].slice(0, 4))
-      reader.readAsDataURL(f)
-      return
+  const attach = async (inputs: (File | Upload)[] | string) => {
+    if (sending || attaching) return setNotice('正在处理上一条输入，请稍后再试')
+    setAttaching(true)
+    setNotice('')
+    try {
+      const change =
+        typeof inputs === 'string' ? { remove: inputs } : { add: await readUploads(inputs, attachments) }
+      await perform('draft-files', { key: fileKey, ...change })
+      box.current?.focus()
+    } catch (e) {
+      setNotice(errorMessage(e))
+    } finally {
+      setAttaching(false)
     }
-    if (f.size > 16000 || !/\.(txt|md|log|csv|ts|tsx|js|json|py|sql|xml|java|cs|cpp)$/i.test(f.name))
-      return setNotice('可添加图片或小型文本文件')
-    const content = await f.text()
-    if (content.includes('\0') || content.length + text.length > 4000)
-      return setNotice('文本超过 4000 字或格式不支持')
-    setText((prev) => (prev + content).slice(0, 4000))
+  }
+  const acceptTransfer = (transfer: DataTransfer, dropping = false) => {
+    if (transfer.files.length) {
+      void attach(Array.from(transfer.files))
+      return true
+    }
+    const content = transfer.getData('text/plain')
+    const el = box.current
+    const remaining = text.length - (el ? el.selectionEnd - el.selectionStart : 0)
+    if (content && largePaste(content, remaining)) {
+      void attach([pastedText(content, attachments)])
+      return true
+    }
+    if (dropping && el && content) {
+      el.setRangeText(content, el.selectionStart, el.selectionEnd, 'end')
+      setText(el.value)
+      el.focus()
+      return true
+    }
+    return false
   }
   const readMode = async (planning: boolean) => {
     if (granted) {
@@ -616,24 +656,14 @@ export function PrivateChat({
     setSending(false)
   }
   const send = async (retry = false, decision?: EditDecision) => {
-    if (
-      !host ||
-      busy ||
-      editing ||
-      !found ||
-      !choice.configId ||
-      sending ||
-      (!retry && !text.trim() && !images.length)
-    )
+    if (!host || busy || editing || !found || !choice.configId || sending || attaching || (!retry && !ready))
       return
-    if (retry && last?.imageCount) {
+    if (retry && last?.imageCount && !last.attachments?.length) {
       setText(last.q)
       setNotice('请重新附加图片后发送')
       return
     }
-    if (!retry && images.length && engine === 'DSH')
-      return setNotice('DSH 当前命令行只接收文字，请移除图片或选择支持图片的引擎')
-    if (!retry && images.join('').length > 5800000) return setNotice('图片合计过大，请分次发送')
+    if (!retry && invalidImage) return setNotice('DSH 当前命令行只接收文字，请移除图片或选择支持图片的引擎')
     if (write && !granted && !decision) {
       setConfirm({ retry })
       return
@@ -642,7 +672,6 @@ export function PrivateChat({
     setMenu('')
     setNotice('')
     setSending(true)
-    const value = text
     try {
       const result = await perform('private', {
         id: thread?.id,
@@ -656,16 +685,11 @@ export function PrivateChat({
         write: write && decision !== 'read',
         plan,
         ...permission(decision),
-        ...(retry
-          ? { retry: true, previousAt: last?.at }
-          : { question: value.trim() || '请分析这张图片', images }),
+        ...(retry ? { retry: true, previousAt: last?.at } : { question: message, fileIds }),
       })
       if (result) {
         if (decision === 'read') allowWrite(false)
-        if (!retry) {
-          clear()
-          setImages([])
-        }
+        if (!retry) clear()
         if (!thread) open(result.id, { projectId: project?.id })
       }
     } finally {
@@ -676,8 +700,7 @@ export function PrivateChat({
     if (confirm) void send(confirm.retry, decision)
   }
   const importFile = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const f = e.target.files?.[0]
-    if (f) void attach(f)
+    if (e.target.files?.length) void attach(Array.from(e.target.files))
     e.target.value = ''
   }
   const pickEngine = (name: Engine) => {
@@ -901,7 +924,12 @@ export function PrivateChat({
                 {notice}
               </button>
             )}
-            {thread && <Queue {...{ thread, perform, busy, sending, granted, canWrite, canSteer, resume }} />}
+            {thread && (
+              <Queue
+                {...{ thread, perform, busy, granted, canWrite, canSteer, resume }}
+                sending={sending || attaching}
+              />
+            )}
             {project && (
               <Mentions
                 text={text}
@@ -912,40 +940,36 @@ export function PrivateChat({
                 }}
               />
             )}
-            {!editing && images.length > 0 && (
-              <div className="imageStrip">
-                {images.map((img, i) => (
-                  <button
-                    title="移除图片"
-                    key={i}
-                    onClick={() => setImages(images.filter((_, j) => i !== j))}
-                  >
-                    <img src={img} alt={'图片 ' + (i + 1)} />
-                    <X />
-                  </button>
-                ))}
-              </div>
-            )}
             <div
               className={editing ? 'inputPanel queueEditing' : 'inputPanel'}
               onDragOver={(e) => e.preventDefault()}
               onDrop={(e) => {
                 e.preventDefault()
-                for (const f of Array.from(e.dataTransfer.files)) void attach(f)
+                if (!sending) acceptTransfer(e.dataTransfer, true)
               }}
             >
+              <Attachments
+                files={attachments}
+                remove={(id) => void attach(id)}
+                disabled={sending || attaching}
+                replace={async (source, value) => {
+                  const saved = await perform('draft-files', {
+                    key: fileKey,
+                    remove: source.id,
+                    add: [{ name: source.name, type: 'text', data: value }],
+                  })
+                  return !!saved
+                }}
+              />
+              <input ref={file} type="file" multiple hidden aria-label="选择附件" onChange={importFile} />
               <textarea
                 ref={box}
                 aria-label="输入问题"
                 readOnly={sending}
                 onPaste={(e) => {
-                  if (e.clipboardData.files.length) {
-                    e.preventDefault()
-                    for (const f of Array.from(e.clipboardData.files)) void attach(f)
-                  }
+                  if (!sending && acceptTransfer(e.clipboardData)) e.preventDefault()
                 }}
                 rows={2}
-                maxLength={4000}
                 value={text}
                 placeholder={
                   editing
@@ -958,7 +982,14 @@ export function PrivateChat({
                         : '发消息给 ' + engine + '…'
                       : '未检测到 ' + engine + '，请检查本机安装'
                 }
-                onChange={(e) => setText(e.target.value)}
+                onChange={(e) => {
+                  const value = e.target.value
+                  if (value.length <= 4000) setText(value)
+                  else if (value.length - text.length > 1) {
+                    const inserted = (e.nativeEvent as InputEvent).data
+                    void attach([pastedText(inserted || value, attachments)])
+                  } else setNotice('正文最多 4,000 字符，可继续添加文本附件')
+                }}
                 onKeyDown={(e) => {
                   if (e.nativeEvent.isComposing || e.keyCode === 229) return
                   if (editing && e.key === 'Escape') {
@@ -974,11 +1005,20 @@ export function PrivateChat({
               />
               {editing && (
                 <div className="inputActions editQueueActions">
+                  <button
+                    className="icon"
+                    aria-label="添加附件"
+                    title="添加附件"
+                    disabled={attaching || sending}
+                    onClick={() => file.current?.click()}
+                  >
+                    <Paperclip />
+                  </button>
                   <span>编辑队列第 {(thread?.queue?.indexOf(editing) ?? 0) + 1} 条</span>
                   <div className="expand" />
                   <button
                     className="text"
-                    disabled={sending}
+                    disabled={sending || attaching}
                     title="取消编辑 (Esc)"
                     onClick={() => finishEdit(true)}
                   >
@@ -988,7 +1028,7 @@ export function PrivateChat({
                     className="goButton"
                     aria-label="保存排队消息"
                     title="保存到原位置 (Enter)"
-                    disabled={sending || !text.trim()}
+                    disabled={sending || !ready}
                     onClick={() => finishEdit()}
                   >
                     <Check />
@@ -1016,13 +1056,6 @@ export function PrivateChat({
                   >
                     <Plus />
                   </button>
-                  <input
-                    ref={file}
-                    type="file"
-                    hidden
-                    accept=".md,.txt,.log,.csv,.json,.py,.ts,.sql,.java,image/png,image/jpeg,image/webp"
-                    onChange={importFile}
-                  />
                   {menu === 'extras' && (
                     <div className="miniMenu extras">
                       <button
@@ -1031,8 +1064,8 @@ export function PrivateChat({
                           file.current?.click()
                         }}
                       >
-                        <FileText />
-                        添加图片或文本
+                        <Paperclip />
+                        添加文件或图片
                       </button>
                       {project && (
                         <button
@@ -1164,9 +1197,9 @@ export function PrivateChat({
                     单轮
                   </button>
                 )}
-                {busy && text.trim() && (
+                {busy && ready && (
                   <>
-                    {canSteer && (
+                    {canSteer && !attachments.length && (
                       <button className="text" title="引导当前轮次 (Ctrl+Enter)" onClick={() => queue(true)}>
                         <CornerDownLeft />
                         引导
@@ -1192,10 +1225,10 @@ export function PrivateChat({
                     className="goButton"
                     aria-label="发送"
                     title={write && !granted ? '确认编辑权限 (Enter)' : '发送 (Enter)'}
-                    disabled={!found || !choice.configId || (!text.trim() && !images.length) || sending}
+                    disabled={!found || !choice.configId || !ready || sending}
                     onClick={() => send()}
                   >
-                    {sending ? <LoaderCircle className="spin" /> : <ArrowUp />}
+                    {sending || attaching ? <LoaderCircle className="spin" /> : <ArrowUp />}
                   </button>
                 )}
               </div>

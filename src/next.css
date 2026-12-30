@@ -184,7 +184,6 @@
   border-radius: 50%;
 }
 .queue,
-.imageStrip,
 .suggestions {
   background: var(--tint);
   border-radius: 12px;
@@ -293,14 +292,6 @@
 .editQueueActions .goButton:not(.stopButton) {
   background: var(--blue);
   color: var(--paper);
-}
-.imageStrip {
-  display: flex;
-}
-.imageStrip img {
-  max-height: 62px;
-  max-width: 88px;
-  object-fit: contain;
 }
 .responseTools {
   align-items: center;

@@ -1,5 +1,6 @@
 import type {
   Activity,
+  Attachment,
   Approval,
   CodexSession,
   NativeSession,
@@ -47,6 +48,7 @@ export interface Workspace {
   projects: Project[]
   lastProjectId?: string
   drafts?: Record<string, string>
+  draftFiles?: Record<string, Attachment[]>
   assertions?: Record<string, number>
   delivery?: Record<string, { ticket: string; receipt: string; sent?: number; drafted?: boolean }>
 }

@@ -2,9 +2,11 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { ArchiveRestore, Play, Pencil, X, GitFork, MessagesSquare, Rows3, FileText } from 'lucide-react'
 import { ChevronUp, ChevronDown, GripVertical, CornerDownLeft, ArrowUpToLine } from 'lucide-react'
 import { api } from './api'
+import { Attachments } from './attachments'
 import { Dialog, Emblem, Banner, stamp } from './ui'
 import {
   engines,
+  draftKey,
   errorMessage,
   type Engine,
   type NativeHistory,
@@ -22,7 +24,7 @@ export function useDraft(
   pending: Map<string, string>,
   initial?: string
 ) {
-  const key = thread ? 'thread:' + thread.id : 'project:' + (project || 'free')
+  const key = draftKey(thread?.id, project)
   const id = thread?.id
   const [text, setText] = useState(() => initial ?? (id && pending.get(id)) ?? data.drafts?.[key] ?? '')
   useLayoutEffect(() => {
@@ -157,6 +159,7 @@ export function Queue({
       {items.map((item, index) => {
         const guide =
           canSteer &&
+          !item.attachments?.length &&
           item.write === !!last?.write &&
           !!item.plan === !!last?.plan &&
           item.context === (last?.context !== false)
@@ -213,6 +216,7 @@ export function Queue({
             <span className="clip grow" title={item.text}>
               {item.text}
             </span>
+            <Attachments compact files={item.attachments} />
             {items.length > 1 && (
               <div className="queueArrows">
                 <button

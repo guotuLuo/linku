@@ -12,11 +12,13 @@ import fs from 'node:fs'
 import crypto from 'node:crypto'
 import { engines, detect, run } from './agents'
 import { seed } from './data'
+import { attachmentStore, selectedFiles, validateEngine } from './attachments'
 import { catalog, codexHome } from './catalog'
 import { projectRoot, checkedFolder, isGitRoot, changes, projectContent } from './workspace'
 
 import {
   defaultPreferences,
+  draftKey,
   panelLimits,
   errorMessage,
   isDeviceRole,
@@ -135,6 +137,7 @@ async function start({
     state.lastProjectId = latest?.projectId || state.projects.at(-1)?.id
   }
   let models = makeCatalog(installed, state.accounts)
+  const files = attachmentStore(dir, state)
   for (const t of state.threads) {
     if (t.queue?.length) t.paused = 'restart'
     else delete t.paused
@@ -147,6 +150,7 @@ async function start({
       state.seq++
       fs.writeFileSync(file + '.new', JSON.stringify(state), { mode: 0o600, flush: true })
       fs.renameSync(file + '.new', file)
+      files.committed(state)
     } catch (err) {
       if (fs.existsSync(file)) {
         state = JSON.parse(fs.readFileSync(file, 'utf8'))
@@ -370,6 +374,7 @@ async function start({
           }
         : undefined,
       drafts: host ? state.drafts : undefined,
+      draftFiles: host ? state.draftFiles : undefined,
       user,
       agents,
       tickets,
@@ -703,6 +708,38 @@ async function start({
         }
       )
     }
+    if (api === 'attachment') {
+      requireThat(host)
+      return { data: files.preview(clean(b.id, 64)) }
+    }
+    if (api === 'draft-files') {
+      requireThat(host)
+      const key = clean(b.key, 120)
+      if (key.startsWith('queue:')) {
+        const token = key.slice(6)
+        const owner = state.threads.find((t) => t.queue?.some((i) => i.edit?.id === token))
+        const edit = owner?.queue?.find((i) => i.edit?.id === token)?.edit
+        requireThat(edit && owner && !steering.has(owner), '队列已变化', 409)
+        files.change(edit.attachments || [], b.add, b.remove, (next) => {
+          edit.attachments = next.length ? next : undefined
+          commit()
+        })
+      } else {
+        requireThat(
+          key === draftKey() ||
+            state.threads.some((t) => key === draftKey(t.id)) ||
+            state.projects.some((p) => key === draftKey(undefined, p.id)),
+          '草稿已变化',
+          409
+        )
+        files.change(state.draftFiles?.[key] || [], b.add, b.remove, (next) => {
+          if (next.length) (state.draftFiles ??= {})[key] = next
+          else if (state.draftFiles) delete state.draftFiles[key]
+          commit()
+        })
+      }
+      return {}
+    }
     if (api === 'save-draft') {
       requireThat(host)
       const key = clean(b.key, 120)
@@ -873,6 +910,7 @@ async function start({
             409
           )
         }
+        requireThat(!queued?.attachments?.length && b.fileIds === undefined, '含附件的消息请排队发送', 409)
         const message = clean(queued?.text ?? b.text, 4000)
         // Hold automatic advancement until the active engine acknowledges turn/steer.
         steering.add(thread)
@@ -896,14 +934,21 @@ async function start({
         return {}
       } else if (b.action === 'add') {
         requireThat(active && last && items.length < 12, '任务已结束或队列已满', 409)
+        const key = draftKey(thread.id)
+        const attachments =
+          b.fileIds === undefined
+            ? undefined
+            : selectedFiles(thread.engine, state.draftFiles?.[key], b.fileIds)
         items.push({
           id: id(),
           at: Date.now(),
           text: clean(b.text, 4000),
+          attachments,
           context: b.context !== false,
           write: !!thread.projectId && b.write === true && b.plan !== true,
           plan: b.plan === true,
         })
+        if (attachments && state.draftFiles) delete state.draftFiles[key]
       } else if (b.action === 'resume') {
         const top = items[0]
         requireThat(
@@ -945,12 +990,17 @@ async function start({
         } else if (b.action === 'begin-edit') {
           requireThat(!items.some((i) => i.edit), '请先完成当前编辑', 409)
           requireThat(item.text === b.text, '排队内容已变化', 409)
-          item.edit = { id: id(), text: item.text }
+          item.edit = { id: id(), text: item.text, attachments: item.attachments }
         } else if (b.action === 'edit' || b.action === 'cancel-edit') {
           // Older clients submit a single inline edit without beginning a draft.
           const inlineEdit = !item.edit && b.action === 'edit' && b.editId === undefined
           requireThat(inlineEdit || (item.edit && item.edit.id === b.editId), '编辑已结束', 409)
-          if (b.action === 'edit') item.text = clean(b.text, 4000)
+          if (b.action === 'edit') {
+            const updated = clean(b.text, 4000)
+            if (item.edit)
+              item.attachments = selectedFiles(thread.engine, item.edit.attachments, b.fileIds ?? [])
+            item.text = updated
+          }
           delete item.edit
         } else if (b.action === 'remove') {
           requireThat(!item.edit, '请先取消编辑', 409)
@@ -1472,6 +1522,7 @@ async function start({
           invalid('文件夹不可用，请重新选择', 422)
         }
       }
+      // Older clients sent image data URLs directly. Keep that wire format separate from saved files.
       const images = b.images ?? []
       requireThat(
         Array.isArray(images) &&
@@ -1503,7 +1554,7 @@ async function start({
       let question: string
       if (retry) {
         requireThat(last?.status === 'error' && last.at === b.previousAt, '对话已变更，请刷新后再试', 409)
-        requireThat(!last.imageCount, '请重新附加图片后发送', 422)
+        requireThat(!last.imageCount || last.attachments?.length, '请重新附加图片后发送', 422)
         question = last.q
       } else question = clean(b.question, 4000)
       requireThat(b.effort === undefined || isEffort(b.effort), '推理强度错误', 422)
@@ -1518,6 +1569,24 @@ async function start({
         pairs: [],
       }
       requireThat(!jobs.has(t.id) && !steering.has(t) && jobs.size < 3, '已有任务运行中', 409)
+      const key = draftKey(thread?.id, project?.id)
+      const pending = b.queued ? t.queue?.[0] : undefined
+      requireThat(
+        !b.queued || (pending && pending.id === b.queued && !pending.edit && !retry),
+        '队列已变化',
+        409
+      )
+      const attachments = retry
+        ? last?.attachments
+        : pending
+          ? pending.attachments
+          : b.fileIds === undefined
+            ? undefined
+            : selectedFiles(t.engine, state.draftFiles?.[key], b.fileIds)
+      requireThat(!images.length || !attachments, '不能混用两种附件格式', 422)
+      validateEngine(t.engine, attachments)
+      const content = files.message(attachments)
+      const inputs = images.length ? images : content.images
       const context = b.context !== false && !(retry && last?.context === false)
       // Only an owner-initiated, contextual Codex turn may bind a native thread.
       // Never accept IDs, storage locations or resume instructions from the client.
@@ -1577,13 +1646,15 @@ async function start({
             }
           : undefined
       const prompt =
-        session || dshSession
+        (session || dshSession
           ? (previous ? previous + '\n用户：' : '') + requestText
-          : '请用中文回答。' + instruction + toolGuide + '\n' + previous + '\n用户：' + requestText
+          : '请用中文回答。' + instruction + toolGuide + '\n' + previous + '\n用户：' + requestText) +
+        content.text
       const pair: Turn = {
         q: question,
         plan: b.plan === true,
-        imageCount: images.length || undefined,
+        imageCount: inputs.length || undefined,
+        attachments,
         a: '',
         status: 'busy',
         at: Date.now(),
@@ -1614,6 +1685,7 @@ async function start({
         delete t.paused
       }
       if (!thread) state.threads.unshift(t)
+      if (attachments && !pending && !retry && state.draftFiles) delete state.draftFiles[key]
       if (project) state.lastProjectId = project.id
       if (t.archived) delete t.archived
       if (retry && last && !last.review?.count) {
@@ -1632,7 +1704,7 @@ async function start({
         write,
         session,
         dshSession,
-        images,
+        images: inputs,
         disablePowerShell,
       })
         .then(
@@ -1688,6 +1760,7 @@ async function start({
       state.threads = state.threads.filter((t) => t.id !== thread.id)
       for (const p of thread.pairs) discardReview(dir, p)
       if (state.drafts) delete state.drafts['thread:' + thread.id]
+      if (state.draftFiles) delete state.draftFiles[draftKey(thread.id)]
     } else if (api === 'clear-samples') {
       requireThat(host)
       state.agents = state.agents.filter((a) => !a.example)
@@ -1707,6 +1780,7 @@ async function start({
           'auth-options',
           'state',
           'save-draft',
+          'attachment',
           'catalog',
           'find-files',
           'changes',
@@ -1752,10 +1826,11 @@ async function start({
       )
       if (req.headers.origin) requireThat(req.headers.origin === origin || req.headers.origin === remote)
       let raw = ''
+      const limit = target === '/api/draft-files' ? 12500000 : target === '/api/private' ? 6000000 : 215000
       req.setEncoding('utf8')
       for await (const chunk of req) {
         raw += chunk
-        if (raw.length > (target === '/api/private' ? 6000000 : 215000)) invalid('数据过长', 413)
+        if (raw.length > limit) invalid('数据过长', 413)
       }
       let body: unknown
       try {

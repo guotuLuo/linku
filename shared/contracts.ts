@@ -221,10 +221,28 @@ export interface Approval {
   reason?: string
 }
 export type EditDecision = 'turn' | 'session' | 'read'
+export const fileLimits = {
+  count: 8,
+  text: 128000,
+  images: 4,
+  imageBytes: 4 * 1024 * 1024,
+  totalImageBytes: 8 * 1024 * 1024,
+}
+export interface Attachment {
+  id: string
+  name: string
+  type: 'text' | 'image/png' | 'image/jpeg' | 'image/webp'
+  size: number
+  chars?: number
+}
+export type Upload = Pick<Attachment, 'name' | 'type'> & { data: string }
+export const draftKey = (id?: string, project?: string) =>
+  id ? 'thread:' + id : 'project:' + (project || 'free')
 export type Pending = {
   id: string
   text: string
-  edit?: { id: string; text: string }
+  attachments?: Attachment[]
+  edit?: { id: string; text: string; attachments?: Attachment[] }
   write: boolean
   plan?: boolean
   context: boolean
@@ -250,6 +268,7 @@ export interface Turn {
   review?: { id: string; count: number; partial: boolean; restored?: string[] }
   plan?: boolean
   imageCount?: number
+  attachments?: Attachment[]
   inherited?: boolean
   q: string
   a: string
@@ -332,6 +351,7 @@ export interface Snapshot {
     teamUI: boolean
   }
   drafts?: Record<string, string>
+  draftFiles?: Record<string, Attachment[]>
   seq: number
   user: User
   agents: Agent[]
@@ -421,6 +441,8 @@ export interface Api {
   'find-files': Endpoint<{ projectId: string; query: string }, { files: string[] }>
   changes: Endpoint<{ projectId: string }, ChangeSet>
   'save-draft': Endpoint<{ key: string; text: string }>
+  'draft-files': Endpoint<{ key: string; add?: Upload[]; remove?: string }>
+  attachment: Endpoint<ById, { data: string }>
   queue: Endpoint<
     ById & {
       action: 'add' | 'begin-edit' | 'edit' | 'cancel-edit' | 'move' | 'remove' | 'resume' | 'steer'
@@ -428,6 +450,7 @@ export interface Api {
       item?: string
       target?: string
       editId?: string
+      fileIds?: string[]
       previousAt?: number
       confirmWrite?: string
       rememberWrite?: boolean
@@ -455,6 +478,7 @@ export interface Api {
       previousAt?: number
       queued?: string
       images?: string[]
+      fileIds?: string[]
       plan?: boolean
     },
     ById

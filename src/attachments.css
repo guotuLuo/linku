@@ -1,0 +1,257 @@
+.attachmentList {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+  margin: 7px 0 2px;
+  white-space: normal;
+}
+.attachmentList.draftList {
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  overscroll-behavior: contain;
+  padding: 2px 3px 5px;
+  margin: -3px -2px 6px;
+  scrollbar-width: thin;
+}
+.fileChip {
+  display: flex;
+  align-items: center;
+  flex: none;
+  max-width: 100%;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--paper);
+}
+.draftList .fileChip {
+  background: var(--tint);
+}
+.fileChip:hover {
+  border-color: var(--edge);
+}
+.fileChip .fileOpen {
+  display: flex;
+  justify-content: flex-start;
+  text-align: left;
+  gap: 9px;
+  padding: 6px 10px 6px 6px;
+  border-radius: 11px;
+  width: 178px;
+  max-width: 100%;
+}
+.draftList .fileOpen {
+  padding-right: 1px;
+  width: 162px;
+}
+.fileCaption {
+  display: grid;
+  gap: 2px;
+  line-height: 1.5;
+}
+.fileCaption strong,
+.fileCaption span,
+dialog:has(.attachmentViewer) h2 {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.fileCaption strong {
+  font-size: 12.5px;
+  color: var(--ink);
+  font-weight: 500;
+}
+.fileCaption span {
+  font-size: 11px;
+  color: var(--muted);
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+}
+.fileThumb,
+.fileType {
+  display: grid;
+  place-content: center;
+  flex: none;
+  width: 40px;
+  height: 40px;
+  overflow: hidden;
+  border-radius: 7px;
+  color: var(--blue);
+  background: color-mix(in srgb, var(--blue) 10%, transparent);
+}
+.fileOpen svg {
+  width: 20px;
+  height: 20px;
+}
+.fileThumb img {
+  width: 40px;
+  height: 40px;
+  object-fit: cover;
+  cursor: zoom-in;
+}
+.fileChip .fileRemove {
+  align-self: flex-start;
+  flex: none;
+  width: 22px;
+  min-height: 22px;
+  height: 22px;
+  border-radius: 6px;
+  margin: 5px 5px 0 1px;
+  color: var(--muted);
+}
+.fileRemove svg {
+  width: 13px;
+  height: 13px;
+}
+.queueRow .queueFiles {
+  color: var(--muted);
+  font-size: 12px;
+  gap: 3px;
+  padding: 0 5px;
+}
+.personalQuestion:has(.attachmentList) time {
+  display: block;
+  text-align: right;
+  margin: 5px 0 -1px;
+}
+dialog[open]:has(.attachmentViewer) {
+  display: flex;
+  flex-direction: column;
+  inset: 0;
+  width: 100vw;
+  height: 100dvh;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+  overflow: hidden;
+}
+dialog:has(.attachmentViewer) > header {
+  position: static;
+  flex: none;
+  height: 48px;
+  padding: 0 12px 0 20px;
+  gap: 16px;
+  -webkit-app-region: drag;
+}
+:root.native dialog:has(.attachmentViewer) > header {
+  padding-right: 154px;
+}
+dialog:has(.attachmentViewer) > header button {
+  flex: none;
+  -webkit-app-region: no-drag;
+}
+dialog:has(.attachmentViewer) h2 {
+  font-size: 14px;
+}
+.attachmentViewer {
+  min-height: 0;
+  flex: 1;
+  display: grid;
+  grid-template-rows: minmax(0, 1fr) 50px;
+  color: var(--ink);
+  background: var(--paper);
+}
+.fileStage {
+  display: flex;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+.fileStage pre,
+.fileStage .fileEditor {
+  flex: none;
+  width: max-content;
+  margin: 0;
+  padding: 22px clamp(14px, 4vw, 64px);
+  color: var(--ink);
+  background: none;
+  border: 0;
+  font:
+    14px/1.68 Consolas,
+    'Microsoft YaHei UI',
+    monospace;
+  tab-size: 4;
+  white-space: pre;
+  user-select: text;
+}
+.fileStage pre.wrap {
+  width: 100%;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.fileStage .fileEditor {
+  width: 100%;
+  height: 100%;
+  resize: none;
+  white-space: pre-wrap;
+  outline: none;
+}
+.fileError {
+  color: var(--warn);
+}
+.fileState {
+  margin: auto;
+  color: var(--muted);
+}
+.fileStage.imageStage {
+  background: light-dark(#eaeaec, #111113);
+}
+.imageStage img {
+  flex: none;
+  max-width: none;
+  max-height: none;
+  height: auto;
+  align-self: flex-start;
+  margin: auto;
+  object-fit: contain;
+  cursor: grab;
+  user-select: none;
+  touch-action: none;
+}
+.imageStage:active img {
+  cursor: grabbing;
+}
+.viewerBar,
+.viewerGroup {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+.viewerBar {
+  justify-content: space-between;
+  padding: 0 16px;
+  border-top: 1px solid var(--line);
+}
+.viewerBar button {
+  height: 30px;
+  min-height: 30px;
+  padding: 0 7px;
+  border-radius: 7px;
+}
+.viewerBar button[aria-pressed='true'] {
+  color: var(--blue);
+  background: var(--tint);
+}
+.viewerBar .zoomAmount {
+  width: 55px;
+  justify-content: center;
+}
+.viewerInfo {
+  color: var(--muted);
+}
+@media (max-width: 500px) {
+  .viewerBar {
+    padding: 0 6px;
+    justify-content: center;
+    gap: 10px;
+  }
+  .viewerBar .viewerInfo {
+    display: none;
+  }
+  .viewerGroup {
+    gap: 0;
+  }
+}

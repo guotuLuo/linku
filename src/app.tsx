@@ -64,6 +64,7 @@ import './workbench.css'
 import './studio.css'
 import './next.css'
 import './settings.css'
+import './attachments.css'
 import type { DetailsMode, InitialChat } from './chat'
 import {
   defaultPreferences,

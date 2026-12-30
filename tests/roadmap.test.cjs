@@ -91,6 +91,148 @@ const share = {
   qa: [['基金怎么查', '查看基金页面']],
 }
 const getThread = async (own, id) => (await own('state')).threads.find((t) => t.id === id)
+
+const sampleText = {
+  name: '计算示例.groovy',
+  type: 'text',
+  data: 'def evaluate(data){ return data.value }\r\n'.repeat(235) + '完整保留 🔍\n',
+}
+const sampleImage = { name: '屏幕.png', type: 'image/png', data: 'data:image/png;base64,iVBORw0KGgo=' }
+const free = 'project:free'
+test('attachments survive restart, reach only the selected engine and are removed with their private source', async (t) => {
+  const calls = []
+  const { own, pair, dir, restart } = await fixture(t, async (_, engine, prompt, signal, options) => {
+    calls.push({ engine, prompt, images: options.images })
+    return '完成'
+  })
+  await own('draft-files', { key: free, add: [sampleText, sampleImage] })
+  await restart()
+  const draft = (await own('state')).draftFiles[free]
+  const fileIds = draft.map((f) => f.id)
+  assert.equal(draft[0].chars, sampleText.data.length)
+  assert.equal((await own('attachment', { id: fileIds[0] })).data, sampleText.data)
+  assert.equal((await own('attachment', { id: fileIds[1] })).data, sampleImage.data)
+  await assert.rejects(own('private', { ...plain, fileIds: [fileIds[1]] }), /409/)
+  await assert.rejects(own('private', { ...plain, engine: 'DSH', fileIds }), /422/)
+  assert.equal(calls.length, 0)
+  const phone = await pair('mobile', 'file-check')
+  assert.ok(!(await phone('state')).draftFiles)
+  await assert.rejects(phone('attachment', { id: fileIds[0] }), /403/)
+  await assert.rejects(own('attachment', { id: fileIds[0] }, { 'X-Preview': 'support' }), /403/)
+  await assert.rejects(phone('draft-files', { key: free, remove: fileIds[0] }), /403/)
+  const { id } = await own('private', { ...plain, fileIds })
+  await until(async () => (await getThread(own, id)).pairs[0].status === 'done')
+  assert.equal(calls[0].engine, 'Codex')
+  assert.ok(calls[0].prompt.includes(sampleText.data))
+  assert.equal(calls[0].images[0], sampleImage.data)
+  assert.equal((await own('state')).draftFiles[free], undefined)
+  assert.doesNotMatch(fs.readFileSync(path.join(dir, 'workspace.json'), 'utf8'), /完整保留|iVBOR/)
+  assert.doesNotMatch(JSON.stringify(await phone('state')), /计算示例|屏幕.png|iVBOR|完整保留/)
+  await restart()
+  assert.deepEqual((await getThread(own, id)).pairs[0].attachments, draft)
+  assert.equal((await own('attachment', { id: fileIds[0] })).data, sampleText.data)
+  const fork = await own('fork', { id, index: 0 })
+  assert.equal((await getThread(own, fork.id)).pairs[0].attachments, undefined)
+  await own('draft-files', { key: 'thread:' + id, add: [sampleText] })
+  await own('remove-thread', { id })
+  assert.deepEqual(fs.readdirSync(path.join(dir, 'attachments')), [])
+  await assert.rejects(own('attachment', { id: fileIds[0] }), /404/)
+})
+test('queued files follow the message through cancel, edit, automatic dispatch and retry', async (t) => {
+  const calls = []
+  const { own, dir } = await fixture(
+    t,
+    async (_, engine, prompt, signal, options) =>
+      new Promise((ok, bad) => {
+        calls.push({ ok, bad, prompt, images: options.images })
+        options.registerSteer(async () => {
+          throw Error('must not steer files')
+        })
+      })
+  )
+  const { id } = await own('private', { ...plain, engine: 'OpenCode' })
+  const key = 'thread:' + id
+  const queue = (action, body = {}) => own('queue', { id, action, ...body })
+  const read = () => getThread(own, id)
+  const top = async () => (await read()).queue[0]
+  await own('draft-files', { key, add: [sampleText] })
+  const [text] = (await own('state')).draftFiles[key]
+  await queue('add', { text: '排队检查', fileIds: [text.id] })
+  const row = { text: '排队检查', item: (await top()).id }
+  await assert.rejects(queue('steer', { ...row, previousAt: (await read()).pairs[0].at }), /409/)
+  await queue('begin-edit', row)
+  const editId = (await top()).edit.id
+  await own('draft-files', { key: 'queue:' + editId, remove: text.id })
+  await own('draft-files', { key: 'queue:' + editId, add: [sampleImage] })
+  await queue('cancel-edit', { ...row, editId })
+  assert.deepEqual((await top()).attachments, [text])
+  assert.equal(fs.readdirSync(path.join(dir, 'attachments')).length, 1)
+  await queue('begin-edit', row)
+  const next = (await top()).edit.id
+  await own('draft-files', { key: 'queue:' + next, add: [sampleImage] })
+  const files = (await top()).edit.attachments
+  await queue('edit', { ...row, text: '排队检查更新版', editId: next, fileIds: files.map((f) => f.id) })
+  await own('draft-files', { key, add: [{ ...sampleText, data: '留在普通草稿' }] })
+  calls[0].ok('好')
+  await until(() => calls.length === 2)
+  assert.ok(calls[1].prompt.includes(sampleText.data))
+  assert.ok(!calls[1].prompt.includes('留在普通草稿'))
+  assert.deepEqual(calls[1].images, [sampleImage.data])
+  calls[1].bad(Error('失败测试'))
+  await until(async () => (await read()).pairs[1].status === 'error')
+  const last = (await read()).pairs.at(-1)
+  await own('private', { engine: 'OpenCode', id, retry: true, previousAt: last.at })
+  assert.equal(calls[2].prompt, calls[1].prompt)
+  assert.deepEqual(calls[2].images, calls[1].images)
+  calls[2].ok('好')
+  await until(async () => (await read()).pairs.at(-1).status === 'done')
+  assert.equal((await own('state')).draftFiles[key].length, 1)
+  assert.equal((await read()).pairs.length, 2)
+})
+test('long text reaches DSH once, missing data never produces a partial request', async (t) => {
+  const inputs = []
+  const { own, dir } = await fixture(t, async (_, engine, prompt) => {
+    inputs.push(prompt)
+    return '已处理'
+  })
+  const add = async (key, data) => {
+    await own('draft-files', { key, add: [{ ...sampleText, data }] })
+    return (await own('state')).draftFiles[key].map((f) => f.id)
+  }
+  const text = 'A'.repeat(127998) + '尾部'
+  const fileIds = await add(free, text)
+  const { id } = await own('private', { engine: 'DSH', question: '文件内容', fileIds })
+  await until(async () => (await getThread(own, id)).pairs[0].status === 'done')
+  assert.ok(inputs[0].includes(text))
+  const key = 'thread:' + id
+  const second = await add(key, '不能静默遗漏')
+  const filename = fs.readdirSync(path.join(dir, 'attachments')).find((n) => n.startsWith(second[0]))
+  fs.unlinkSync(path.join(dir, 'attachments', filename))
+  await assert.rejects(own('private', { engine: 'DSH', question: '继续', id, fileIds: second }), /404/)
+  assert.equal(inputs.length, 1)
+  assert.equal((await getThread(own, id)).pairs.length, 1)
+  await own('draft-files', { key, remove: second[0] })
+})
+test('invalid file batches fail atomically and host cannot request a path', async (t) => {
+  const { own } = await fixture(t)
+  await own('draft-files', { key: free, add: [sampleText] })
+  const [file] = (await own('state')).draftFiles[free]
+  for (const add of [
+    [{ ...sampleText, name: '../outside' }],
+    [{ ...sampleText, name: 'auth.json' }],
+    [sampleText, { ...sampleText, data: 'a\0b' }],
+    [{ ...sampleImage, data: 'data:image/png;base64,WA==' }],
+    Array(5).fill(sampleImage),
+    Array(8).fill(sampleText),
+    [{ ...sampleText, data: 'a'.repeat(128000) }],
+  ]) {
+    await assert.rejects(own('draft-files', { key: free, add }), /422/)
+  }
+  await assert.rejects(own('attachment', { id: '../workspace.json' }), /404/)
+  await assert.rejects(own('draft-files', { key: 'thread:not-found', add: [sampleText] }), /409/)
+  assert.deepEqual((await own('state')).draftFiles[free], [file])
+})
+
 test('0.5 edit queue and steer independently, retain drafts, fork sanitized snapshots and isolate handoffs', async (t) => {
   let release, additional
   const hold = new Promise((r) => (release = r))

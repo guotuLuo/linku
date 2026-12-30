@@ -12,6 +12,8 @@ const expected='BullBear loopback OK'
 const requests=[]
 const sentModels=[]
 const codexParams=[]
+const longInput='BullBear file fixture\n'+'def evaluate(order) { return order.status } // 模拟\n'.repeat(240)+'最后一行 9X'
+let receivedLongInput=false
 let editFixture=false
 let fileTask=null
 const fixtureImage='data:image/png;base64,'+fs.readFileSync(path.join(__dirname,'../build/host/web/icon-32.png')).toString('base64')
@@ -26,6 +28,7 @@ const server=http.createServer(async(req,res)=>{
   }
   if(body?.model)sentModels.push(body.model)
   const wire=JSON.stringify(body||{})
+  if(wire.includes(JSON.stringify(longInput).slice(1,-1)))receivedLongInput=true
   if(wire.includes('data:image/'))receivedImage=true
   if(wire.includes('follow-up fixture'))receivedSteer=true
   if(steer&&req.url.includes('/responses')){
@@ -226,11 +229,13 @@ async function main(){
     try{
       const config={model:'fixture-alt',provider:'loopback'}
       const events=[]
-      const result=await run(spec,name,'Local test',AbortSignal.timeout(16000),{config,progress:x=>events.push(x)})
+      receivedLongInput=false
+      const result=await run(spec,name,longInput,AbortSignal.timeout(16000),{config,progress:x=>events.push(x)})
+      if(!receivedLongInput)throw Error('long input was missing or truncated')
       if(!requests.length||!result.includes(expected))throw Error('missing local reply')
       if(!events.some(e=>e.usage?.total===7))throw Error('usage missing')
       if(!sentModels.includes(config.model))throw Error('selected model missing: '+sentModels.join(','))
-      console.log(name,requests,'selected model + usage OK')
+      console.log(name,requests,'complete long input + selected model + usage OK')
     }catch(err){console.log(name,requests,err.message);process.exitCode=1}
   }
   if(installed.DSH){

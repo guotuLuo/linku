@@ -192,6 +192,109 @@ async function checkPersonalSettings(page){
   await settings.waitFor({state:'hidden'})
   console.log('Personal UI, settings search, draft preservation, theme, defaults, mobile menu and optional team navigation OK')
 }
+const attachmentSample='# 验证长文本\n'+'const rows = amounts.filter(v => v > 0)\n'.repeat(205)+'结束标记 89A'
+const attachmentPrompt='请检查附件里的示例代码'
+async function checkAttachments(page){
+  const {click,shot}=ui(page)
+  const input=page.getByLabel('输入问题')
+  const draft=page.locator('.attachmentList.draftList')
+  const preview=page.locator('dialog .attachmentViewer')
+  const paste=content=>input.evaluate((el,text)=>{
+    const clipboardData=new DataTransfer()
+    clipboardData.setData('text/plain',text)
+    return !el.dispatchEvent(new ClipboardEvent('paste',{bubbles:true,cancelable:true,clipboardData}))
+  },content)
+  await input.fill(attachmentPrompt)
+  assert.equal(await paste(attachmentSample),true)
+  await draft.getByText('粘贴的文本.md').waitFor()
+  assert.equal(await input.inputValue(),attachmentPrompt)
+  await click('预览 粘贴的文本.md')
+  await preview.locator('pre').waitFor()
+  assert.equal(await preview.locator('pre').textContent(),attachmentSample)
+  await page.keyboard.press('Escape')
+  await preview.waitFor({state:'hidden'})
+  await click('输入选项')
+  const [chooser]=await Promise.all([page.waitForEvent('filechooser'),click('添加文件或图片')])
+  assert.ok(chooser.isMultiple())
+  await chooser.setFiles([
+    {name:'订单状态.groovy',mimeType:'text/plain',buffer:Buffer.from('def checkOrder() { return true }\n')},
+    {name:'参考图.png',mimeType:'image/png',buffer:fs.readFileSync('build/host/web/icon-512.png')},
+  ])
+  await draft.locator('.fileThumb img').waitFor()
+  assert.equal(await draft.locator('.fileOpen').count(),3)
+  await shot('attachments-draft')
+  await click('预览 参考图.png')
+  const image=preview.locator('img')
+  await image.waitFor()
+  await page.waitForFunction(()=>document.querySelector('.imageStage img')?.naturalWidth===512)
+  const bounds=await image.boundingBox()
+  await click('放大')
+  assert.ok((await image.boundingBox()).width>bounds.width)
+  await click('适应窗口')
+  await image.dblclick()
+  assert.ok((await image.boundingBox()).width>bounds.width)
+  await shot('attachments-zoom')
+  await click('上一个附件')
+  await preview.locator('pre').waitFor()
+  assert.match(await preview.locator('pre').textContent(),/checkOrder/)
+  await click('编辑文本附件')
+  await preview.getByLabel('编辑附件内容').fill('def checkOrder() { return true } // updated')
+  await click('保存修改')
+  await preview.waitFor({state:'hidden'})
+  assert.equal(await draft.locator('.fileOpen').count(),3)
+  await click('发送')
+  const turn=page.locator('.exchange').first()
+  await turn.locator('.responseTools').waitFor({timeout:25000})
+  assert.equal(await draft.count(),0)
+  assert.equal(await input.inputValue(),'')
+  await turn.locator('.fileThumb img').waitFor()
+  await shot('attachments-sent')
+  await turn.getByLabel('预览 参考图.png').click()
+  await image.waitFor()
+  await page.waitForFunction(()=>document.querySelector('.imageStage img')?.naturalWidth===512)
+  await page.keyboard.press('ArrowRight')
+  await preview.locator('pre').waitFor()
+  assert.equal(await preview.locator('pre').textContent(),attachmentSample)
+  await page.keyboard.press('ArrowRight')
+  await preview.locator('pre').filter({hasText:'updated'}).waitFor()
+  assert.equal(await preview.getByLabel('编辑文本附件').count(),0)
+  await page.keyboard.press('Escape')
+  await preview.waitFor({state:'hidden'})
+  assert.equal(await paste('完整保留\n'.repeat(43)),true)
+  await draft.getByText('粘贴的文本.txt').waitFor()
+  await click('移除 粘贴的文本.txt')
+  await draft.waitFor({state:'hidden'})
+  console.log('Long paste, multi-file picker, zoom, keyboard navigation, separate removal and history preview OK')
+}
+async function attachmentUI(){
+  const sent=[]
+  const srv=await start({dir:path.join(root,'file-fixture'),installed:{Codex:true,OpenCode:true,DSH:true},
+    runner:async(_,engine,input,signal,options)=>{sent.push({input,images:options.images});return '已读取示例。'}})
+  const browser=await chromium.launch({executablePath:process.env.CHROME_PATH||'C:/Program Files/Google/Chrome/Application/chrome.exe',headless:true,chromiumSandbox:true})
+  const page=await browser.newPage({viewport:{width:1190,height:775}})
+  page.setDefaultTimeout(6500)
+  const errors=[]
+  page.on('pageerror',e=>errors.push(e.message))
+  try{
+    await page.goto(srv.url)
+    await ui(page).shown('想和 Codex 聊点什么？')
+    await checkAttachments(page)
+    assert.equal(sent.length,1)
+    assert.ok(sent[0].input.includes(attachmentSample))
+    assert.match(sent[0].input,/checkOrder.*updated/)
+    assert.equal(sent[0].images.length,1)
+    await page.setViewportSize({width:390,height:755})
+    await page.locator('.personalQuestion .fileThumb').click()
+    await page.locator('.imageStage img').waitFor()
+    assert.ok(await page.locator('.viewerBar').evaluate(el=>el.scrollWidth<=el.clientWidth))
+    await page.keyboard.press('Escape')
+    assert.deepEqual(errors,[])
+  }catch(e){
+    await ui(page).shot('attachment-failure')
+    console.error(errors)
+    throw e
+  }finally{await browser.close();srv.close()}
+}
 async function testUI(){
   process.env.CODEX_HOME=path.join(root,'codex')
   fs.mkdirSync(process.env.CODEX_HOME)
@@ -1057,7 +1160,11 @@ async function codexLoopback(exe){
     calls++
     const body=JSON.parse(Buffer.concat(chunks))
     const tools=body.tools?.map(t=>t.name)||[]
-    observed.push({tools,output:body.input?.filter(i=>i.type==='function_call_output').at(-1)?.output,
+    if(process.argv.includes('--attachments')){
+      const parts=body.input.flatMap(i=>Array.isArray(i.content)?i.content:[])
+      observed.push({long:parts.some(p=>p.text?.includes(attachmentSample)&&p.text.includes('checkOrder')&&p.text.includes('updated')),
+        picture:parts.some(p=>p.type==='input_image' && p.image_url?.startsWith('data:image/png;base64,'))})
+    }else observed.push({tools,output:body.input?.filter(i=>i.type==='function_call_output').at(-1)?.output,
       guided:steerTest&&JSON.stringify(body.input).includes(instruction)})
     res.writeHead(200,{'Content-Type':'text/event-stream'})
     const send=(type,fields)=>res.write('event: '+type+'\ndata: '+JSON.stringify({type,...fields})+'\n\n')
@@ -1102,6 +1209,14 @@ async function codexLoopback(exe){
       page.setDefaultTimeout(6000)
       await page.locator('.startChat h1').getByText('codex-test').waitFor()
       await click('开始新会话')
+      if(process.argv.includes('--attachments')){
+        try{
+          await checkAttachments(page)
+          assert.ok(observed.some(r=>r.long&&r.picture),JSON.stringify(observed))
+          console.log('Real Codex input at loopback contains full text, code and native image')
+        }catch(e){ await ui(page).shot('attachment-exe-failure');throw e }
+        return
+      }
       if(steerTest){
         const input=page.getByLabel('输入问题')
         const rows=page.locator('.queueRow')
@@ -2116,7 +2231,8 @@ async function main(){
     }
     else if(process.argv.includes('--exe'))await testDesktop(exe)
     else if(process.argv.includes('--electron'))await testDesktop()
-    else await testUI()
+    else if(process.argv.includes('--attachments'))await attachmentUI()
+    else {await attachmentUI();await testUI()}
   }finally{
     // Allow the WebView2 browser process to release its profile handles after Form.Close.
     await fs.promises.rm(root,{recursive:true,force:true,maxRetries:8,retryDelay:150})
