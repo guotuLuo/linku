@@ -53,6 +53,25 @@ test('older workspaces preserve existing conversations and initialize missing co
   await restart()
   assert.deepEqual((await own('state')).threads,[legacy])
 })
+test('Windows panel width saves survive short file locks and roll back on persistent ones',{skip:process.platform!=='win32'},async t=>{
+  const {own,restart}=await fixture(t)
+  const rename=fs.renameSync
+  let attempts=0,blockedAttempts=2
+  const replace=t.mock.method(fs,'renameSync',(src,dest)=>{
+    if(path.basename(dest)==='workspace.json' && ++attempts<=blockedAttempts)
+      throw Object.assign(Error('file in use'),{code:'EPERM'})
+    return rename(src,dest)
+  })
+  await own('preferences',{sidebarWidth:332})
+  assert.equal(attempts,3)
+  attempts=0
+  blockedAttempts=Infinity
+  await assert.rejects(own('preferences',{sidebarWidth:520}),/500/)
+  assert.equal(attempts,4)
+  replace.mock.restore()
+  await restart()
+  assert.equal((await own('state')).preferences.sidebarWidth,332)
+})
 test('personal preferences persist across launch and only the host can edit them',async t=>{
   const {own,pair,restart}=await fixture(t)
   const phone=await pair('mobile','My phone')

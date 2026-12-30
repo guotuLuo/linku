@@ -145,11 +145,25 @@ async function start({
   for (const thread of state.threads)
     for (const p of thread.pairs)
       if (p.status === 'busy') Object.assign(p, { status: 'error', a: '上次会话已中断' })
+  function replaceWorkspace() {
+    // A Windows reader can briefly prevent replacement. Keep the original file
+    // intact and retry only the rename, within the synchronous commit.
+    for (let attempt = 0; ; attempt++) {
+      try {
+        fs.renameSync(file + '.new', file)
+        return
+      } catch (error) {
+        const code = (error as NodeJS.ErrnoException).code
+        if (process.platform !== 'win32' || attempt >= 3 || (code !== 'EPERM' && code !== 'EBUSY')) throw error
+        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 5 * 2 ** attempt)
+      }
+    }
+  }
   function commit() {
     try {
       state.seq++
       fs.writeFileSync(file + '.new', JSON.stringify(state), { mode: 0o600, flush: true })
-      fs.renameSync(file + '.new', file)
+      replaceWorkspace()
       files.committed(state)
     } catch (err) {
       if (fs.existsSync(file)) {
