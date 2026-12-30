@@ -1480,6 +1480,85 @@ async function checkUsage(page){
   await page.setViewportSize(viewport)
   console.log('Usage: date navigation and aligned labels, bars and counts in all four groups at desktop, 430px, 390px and 320px')
 }
+async function checkPanelWidths(page){
+  const {click,shot}=ui(page)
+  const left=page.locator('.sidebar > .panelDivider')
+  const right=page.locator('.changesRail > .panelDivider')
+  const widths=()=>page.evaluate(()=>['.sidebar','.chatColumn','.changesRail'].map(s=>document.querySelector(s)?.offsetWidth||0))
+  const drag=async (locator,dx)=>{
+    await locator.waitFor()
+    const {x,y,width,height}=await locator.boundingBox()
+    await page.mouse.move(x+width/2,y+height/2)
+    await page.mouse.down()
+    await page.mouse.move(x+width/2+dx,y+height/2,{steps:8})
+    await page.mouse.up()
+  }
+  const checkSaved=async (sidebarWidth,panelWidth)=>{
+    await page.waitForFunction(([l,r])=>{
+      const a=document.querySelector('.sidebar'),b=document.querySelector('.changesRail')
+      return a?.offsetWidth===l&&b?.offsetWidth===r
+    },[sidebarWidth,panelWidth])
+    const file=path.join(root,'store','workspace.json')
+    for(let n=0;n<40;n++){
+      const saved=JSON.parse(fs.readFileSync(file,'utf8')).preferences
+      if(saved?.sidebarWidth===sidebarWidth&&saved?.panelWidth===panelWidth)return
+      await page.waitForTimeout(50)
+    }
+    assert.fail('Panel widths were not saved')
+  }
+  try{
+    await page.setViewportSize({width:1440,height:880})
+    await page.locator('.projectFiles').waitFor()
+    const [a,,b]=await widths()
+    await drag(left,332-a)
+    await drag(right,(await widths())[2]-414)
+    console.log('Dragged panels',await widths())
+    await checkSaved(332,414)
+    await click('切换侧栏')
+    assert.equal((await widths())[0],0)
+    await click('切换侧栏')
+    await click('hello.txt')
+    await page.locator('.projectFiles.previewing').waitFor()
+    await checkSaved(332,414)
+    await click('代码变更')
+    await page.locator('.changesRail:not(.projectFiles)').waitFor()
+    await checkSaved(332,414)
+    await click('项目文件')
+    await checkSaved(332,414)
+    await page.reload()
+    await page.locator('.projectTree .thread').first().waitFor()
+    if(!await right.isVisible())await click('项目文件')
+    await checkSaved(332,414)
+    await click('切换外观')
+    await left.hover()
+    await page.waitForTimeout(200)
+    await shot('windows-panel-widths')
+    await page.setViewportSize({width:1001,height:820})
+    await page.waitForFunction(()=>document.querySelector('.chatColumn').offsetWidth>=450)
+    await page.waitForTimeout(100)
+    const narrow=await widths()
+    console.log('Narrow panels',narrow)
+    assert.ok(narrow[1]>=450&&narrow[2]>=232)
+    await page.setViewportSize({width:900,height:820})
+    await right.waitFor({state:'hidden'})
+    await page.setViewportSize({width:390,height:820})
+    assert.equal(await left.isVisible(),false)
+    await page.setViewportSize({width:1440,height:880})
+    await checkSaved(332,414)
+    await right.press('ArrowLeft')
+    await checkSaved(332,430)
+    await drag(left,-260)
+    await drag(right,300)
+    await checkSaved(200,232)
+    await drag(left,500)
+    await checkSaved(520,232)
+    await left.dblclick()
+    await right.dblclick()
+    await page.waitForFunction(([a,b])=>document.querySelector('.sidebar').offsetWidth===a&&document.querySelector('.changesRail').offsetWidth===b,[a,b])
+    await page.waitForFunction(()=>document.querySelectorAll('aside.panelSized').length===0)
+    console.log('Independent drag, collapse, preview, diff, reload, narrow layout, keyboard and double-click OK')
+  }catch(e){await shot('windows-panel-error');throw e}
+}
 async function testDesktop(target,loopback=false,repository=path.join(root,'demo-repository')){
   const live=process.argv.includes('--live-codex')
   if(live){
@@ -1588,6 +1667,7 @@ async function testDesktop(target,loopback=false,repository=path.join(root,'demo
         assert.equal(await page.locator('.recentThreads .thread').count(),2)
         await click('demo-repository')
         await page.locator('.projectFiles .fileEntry').getByText('hello.txt').waitFor()
+        if(process.argv.includes('--panel-widths'))return await checkPanelWidths(page)
         await click('关闭项目文件')
         if(!loopback)await checkCopy(page)
         await page.keyboard.press('Control+k')

@@ -58,14 +58,19 @@ test('personal preferences persist across launch and only the host can edit them
   const phone=await pair('mobile','My phone')
   const member=await pair('member','Test member')
   assert.equal((await phone('state')).remote.teamUI,false)
-  await own('preferences',{engine:'DSH',theme:'dark',tokens:false})
-  await own('preferences',{start:'chat',prompts:false})
+  await own('preferences',{engine:'DSH',theme:'dark',tokens:false,sidebarWidth:320})
+  await own('preferences',{start:'chat',prompts:false,panelWidth:465})
+  for(const bad of [{sidebarWidth:199},{sidebarWidth:521},{panelWidth:1281},{panelWidth:301.5},{panelWidth:'360'}]){
+    await assert.rejects(own('preferences',bad),/400/)
+  }
   await assert.rejects(own('preferences',{theme:'light',teamUI:1}),/400/)
   await assert.rejects(own('preferences',{engine:'fake'}),/400/)
   await assert.rejects(own('preferences',{unexpected:true}),/400/)
   await restart()
-  const expected={engine:'DSH',theme:'dark',tokens:false,start:'chat',timestamps:true,prompts:false,teamUI:false}
+  const expected={engine:'DSH',theme:'dark',tokens:false,start:'chat',timestamps:true,prompts:false,teamUI:false,sidebarWidth:320,panelWidth:465}
   assert.deepEqual((await own('state')).preferences,expected)
+  await own('preferences',{panelWidth:null})
+  assert.deepEqual((await own('state')).preferences,{...expected,panelWidth:null})
   for(const other of [phone,member]){
     await assert.rejects(other('preferences',{teamUI:true}),/403/)
     assert.equal((await other('state')).preferences,undefined)

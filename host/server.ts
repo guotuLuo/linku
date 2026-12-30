@@ -17,6 +17,7 @@ import { projectRoot, checkedFolder, isGitRoot, changes, projectContent } from '
 
 import {
   defaultPreferences,
+  panelLimits,
   errorMessage,
   isDeviceRole,
   isEffort,
@@ -1186,7 +1187,12 @@ async function start({
           next.theme = value
         else if (key === 'start' && (value === 'project' || value === 'chat')) next.start = value
         else if (key === 'engine' && (value === 'auto' || isEngine(value))) next.engine = value
-        else if (
+        else if (key === 'sidebarWidth' || key === 'panelWidth') {
+          const { min, max } = panelLimits[key]
+          if (value !== null && !(typeof value === 'number' && Number.isInteger(value) && value >= min && value <= max))
+            invalid('无效的栏宽')
+          next[key] = value
+        } else if (
           (key === 'prompts' || key === 'tokens' || key === 'timestamps' || key === 'teamUI') &&
           typeof value === 'boolean'
         )

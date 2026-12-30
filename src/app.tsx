@@ -1,4 +1,5 @@
 import { WindowControls, syncFrameTheme } from './frame'
+import { Panel, WorkbenchLayout } from './panels'
 import { createRoot } from 'react-dom/client'
 import { useState, useEffect, useLayoutEffect, useRef, useCallback } from 'react'
 import {
@@ -950,9 +951,14 @@ function Workspace({
     )
   }
   return (
-    <div className={'shell ' + (drawer ? 'showmenu ' : '') + (collapsed ? 'collapsed' : '')}>
+    <WorkbenchLayout
+      className={'shell ' + (drawer ? 'showmenu ' : '') + (collapsed ? 'collapsed' : '')}
+      prefs={prefs}
+      persist={host ? perform : undefined}
+      mode={side ? 'split' : route.page === 'private' && details ? 'panel' : 'single'}
+    >
       {drawer && <button className="curtain" aria-label="关闭侧栏" onClick={() => setDrawer(false)} />}
-      <aside className="sidebar">
+      <Panel className="sidebar" left>
         <div className="brand">
           <button
             className="brandHome"
@@ -1125,7 +1131,7 @@ function Workspace({
             )}
           </div>
         </div>
-      </aside>
+      </Panel>
       <main className="work">
         <header className={side ? 'toolbar hasSplit' : 'toolbar'}>
           <button className="icon menuButton" aria-label="打开侧栏" onClick={() => setDrawer(true)}>
@@ -1319,7 +1325,7 @@ function Workspace({
           </footer>
         </Dialog>
       )}
-    </div>
+    </WorkbenchLayout>
   )
 }
 function App() {

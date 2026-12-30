@@ -1,6 +1,10 @@
 // Shared wire formats. Local credentials, executable paths and device tokens stay in host/.
 export const engines = ['Codex', 'OpenCode', 'DSH'] as const
 export type Engine = (typeof engines)[number]
+export const panelLimits = {
+  sidebarWidth: { min: 200, max: 520 },
+  panelWidth: { min: 232, max: 1280 },
+}
 export interface Preferences {
   theme: 'system' | 'light' | 'dark'
   start: 'project' | 'chat'
@@ -9,6 +13,8 @@ export interface Preferences {
   tokens: boolean
   timestamps: boolean
   teamUI: boolean
+  sidebarWidth: number | null
+  panelWidth: number | null
 }
 export const defaultPreferences: Preferences = {
   theme: 'system',
@@ -18,6 +24,8 @@ export const defaultPreferences: Preferences = {
   tokens: true,
   timestamps: true,
   teamUI: false,
+  sidebarWidth: null,
+  panelWidth: null,
 }
 export const efforts = [
   'minimal',

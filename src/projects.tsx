@@ -1,4 +1,5 @@
 import { Fragment, useEffect, useState } from 'react'
+import { Panel } from './panels'
 import {
   Terminal,
   FilePenLine,
@@ -67,7 +68,7 @@ export function ProjectFiles({
     }
   }, [relative, project.id, version, refreshKey])
   return (
-    <aside className={'changesRail projectFiles ' + (content?.type === 'file' ? 'previewing' : '')}>
+    <Panel className={'changesRail projectFiles ' + (content?.type === 'file' ? 'previewing' : '')}>
       <header>
         <Files />
         <strong>项目文件</strong>
@@ -145,7 +146,7 @@ export function ProjectFiles({
         )}
         {content?.truncated && <small>仅显示部分内容</small>}
       </div>
-    </aside>
+    </Panel>
   )
 }
 
@@ -343,7 +344,7 @@ export function Changes({
   }, [project.id, refreshKey, version])
   const sum = (key: 'plus' | 'minus') => state?.files.reduce((n, f) => n + f[key], 0)
   return (
-    <aside className="changesRail">
+    <Panel className="changesRail">
       <header>
         <FileDiff />
         <strong>代码变更</strong>
@@ -381,7 +382,7 @@ export function Changes({
         )}
         {state && state.total > state.files.length && <small>已显示前 {state.files.length} 个文件</small>}
       </div>
-    </aside>
+    </Panel>
   )
 }
 interface ThreadListProps {

@@ -4,6 +4,7 @@ import { Publish } from './knowledge'
 import { Handoff, ContextMeter } from './usage'
 import { ArrowRightLeft } from 'lucide-react'
 import { DevPanel, ReviewTurn } from './develop'
+import { Panel } from './panels'
 import { TerminalSquare, FileDiff } from 'lucide-react'
 import { Queue, BranchActions, ImportHistory, Mentions, Outline, useDraft } from './sessions'
 import { ArchiveRestore, ListPlus, CornerDownLeft } from 'lucide-react'
@@ -243,7 +244,7 @@ function Details({
           ? '已停止'
           : '未完成'
   return (
-    <aside className="detailRail">
+    <Panel className="detailRail">
       <header>
         <strong>会话详情</strong>
         <button className="icon" aria-label="关闭详情" onClick={dismiss}>
@@ -386,7 +387,7 @@ function Details({
           </button>
         ))}
       </div>
-    </aside>
+    </Panel>
   )
 }
 export function PrivateChat({
