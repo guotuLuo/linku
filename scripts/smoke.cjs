@@ -91,6 +91,7 @@ async function checkStartLayout(page){
         fit:home.scrollWidth<=home.clientWidth+1 && actions.height<=40 &&
           buttons.every(b=>b.bottom<panel.top&&b.left>=panel.left&&b.right<=panel.right),
         plain:!home.querySelector('.welcomePattern')&&image.backgroundImage==='none'&&
+          getComputedStyle(home.querySelector('.quickPrompts')||home.querySelector('.startChat h1')).paddingRight==='0px'&&
           getComputedStyle(home).backgroundImage==='none'
       }
     })
@@ -196,8 +197,7 @@ async function checkPersonalSettings(page){
   const dark=await sidebarBackground()
   assert.match(dark,/linear-gradient\(/)
   await shot('settings-dark')
-  await toggle('新会话插画').click()
-  await settings.locator('[aria-label="新会话插画"][aria-checked=true]').waitFor()
+  assert.equal(await toggle('新会话插画').count(),0)
   await toggle('快捷提示').click()
   await settings.locator('[aria-label="快捷提示"][aria-checked=false]').waitFor()
   await click('关闭')
@@ -211,8 +211,8 @@ async function checkPersonalSettings(page){
   await shown('想和 OpenCode 聊点什么？')
   assert.equal(await page.locator('.quickPrompts').count(),0)
   assert.equal(await page.locator('.welcomePattern').count(),0)
-  assert.ok(await page.locator('.inputPanel').evaluate(panel=>
-    getComputedStyle(panel,'::before').backgroundImage.startsWith('url("data:image/')))
+  assert.equal(await page.locator('.inputPanel').evaluate(panel=>getComputedStyle(panel,'::before').backgroundImage),'none')
+  await shot('new-chat-dark')
   await page.locator('html[data-theme=dark]').waitFor()
   assert.equal(await sidebarBackground(),dark)
   await click('设置')

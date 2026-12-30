@@ -755,10 +755,7 @@ export function PrivateChat({
           : quick
   return (
     <div className="chatBody">
-      <div
-        className={thread ? 'chatColumn' : 'chatColumn newChatHome'}
-        data-mascot={!thread && !!data.preferences?.illustrations}
-      >
+      <div className={thread ? 'chatColumn' : 'chatColumn newChatHome'}>
         {thread && (
           <Outline
             thread={thread}

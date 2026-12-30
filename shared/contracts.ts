@@ -10,7 +10,6 @@ export interface Preferences {
   start: 'project' | 'chat'
   engine: Engine | 'auto'
   prompts: boolean
-  illustrations: boolean
   tokens: boolean
   timestamps: boolean
   teamUI: boolean
@@ -22,7 +21,6 @@ export const defaultPreferences: Preferences = {
   start: 'project',
   engine: 'auto',
   prompts: true,
-  illustrations: false,
   tokens: true,
   timestamps: true,
   teamUI: false,

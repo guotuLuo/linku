@@ -128,6 +128,7 @@ async function start({
   if (state.version !== 1) throw Error('工作区格式不匹配')
   state.projects ??= []
   state.accounts ??= []
+  if (state.preferences && 'illustrations' in state.preferences) delete state.preferences.illustrations
   // Existing workspaces predate the explicit project selection.
   if (!state.projects.some((p) => p.id === state.lastProjectId)) {
     const projects = new Set(state.projects.map((p) => p.id))
@@ -1339,7 +1340,7 @@ async function start({
             invalid('无效的栏宽')
           next[key] = value
         } else if (
-          (key === 'prompts' || key === 'illustrations' || key === 'tokens' || key === 'timestamps' || key === 'teamUI') &&
+          (key === 'prompts' || key === 'tokens' || key === 'timestamps' || key === 'teamUI') &&
           typeof value === 'boolean'
         )
           next[key] = value

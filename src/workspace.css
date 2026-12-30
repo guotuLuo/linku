@@ -214,13 +214,6 @@
   background: none;
   color: var(--blue);
 }
-.newChatHome[data-mascot='true'] .startChat {
-  --mascot-space: min(150px, 28%);
-}
-.quickPrompts,
-.startChat:not(:has(.quickPrompts)) h1 {
-  padding-right: var(--mascot-space, 0);
-}
 .quickPrompts button {
   box-shadow: 0 1px 3px #16193205;
 }
@@ -232,17 +225,6 @@
 .inputPanel {
   position: relative;
   container-type: inline-size;
-}
-.newChatHome[data-mascot='true']:not(:has(.suggestions)) .inputPanel::before {
-  content: '';
-  position: absolute;
-  pointer-events: none;
-  width: min(180px, 30%);
-  aspect-ratio: 2;
-  top: 0;
-  right: -10px;
-  transform: translateY(-85%);
-  background: url('./assets/bullbear-rest.png') center / contain no-repeat;
 }
 .newChatHome .inputPanel {
   border-color: light-dark(#dbe2ee, #27333e);
@@ -429,14 +411,6 @@
   }
   .threadActions {
     gap: 4px;
-  }
-}
-@media (max-width: 445px), (max-height: 490px) {
-  .newChatHome[data-mascot='true'] .startChat {
-    --mascot-space: 0px;
-  }
-  .newChatHome .inputPanel::before {
-    display: none;
   }
 }
 @media (max-height: 575px) {
