@@ -4,6 +4,14 @@
 /.stage/
 /tmp/
 /.env
+/.env.*
+!/.env.example
+/.npmrc
+/BullBear-Desktop-Data/
+/BullBear-Web-Data/
+/BullBear-*.zip
+/BullBear-*.7z
+/BullBear-*.tar.zst
 *.log
 
 /build/
