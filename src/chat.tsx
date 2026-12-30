@@ -273,6 +273,11 @@ function Details({
           本机引擎
           <Emblem name={thread.engine} />
         </div>
+        {thread.projectId && (
+          <div>
+            本轮权限<span>{pair.write ? '项目可编辑' : pair.plan ? '计划 · 只读' : '只读'}</span>
+          </div>
+        )}
         {pair.configLabel && (
           <div>
             配置<span>{pair.configLabel}</span>
@@ -469,9 +474,22 @@ export function PrivateChat({
       void perform('update-thread', { id: thread.id, dshPowerShell: shellPaused })
     setMenu('')
   }
-  const granted = canWrite && !!thread && !!data.editGrants?.includes(thread.id)
-  const [coding, allowWrite] = useState(canWrite && (last?.write ?? !thread?.side)),
-    [confirm, setConfirm] = useState<{ retry: boolean } | null>(null)
+  // A preselected grant for a new draft is consumed by its first send only.
+  // Never carry it over to a different folder, engine, or account.
+  const scopeKey = JSON.stringify([project?.id, project?.dir, engine, choice.configId])
+  const [firstGrant, setFirstGrant] = useState<string>()
+  const preselected = !thread && canWrite && firstGrant === scopeKey
+  const granted = preselected || (canWrite && !!thread && !!data.editGrants?.includes(thread.id))
+  const [projectMode, setProjectMode] = useState<'ask' | 'read' | 'plan'>(() =>
+    last?.plan ? 'plan' : canWrite && (last?.write ?? !thread?.side) ? 'ask' : 'read'
+  )
+  const [confirm, setConfirm] = useState<{ kind: 'authorize' } | { kind: 'send'; retry: boolean } | null>(
+    null
+  )
+  useEffect(() => {
+    setFirstGrant(undefined)
+    setConfirm(null)
+  }, [scopeKey, thread?.id])
   const available = efforts.filter(
     (k) =>
       k === 'default' || (supported?.length ? supported.includes(k) : ['low', 'medium', 'high'].includes(k))
@@ -510,9 +528,11 @@ export function PrivateChat({
     highlight(0)
   }
   const [reviewing, review] = useState<number>(),
-    [dev, setDev] = useState(false),
-    [plan, setPlan] = useState(!!last?.plan)
-  const write = canWrite && coding && !plan
+    [dev, setDev] = useState(false)
+  const plan = !granted && projectMode === 'plan'
+  const write = canWrite && (granted || projectMode === 'ask')
+  const editScope = granted ? '本会话可编辑' : '每次询问'
+  const permissionLabel = write ? editScope : plan ? '计划 · 只读' : '只读'
   const comment = (note: string) => {
     review(undefined)
     setDev(false)
@@ -541,7 +561,13 @@ export function PrivateChat({
   const found = engines.some((e) => e.name === engine && e.found)
   const job = thread ? data.activity[thread.id] : undefined
   const approval = job?.approval
-  const canSteer = busy && !!job?.canSteer && !approval
+  const canSteer =
+    busy &&
+    !!job?.canSteer &&
+    !approval &&
+    !!last?.write === write &&
+    !!last?.plan === plan &&
+    (last?.context !== false) === context
   const toggle = (name: string) => setMenu(menu === name ? '' : name)
   useEffect(() => {
     if (!menu) return
@@ -550,6 +576,7 @@ export function PrivateChat({
         !(e.target instanceof Element) ||
         !composer.current?.contains(e.target) ||
         e.target.closest('.modelChooser') ||
+        (menu === 'scope' && !e.target.closest('.modePicker')) ||
         ('key' in e && e.key === 'Escape')
       )
         setMenu('')
@@ -663,15 +690,34 @@ export function PrivateChat({
     }
     return false
   }
-  const readMode = async (planning: boolean) => {
-    if (granted) {
+  const changeMode = async (next: 'ask' | 'read' | 'plan') => {
+    setMenu('')
+    if (granted && thread) {
       setSending(true)
       const ok = await perform('revoke-edit', { id: thread.id })
       setSending(false)
       if (!ok) return
     }
-    allowWrite(false)
-    setPlan(planning)
+    setFirstGrant(undefined)
+    setProjectMode(next)
+    box.current?.focus()
+  }
+  const grantSession = async () => {
+    if (!canWrite || !project || sending || busy || !choice.configId || confirm?.kind !== 'authorize') return
+    setConfirm(null)
+    if (thread) {
+      setSending(true)
+      const ok = await perform('grant-session-edit', {
+        id: thread.id,
+        confirmWrite: project.id,
+        engine,
+        configId: choice.configId,
+      })
+      setSending(false)
+      if (!ok) return
+    } else setFirstGrant(scopeKey)
+    setProjectMode('ask')
+    box.current?.focus()
   }
   const permission = (decision?: EditDecision) => ({
     confirmWrite: decision === 'turn' || decision === 'session' ? project?.id : undefined,
@@ -691,8 +737,7 @@ export function PrivateChat({
       ...permission(decision),
     })
     if (ok) {
-      allowWrite(editing)
-      setPlan(!!item.plan)
+      setProjectMode(editing ? 'ask' : item.plan ? 'plan' : 'read')
     }
     setSending(false)
   }
@@ -707,7 +752,7 @@ export function PrivateChat({
     if (!retry && options.image === false && attachments.some((f) => f.type !== 'text'))
       return setNotice('当前模型只接收文字，请切换支持图片的模型。')
     if (write && !granted && !decision) {
-      setConfirm({ retry })
+      setConfirm({ kind: 'send', retry })
       return
     }
     setConfirm(null)
@@ -726,11 +771,12 @@ export function PrivateChat({
         projectId: project?.id,
         write: write && decision !== 'read',
         plan,
-        ...permission(decision),
+        ...permission(decision ?? (preselected ? 'session' : undefined)),
         ...(retry ? { retry: true, previousAt: last?.at } : { question: message, fileIds }),
       })
       if (result) {
-        if (decision === 'read') allowWrite(false)
+        if (decision === 'read') setProjectMode('read')
+        setFirstGrant(undefined)
         if (!retry) clear()
         if (!thread) open(result.id, { projectId: project?.id })
       }
@@ -739,7 +785,7 @@ export function PrivateChat({
     }
   }
   const decide = (decision: EditDecision) => {
-    if (confirm) void send(confirm.retry, decision)
+    if (confirm?.kind === 'send') void send(confirm.retry, decision)
   }
   const importFile = (e: React.ChangeEvent<HTMLInputElement>) => {
     if (e.target.files?.length) void attach(Array.from(e.target.files))
@@ -819,6 +865,7 @@ export function PrivateChat({
           {...{ thread, project, choice, engine, options, context, perform }}
           files={attachments}
           task={job}
+          permissionLabel={permissionLabel}
           close={() => display(undefined)}
           summary={() => {
             display('summary')
@@ -928,8 +975,7 @@ export function PrivateChat({
                           <button
                             className="text"
                             onClick={() => {
-                              setPlan(false)
-                              allowWrite(true)
+                              setProjectMode('ask')
                               comment('按照上述计划实施并验证。')
                             }}
                           >
@@ -1079,7 +1125,9 @@ export function PrivateChat({
                       ? project
                         ? write
                           ? '让 ' + engine + ' 修改代码…'
-                          : '询问 ' + engine + ' 项目中的问题…'
+                          : plan
+                            ? '让 ' + engine + ' 制定计划…'
+                            : '询问 ' + engine + ' 项目中的问题…'
                         : '发消息给 ' + engine + '…'
                       : '未检测到 ' + engine + '，请检查本机安装'
                 }
@@ -1362,7 +1410,15 @@ export function PrivateChat({
                 {busy && !compacting && ready && (
                   <>
                     {canSteer && !attachments.length && (
-                      <button className="text" title="引导当前轮次 (Ctrl+Enter)" onClick={() => queue(true)}>
+                      <button
+                        className="text"
+                        title={
+                          last?.write
+                            ? '引导当前任务，沿用本轮编辑权限 (Ctrl+Enter)'
+                            : '引导当前轮次 (Ctrl+Enter)'
+                        }
+                        onClick={() => queue(true)}
+                      >
                         <CornerDownLeft />
                         引导
                       </button>
@@ -1429,47 +1485,85 @@ export function PrivateChat({
               )}
               {project ? (
                 <div className="taskMode" role="group" aria-label="工作区权限">
-                  {granted ? (
+                  <div className="modePicker">
                     <button
-                      className="editScope"
+                      className={granted ? 'editScope' : ''}
                       aria-pressed={write}
-                      aria-label="撤销会话编辑权限"
-                      title={busy ? '撤销后续编辑权限，当前任务仍会继续' : '撤销会话编辑权限并切换到只读'}
-                      disabled={sending}
-                      onClick={() => readMode(false)}
-                    >
-                      <ShieldCheck />
-                      会话可编辑
-                      <X />
-                    </button>
-                  ) : (
-                    <button
-                      disabled={busy || sending || !canWrite}
-                      aria-pressed={write}
+                      aria-label="编码"
+                      aria-description={write ? editScope : undefined}
+                      aria-expanded={menu === 'scope'}
+                      disabled={sending || !canWrite}
+                      title={
+                        !canWrite
+                          ? '当前策略禁止编辑'
+                          : write
+                            ? '编辑权限 · ' + editScope
+                            : '切换到编码，发送时确认编辑权限'
+                      }
                       onClick={() => {
-                        allowWrite(true)
-                        setPlan(false)
+                        if (write) toggle('scope')
+                        else void changeMode('ask')
                       }}
-                      title={canWrite ? '发送时选择本轮或本会话授权' : '当前策略禁止编辑'}
                     >
-                      <FilePenLine />
+                      {granted ? <ShieldCheck /> : <FilePenLine />}
                       编码
+                      {write && (
+                        <>
+                          <span className="scopeLabel">{editScope}</span>
+                          <ChevronDown className="scopeArrow" />
+                        </>
+                      )}
                     </button>
-                  )}
+                    {menu === 'scope' && write && (
+                      <div className="scopePicker" role="group" aria-label="编辑权限">
+                        <button aria-pressed={!granted} onClick={() => void changeMode('ask')}>
+                          <FilePenLine />
+                          <span>
+                            每次询问
+                            <small>{busy ? '当前任务继续，后续逐条确认' : '每条编码任务执行前确认'}</small>
+                          </span>
+                          {!granted && <Check />}
+                        </button>
+                        <button
+                          aria-pressed={granted}
+                          disabled={
+                            !granted && (busy || !!thread?.queue?.length || !choice.configId || !found)
+                          }
+                          onClick={() => {
+                            setMenu('')
+                            if (!granted) setConfirm({ kind: 'authorize' })
+                          }}
+                        >
+                          <ShieldCheck />
+                          <span>
+                            本会话可编辑
+                            <small>
+                              {!granted && thread?.queue?.length
+                                ? '请在队列中确认权限'
+                                : !granted && busy
+                                  ? '当前任务结束后可授权'
+                                  : '包括本会话排队的编码消息'}
+                            </small>
+                          </span>
+                          {granted && <Check />}
+                        </button>
+                      </div>
+                    )}
+                  </div>
                   <button
-                    disabled={busy || sending}
+                    disabled={sending}
                     aria-pressed={!write && !plan}
-                    onClick={() => readMode(false)}
-                    title="仅分析，不修改文件"
+                    onClick={() => changeMode('read')}
+                    title={busy ? '切换后续消息为只读，当前任务仍会继续' : '仅分析，不修改文件'}
                   >
                     <Eye />
                     只读
                   </button>
                   <button
-                    disabled={busy || sending}
+                    disabled={sending}
                     aria-pressed={plan}
-                    onClick={() => readMode(true)}
-                    title="先查看代码并给出实施计划"
+                    onClick={() => changeMode('plan')}
+                    title={busy ? '后续消息只读并制定计划，当前任务仍会继续' : '先查看代码并给出实施计划'}
                   >
                     <ListChecks />
                     计划
@@ -1504,7 +1598,14 @@ export function PrivateChat({
         )}
       </div>
       {confirm && project && (
-        <Dialog title={'允许 ' + engine + ' 编辑此项目？'} close={() => setConfirm(null)}>
+        <Dialog
+          title={
+            confirm.kind === 'authorize'
+              ? '允许 ' + engine + ' 在本会话中编辑项目？'
+              : '允许 ' + engine + ' 编辑此项目？'
+          }
+          close={() => setConfirm(null)}
+        >
           <section className="fields permissionPrompt">
             <div className="notice">
               <Folder />
@@ -1524,7 +1625,7 @@ export function PrivateChat({
                   : '可在工作区内执行命令和修改文件。'}
                 所选模型可能接收项目内容。
               </p>
-              <small>会话授权包含排队消息，切换到只读或计划、退出工作台后失效。</small>
+              <small>会话授权包含排队的编码消息。切换到每次询问、只读、计划或退出工作台即可收回。</small>
             </div>
             <small>
               {choice.label || '本机 ' + engine} · {choice.model || choice.base || '跟随配置'}
@@ -1534,17 +1635,29 @@ export function PrivateChat({
             <button className="text" onClick={() => setConfirm(null)}>
               取消
             </button>
-            <button className="text" onClick={() => decide('read')}>
-              只读发送
-            </button>
-            {canWrite && (
+            {confirm.kind === 'authorize' ? (
+              <button
+                className="primary"
+                disabled={!canWrite || busy || sending || !!thread?.queue?.length}
+                onClick={grantSession}
+              >
+                允许本会话编辑
+              </button>
+            ) : (
               <>
-                <button className="outline" onClick={() => decide('turn')}>
-                  允许本轮编辑
+                <button className="text" onClick={() => decide('read')}>
+                  只读发送
                 </button>
-                <button className="primary" onClick={() => decide('session')}>
-                  允许本会话编辑
-                </button>
+                {canWrite && (
+                  <>
+                    <button className="primary" onClick={() => decide('turn')}>
+                      允许本轮编辑
+                    </button>
+                    <button className="outline" onClick={() => decide('session')}>
+                      允许本会话编辑
+                    </button>
+                  </>
+                )}
               </>
             )}
           </footer>

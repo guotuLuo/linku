@@ -861,6 +861,53 @@ test('1.0 public inbox, internal drafting, approval, retries and revocation acro
   assert.doesNotMatch(fs.readFileSync(path.join(dir, 'workspace.json'), 'utf8'), /123456789|outside|inner/)
 })
 
+test('the host can change only the matching idle project thread grant without submitting a message', async (t) => {
+  const project = tmp(t),
+    calls = []
+  const { own, pair, restart } = await fixture(
+    t,
+    async (_, engine, input, signal, opts) => {
+      calls.push(opts.write)
+      return 'ok'
+    },
+    { chooseDirectory: async () => project }
+  )
+  const { id: projectId } = await own('add-project')
+  const { id } = await own('private', { ...plain, projectId })
+  const current = await getThread(own, id)
+  const params = {
+    id,
+    engine: current.engine,
+    configId: current.configId || 'default',
+    confirmWrite: projectId,
+  }
+  const mobile = await pair('mobile', '测试手机')
+  await assert.rejects(mobile('grant-session-edit', params), /403/)
+  for (const wrong of [
+    { confirmWrite: undefined },
+    { confirmWrite: 'other' },
+    { engine: 'DSH' },
+    { configId: 'other' },
+  ])
+    await assert.rejects(own('grant-session-edit', { ...params, ...wrong }), /403/)
+  assert.deepEqual((await own('state')).editGrants, [])
+  await own('grant-session-edit', params)
+  assert.deepEqual((await own('state')).editGrants, [id])
+  assert.deepEqual(await getThread(own, id), current)
+  assert.deepEqual(calls, [false])
+  const request = { ...plain, id, projectId, write: true }
+  await own('private', request)
+  await own('revoke-edit', { id })
+  await assert.rejects(own('private', request), /403/)
+  await own('grant-session-edit', params)
+  await own('private', { ...request, write: false, plan: true })
+  assert.deepEqual((await own('state')).editGrants, [])
+  await own('grant-session-edit', params)
+  await restart()
+  await assert.rejects(own('private', request), /403/)
+  assert.deepEqual(calls, [false, true, false])
+})
+
 test('project editing grants belong to a live thread and never follow forks, mobile users, archive or restart', async (t) => {
   const project = tmp(t)
   const seen = []
@@ -910,10 +957,14 @@ test('project editing grants belong to a live thread and never follow forks, mob
 })
 test('queued project tasks honor session grants and pause after revocation, read-only downgrade is allowed', async (t) => {
   const project = tmp(t),
-    calls = []
+    calls = [],
+    guided = []
   const { own } = await fixture(
     t,
     async (_, engine, input, signal, opts) => {
+      opts.registerSteer(async (text) => {
+        guided.push(text)
+      })
       return new Promise((resolve) => calls.push({ write: opts.write, done: () => resolve('ok') }))
     },
     { chooseDirectory: async () => project }
@@ -921,11 +972,25 @@ test('queued project tasks honor session grants and pause after revocation, read
   const { id: projectId } = await own('add-project')
   const { id } = await own('private', { ...plain, projectId, write: true, confirmWrite: projectId })
   const enqueue = (text) => own('queue', { id, action: 'add', write: true, text })
+  const params = {
+    id,
+    engine: 'Codex',
+    confirmWrite: projectId,
+    configId: (await getThread(own, id)).configId || 'default',
+  }
+  await assert.rejects(own('grant-session-edit', params), /409/)
+  const steer = { id, action: 'steer', text: '补充', write: true }
+  await assert.rejects(own('queue', { ...steer, write: false }), /409/)
+  await assert.rejects(own('queue', { ...steer, plan: true }), /409/)
+  await own('queue', steer)
+  assert.deepEqual(guided, ['补充'])
   await enqueue('排队一')
   await enqueue('排队二')
   calls[0].done()
   await until(async () => (await getThread(own, id)).paused)
   assert.equal(calls.length, 1)
+  await assert.rejects(own('grant-session-edit', params), /409/)
+  assert.deepEqual((await own('state')).editGrants, [])
   const first = (await getThread(own, id)).queue[0].id
   const resume = { id, action: 'resume', item: first }
   await assert.rejects(own('queue', { ...resume, rememberWrite: true }), /403/)

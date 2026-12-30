@@ -216,6 +216,11 @@ export function Queue({
             <span className="clip grow" title={item.text}>
               {item.text}
             </span>
+            {thread.projectId && (
+              <small className="queueMode">
+                {item.plan ? '计划' : item.write ? (granted ? '编码' : '待授权') : '只读'}
+              </small>
+            )}
             <Attachments compact files={item.attachments} />
             {items.length > 1 && (
               <div className="queueArrows">

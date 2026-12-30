@@ -783,7 +783,7 @@ async function testUI(){
       }
       await click('允许本会话编辑')
       await page.locator('.exchange').nth(1).locator('.prose').waitFor()
-      await ui(page).button('撤销会话编辑权限').waitFor()
+      await page.locator('.taskMode .scopeLabel').filter({hasText:'本会话可编辑'}).waitFor()
       await question.fill('还有呢')
       await question.press('Enter')
       await page.locator('.exchange').nth(2).locator('.prose').waitFor()
@@ -815,7 +815,7 @@ async function testUI(){
         await shot('edit-scope')
         await click('恢复 PowerShell')
         await ui(page).button('恢复 PowerShell').waitFor({state:'detached'})
-        await click('撤销会话编辑权限')
+        await click('只读')
       }else await click('计划')
       await ui(page).button('编码').waitFor()
       await click('编码')
@@ -2211,7 +2211,7 @@ async function testDesktop(target,loopback=false,repository=path.join(root,'demo
           console.log('Installed EXE verified writes to two files in an external project')
         }
         await capture('windows-dsh-files')
-        await click('撤销会话编辑权限')
+        await click('只读')
         await click('编码')
         await page.getByLabel('输入问题').fill('排队验证')
         await click('发送')
@@ -2220,7 +2220,7 @@ async function testDesktop(target,loopback=false,repository=path.join(root,'demo
         await queueFollowUps(page)
         await page.locator('.queueActions').getByRole('button',{name:'允许本会话编辑'}).click()
         await page.locator('.queueActions').waitFor({state:'detached'})
-        await ui(page).button('撤销会话编辑权限').waitFor()
+        await page.locator('.taskMode .scopeLabel').filter({hasText:'本会话可编辑'}).waitFor()
         await capture('windows-queue-auto')
         await checkFollowUps(page)
         await capture('windows-queue-done')
@@ -2233,9 +2233,11 @@ async function testDesktop(target,loopback=false,repository=path.join(root,'demo
         await click('关闭详情')
         console.log('Packaged DSH: grant during run and two FIFO follow-ups completed automatically')
         await click('恢复 PowerShell')
-        await click('撤销会话编辑权限')
-        await ui(page).button('编码').waitFor()
-        assert.equal(await ui(page).button('只读').getAttribute('aria-pressed'),'true')
+        await click('只读')
+        // The coding button now stays visible. Wait for revocation to finish on the host.
+        await page.getByRole('button',{name:'只读',exact:true,pressed:true}).waitFor()
+        assert.equal(await ui(page).button('编码').getAttribute('aria-pressed'),'false')
+        assert.equal(await page.locator('.taskMode .scopeLabel').count(),0)
         console.log('Packaged DSH: session grant, command, built-in file tools, actual edits and revocation OK')
       }
     }
@@ -2572,6 +2574,127 @@ async function deskUI(){
     throw e
   }finally{finish();await browser.close();srv.close()}
 }
+async function permissionUI(){
+  let project=path.join(root,'demo')
+  fs.mkdirSync(project)
+  const sent=[]
+  let finish
+  const hold=new Promise(r=>finish=r)
+  const srv=await start({dir:path.join(root,'permissions'),environment:{},installed:{Codex:true,OpenCode:true,DSH:true},chooseDirectory:async()=>project,
+    runner:async(_,engine,input,signal,options)=>{
+      sent.push({engine,write:options.write})
+      if(input.includes('等待队列测试')){
+        options.registerSteer(async()=>{})
+        await hold
+      }
+      return '权限测试完成 '+sent.length
+    }})
+  const browser=await chromium.launch({executablePath:process.env.CHROME_PATH||'C:/Program Files/Google/Chrome/Application/chrome.exe',headless:true,chromiumSandbox:true})
+  const page=await browser.newPage({viewport:{width:1220,height:760}})
+  page.setDefaultTimeout(5500)
+  const {click,shot,shown,button}=ui(page)
+  const question=page.getByLabel('输入问题')
+  const scope=page.getByRole('group',{name:'编辑权限',exact:true})
+  const label=text=>page.locator('.taskMode .scopeLabel').filter({hasText:text}).waitFor()
+  async function grant(){
+    const count=sent.length, draft=await question.inputValue()
+    await click('编码')
+    await scope.getByRole('button',{name:/本会话可编辑/}).click()
+    await click('允许本会话编辑')
+    await label('本会话可编辑')
+    assert.equal(sent.length,count)
+    assert.equal(await question.inputValue(),draft)
+  }
+  async function send(text,write,ask=false){
+    const next=sent.length+1
+    await question.fill(text)
+    await click('发送')
+    if(ask)await click('允许本轮编辑')
+    await shown('权限测试完成 '+next)
+    assert.equal(sent.length,next)
+    assert.equal(sent.at(-1).write,write)
+  }
+  try{
+    await page.goto(srv.url)
+    await click('打开文件夹')
+    await shown('实现功能')
+    if(await page.locator('.projectFiles').count())await click('关闭项目文件')
+    await label('每次询问')
+    await question.fill('保留这个草稿')
+    await click('发送')
+    await click('取消')
+    assert.equal(sent.length,0)
+    await grant()
+    for(const width of [1220,320]){
+      await page.setViewportSize({width,height:760})
+      await click('编码')
+      await scope.waitFor()
+      const bounds=await scope.boundingBox()
+      const box=await page.locator('.taskMode').boundingBox()
+      await shot('edit-permission-'+width)
+      assert.ok(bounds.x>=0&&bounds.x+bounds.width<=width&&box.x>=0&&box.x+box.width<=width,JSON.stringify({bounds,box}))
+      await page.keyboard.press('Escape')
+      await scope.waitFor({state:'hidden'})
+    }
+    await page.setViewportSize({width:1220,height:760})
+    for(const name of ['DSH','Codex']){
+      await click('选择引擎')
+      await page.locator('.agentMenu button').filter({hasText:name}).click()
+      await label('每次询问')
+    }
+    await grant()
+    project=path.join(root,'other-project')
+    fs.mkdirSync(project)
+    await click('打开文件夹')
+    await page.locator('.folderFoot').filter({hasText:'other-project'}).waitFor()
+    await label('每次询问')
+    if(await page.locator('.projectFiles').count())await click('关闭项目文件')
+    await grant()
+    await send('首次授权',true)
+    await label('本会话可编辑')
+    await send('继续修改',true)
+    await click('编码')
+    await scope.getByRole('button',{name:/每次询问/}).click()
+    await label('每次询问')
+    await send('单轮一',true,true)
+    await send('单轮二',true,true)
+    await grant()
+    await click('只读')
+    await send('仅查看',false)
+    await click('编码')
+    await label('每次询问')
+    await grant()
+    await click('计划')
+    await send('先设计',false)
+    await click('编码')
+    await label('每次询问')
+    assert.equal(await button('编码').getAttribute('aria-pressed'),'true')
+    await grant()
+    const count=sent.length
+    await question.fill('等待队列测试')
+    await click('发送')
+    await question.fill('下一条只读')
+    await button('引导').waitFor()
+    await click('只读')
+    await button('引导').waitFor({state:'hidden'})
+    await click('排队')
+    await page.locator('.queueMode').filter({hasText:'只读'}).waitFor()
+    await click('编码')
+    await label('每次询问')
+    await question.fill('再下一条编辑')
+    await click('排队')
+    await page.locator('.queueMode').filter({hasText:'待授权'}).waitFor()
+    finish()
+    await page.locator('.queueActions').filter({hasText:'仅允许下一条'}).waitFor()
+    assert.deepEqual(sent.slice(count).map(s=>s.write),[true,false])
+    await click('仅允许下一条')
+    await shown('权限测试完成 '+(count+3))
+    assert.equal(sent.at(-1).write,true)
+    await label('每次询问')
+    console.log('Permission menu: no draft submission, per-turn prompts, read, plan, project and engine isolation, compact layout, live revocation and queued modes OK')
+  }catch(e){await shot('permission-failure');throw e}
+  finally{finish();await browser.close();srv.close()}
+}
 async function main(){
   try{
     const version=require('../package.json').version
@@ -2588,9 +2711,10 @@ async function main(){
     }
     else if(process.argv.includes('--exe'))await testDesktop(exe)
     else if(process.argv.includes('--electron'))await testDesktop()
+    else if(process.argv.includes('--permissions'))await permissionUI()
     else if(process.argv.includes('--desk'))await deskUI()
     else if(process.argv.includes('--attachments'))await attachmentUI()
-    else {await attachmentUI();await testUI()}
+    else {await attachmentUI();await permissionUI();await testUI()}
   }finally{
     // Allow the WebView2 browser process to release its profile handles after Form.Close.
     await fs.promises.rm(root,{recursive:true,force:true,maxRetries:8,retryDelay:150})

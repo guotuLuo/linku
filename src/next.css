@@ -672,12 +672,80 @@ dialog .permissionOptions {
 .permissionOptions button:first-child {
   margin-right: auto;
 }
-.taskMode button.editScope[aria-pressed='true'] {
+.taskMode {
+  position: relative;
+  white-space: nowrap;
+}
+.modePicker {
+  display: flex;
+}
+.modePicker .scopeLabel {
+  border-left: 1px solid var(--edge);
+  padding-left: 6px;
+  color: var(--muted);
+}
+.modePicker .editScope .scopeLabel {
   color: var(--blue);
 }
-.taskMode button.editScope svg:last-child {
+.taskMode button .scopeArrow {
+  display: block;
   width: 11px;
   height: 11px;
+}
+.taskMode .scopePicker {
+  position: absolute;
+  bottom: calc(100% + 6px);
+  left: min(0px, 100% - 226px);
+  z-index: 9;
+  width: 226px;
+  max-width: calc(100vw - 24px);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 5px;
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  box-shadow:
+    0 4px 22px #0002,
+    var(--shadow);
+}
+.taskMode .scopePicker button[aria-pressed] {
+  display: grid;
+  grid-template-columns: 16px 1fr 16px;
+  gap: 8px;
+  padding: 8px 9px;
+  text-align: left;
+  font-size: 13px;
+  color: var(--ink);
+  background: transparent;
+  box-shadow: none;
+}
+.taskMode .scopePicker button[aria-pressed]:hover:not(:disabled) {
+  background: var(--hover);
+}
+.taskMode .scopePicker button span {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  white-space: normal;
+}
+.taskMode .scopePicker small {
+  color: var(--muted);
+  font-size: 11px;
+}
+.taskMode .scopePicker button[aria-pressed] svg {
+  display: block;
+  width: 15px;
+  height: 15px;
+}
+.taskMode .scopePicker button[aria-pressed='true'] svg {
+  color: var(--blue);
+}
+.queueRow .queueMode {
+  flex: none;
+  color: var(--muted);
+  font-size: 11px;
 }
 .footnote .shellPaused {
   gap: 5px;

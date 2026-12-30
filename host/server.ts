@@ -1070,6 +1070,14 @@ async function start({
             409
           )
         }
+        if (!queued && thread.projectId)
+          requireThat(
+            !!last.write === (b.write === true) &&
+              !!last.plan === (b.plan === true) &&
+              (last.context !== false) === (b.context !== false),
+            '引导会沿用正在运行的任务权限，模式不同请排队发送',
+            409
+          )
         requireThat(!queued?.attachments?.length && b.fileIds === undefined, '含附件的消息请排队发送', 409)
         const message = clean(queued?.text ?? b.text, 4000)
         // Hold automatic advancement until the active engine acknowledges turn/steer.
@@ -1167,6 +1175,32 @@ async function start({
         return {}
       }
       commit()
+      return {}
+    }
+    if (api === 'grant-session-edit') {
+      requireThat(
+        host &&
+          thread &&
+          !thread.archived &&
+          thread.projectId &&
+          policy.writes !== false &&
+          enabled(thread.engine) &&
+          installed[thread.engine] &&
+          b.engine === thread.engine &&
+          b.configId === (thread.configId || 'default') &&
+          b.confirmWrite === thread.projectId,
+        '请确认会话、引擎配置和项目的编辑权限'
+      )
+      const project = state.projects.find((p) => p.id === thread.projectId)
+      requireThat(project, '文件夹不可用', 422)
+      requireThat(
+        !jobs.has(thread.id) && !steering.has(thread) && !thread.queue?.length,
+        '请等待当前任务结束，或在队列中确认编辑权限',
+        409
+      )
+      // This changes future permissions only. Never send a draft or start a paused queue.
+      editGrants.set(thread, { projectId: project.id, dir: project.dir })
+      state.seq++
       return {}
     }
     if (api === 'revoke-edit') {

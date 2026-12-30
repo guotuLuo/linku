@@ -522,6 +522,7 @@ export interface Api {
     ById & { title?: string; pinned?: boolean; archived?: boolean; dshPowerShell?: boolean }
   >
   'link-native': Endpoint<ById & { sessionId: string }>
+  'grant-session-edit': Endpoint<ById & { confirmWrite: string; engine: Engine; configId: string }>
   'revoke-edit': Endpoint<ById>
   'approve-tool': Endpoint<ById & { requestId: string; allow: boolean }>
   'remove-thread': Endpoint<ById>

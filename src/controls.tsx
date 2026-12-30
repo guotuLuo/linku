@@ -175,6 +175,7 @@ export function EngineContext({
   files,
   perform,
   task,
+  permissionLabel,
   close,
   summary,
   notes,
@@ -188,6 +189,7 @@ export function EngineContext({
   files: Attachment[]
   perform: Perform
   task?: Activity
+  permissionLabel: string
   close: () => void
   summary: () => void
   notes: () => void
@@ -241,8 +243,8 @@ export function EngineContext({
             </b>
           </div>
           <div>
-            工具权限
-            <b>{!project ? '独立会话' : thread?.id && task?.approval ? '等待审批' : '按当前项目授权'}</b>
+            下条消息权限
+            <b>{!project ? '独立会话' : permissionLabel}</b>
           </div>
           <div>
             实时引导
