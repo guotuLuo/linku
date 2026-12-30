@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { ArchiveRestore, Play, Pencil, X, GitFork, MessagesSquare, Rows3, FileText } from 'lucide-react'
+import { ChevronUp, ChevronDown, GripVertical, CornerDownLeft, ArrowUpToLine } from 'lucide-react'
 import { api } from './api'
 import { Dialog, Emblem, Banner, stamp } from './ui'
 import {
@@ -59,6 +60,37 @@ export function useDraft(
   }
   return { text, setText, clear }
 }
+// Keep the normal composer draft separate. The edit token also protects late saves after navigation.
+export function useQueueDraft(item?: Pending) {
+  const edit = item?.edit
+  const [text, setText] = useState(edit?.text ?? '')
+  const current = useRef(text)
+  useLayoutEffect(() => {
+    current.current = text
+  }, [text])
+  useLayoutEffect(() => {
+    if (!edit) return
+    let saved = edit.text
+    current.current = saved
+    setText(saved)
+    const flush = () => {
+      if (saved === current.current) return
+      saved = current.current
+      void api('save-draft', { key: 'queue:' + edit.id, text: saved }).catch(() => {
+        saved = edit.text
+      })
+    }
+    const timer = setInterval(flush, 700)
+    window.addEventListener('pagehide', flush)
+    return () => {
+      clearInterval(timer)
+      window.removeEventListener('pagehide', flush)
+      flush()
+    }
+  }, [edit?.id])
+  return { text, setText }
+}
+
 export function Queue({
   thread,
   perform,
@@ -66,6 +98,7 @@ export function Queue({
   sending,
   granted,
   canWrite,
+  canSteer,
   resume,
 }: {
   thread: Thread
@@ -74,16 +107,41 @@ export function Queue({
   sending: boolean
   granted: boolean
   canWrite: boolean
+  canSteer: boolean
   resume: (item: Pending, decision?: EditDecision) => void
 }) {
-  const [edit, setEdit] = useState(''),
-    [value, setValue] = useState('')
+  const [drag, setDrag] = useState<{ from: string; over: string }>()
+  const [working, setWorking] = useState('')
   const items = thread.queue || []
   if (!items.length) return null
   const id = thread.id
   const top = items[0]
   const needsGrant = top.write && !granted
-  const advanceConsent = busy && !thread.paused && needsGrant && canWrite && thread.pairs.at(-1)?.write
+  const last = thread.pairs.at(-1)
+  const advanceConsent = busy && !thread.paused && needsGrant && canWrite && last?.write
+  const locked = sending || !!working
+  const editing = items.some((item) => item.edit)
+  const change = async (
+    item: Pending,
+    action: 'move' | 'steer' | 'begin-edit' | 'remove',
+    target?: Pending
+  ) => {
+    if (locked || (action === 'move' && (!target || item === target))) return
+    setWorking(item.id)
+    try {
+      await perform('queue', {
+        id,
+        item: item.id,
+        action,
+        target: target?.id,
+        text: item.text,
+        previousAt: action === 'steer' ? last?.at : undefined,
+      })
+    } finally {
+      setWorking('')
+    }
+  }
+  const dragIndex = items.findIndex((item) => item.id === drag?.from)
   const reason =
     thread.paused &&
     {
@@ -92,58 +150,142 @@ export function Queue({
       failed: '上一条执行失败',
       stopped: '上一条已停止',
       blocked: '下一条未能启动',
+      unconfirmed: '引导未确认，请核对本轮回复',
     }[thread.paused]
   return (
     <section className="queue" aria-label="消息队列">
-      {items.map((item) => (
-        <div key={item.id} className="inline">
-          {edit === item.id ? (
-            <form
-              className="inline grow"
-              onSubmit={async (e) => {
-                e.preventDefault()
-                if (await perform('queue', { id, item: item.id, action: 'edit', text: value })) setEdit('')
-              }}
-            >
-              <input
-                autoFocus
-                aria-label="编辑排队消息"
-                value={value}
-                onChange={(e) => setValue(e.target.value)}
-                maxLength={4000}
-                onKeyDown={(e) => {
-                  if (e.key === 'Escape') setEdit('')
-                }}
-              />
-              <button disabled={!value.trim()}>保存</button>
-            </form>
-          ) : (
-            <>
-              <span className="clip grow" title={item.text}>
-                {item.text}
-              </span>
-              <button
-                className="icon"
-                aria-label="编辑排队消息"
-                onClick={() => {
-                  setValue(item.text)
-                  setEdit(item.id)
-                }}
-              >
-                <Pencil />
-              </button>
-            </>
-          )}
-          <button
-            className="icon"
-            aria-label="移出队列"
-            onClick={() => perform('queue', { id, item: item.id, action: 'remove' })}
+      {items.map((item, index) => {
+        const guide =
+          canSteer &&
+          item.write === !!last?.write &&
+          !!item.plan === !!last?.plan &&
+          item.context === (last?.context !== false)
+        const drop = dragIndex >= 0 && drag?.over === item.id && dragIndex !== index
+        return (
+          <div
+            key={item.id}
+            className="inline queueRow"
+            data-editing={item.edit ? '' : undefined}
+            data-dragging={item.id === drag?.from ? '' : undefined}
+            data-drop={drop ? (index > dragIndex ? 'after' : 'before') : undefined}
           >
-            <X />
-          </button>
-        </div>
-      ))}
-      {((!busy && reason) || advanceConsent) && (
+            {items.length > 1 && (
+              <button
+                className="icon queueGrip"
+                aria-label="调整排队顺序"
+                title="拖动排序，或按上下方向键"
+                aria-disabled={locked}
+                onKeyDown={(e) => {
+                  if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return
+                  e.preventDefault()
+                  void change(item, 'move', items[index + (e.key === 'ArrowUp' ? -1 : 1)])
+                }}
+                onPointerDown={(e) => {
+                  if (locked || e.button || !e.isPrimary) return
+                  e.preventDefault()
+                  e.currentTarget.setPointerCapture(e.pointerId)
+                  setDrag({ from: item.id, over: item.id })
+                }}
+                onPointerMove={(e) => {
+                  if (!e.currentTarget.hasPointerCapture(e.pointerId)) return
+                  const list = e.currentTarget.closest('.queue')!
+                  const rect = list.getBoundingClientRect()
+                  if (e.clientY < rect.top + 14) list.scrollTop -= 14
+                  if (e.clientY > rect.bottom - 14) list.scrollTop += 14
+                  const rows = Array.from(list.querySelectorAll('.queueRow'))
+                  const n = rows.findIndex((row) => row.getBoundingClientRect().bottom > e.clientY)
+                  setDrag({ from: item.id, over: items[n < 0 ? items.length - 1 : n].id })
+                }}
+                onPointerUp={() => {
+                  if (drag?.from === item.id)
+                    void change(
+                      item,
+                      'move',
+                      items.find((i) => i.id === drag.over)
+                    )
+                  setDrag(undefined)
+                }}
+                onLostPointerCapture={() => setDrag(undefined)}
+              >
+                <GripVertical />
+              </button>
+            )}
+            <span className="clip grow" title={item.text}>
+              {item.text}
+            </span>
+            {items.length > 1 && (
+              <div className="queueArrows">
+                <button
+                  className="icon"
+                  aria-label="上移"
+                  title="上移"
+                  disabled={locked || index === 0}
+                  onClick={() => change(item, 'move', items[index - 1])}
+                >
+                  <ChevronUp />
+                </button>
+                <button
+                  className="icon"
+                  aria-label="下移"
+                  title="下移"
+                  disabled={locked || index === items.length - 1}
+                  onClick={() => change(item, 'move', items[index + 1])}
+                >
+                  <ChevronDown />
+                </button>
+              </div>
+            )}
+            {item.edit ? (
+              <small>编辑中</small>
+            ) : (
+              <>
+                {guide ? (
+                  <button
+                    className="queueGuide"
+                    title="引导正在执行的这一轮"
+                    disabled={locked}
+                    onClick={() => change(item, 'steer')}
+                  >
+                    <CornerDownLeft />
+                    引导
+                  </button>
+                ) : (
+                  index > 0 && (
+                    <button
+                      className="icon"
+                      aria-label="移到队首"
+                      title="移到队首"
+                      disabled={locked}
+                      onClick={() => change(item, 'move', top)}
+                    >
+                      <ArrowUpToLine />
+                    </button>
+                  )
+                )}
+                <button
+                  className="icon"
+                  aria-label="编辑排队消息"
+                  title="在输入框中编辑"
+                  disabled={locked || editing}
+                  onClick={() => change(item, 'begin-edit')}
+                >
+                  <Pencil />
+                </button>
+                <button
+                  className="icon"
+                  aria-label="移出队列"
+                  title="移出队列"
+                  disabled={locked}
+                  onClick={() => change(item, 'remove')}
+                >
+                  <X />
+                </button>
+              </>
+            )}
+          </div>
+        )
+      })}
+      {!top.edit && ((!busy && reason) || advanceConsent) && (
         <div className="queueActions">
           <span>{advanceConsent ? '下条需要编辑权限' : reason}</span>
           {needsGrant ? (

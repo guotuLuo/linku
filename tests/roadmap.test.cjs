@@ -621,6 +621,149 @@ test('queued project tasks honor session grants and pause after revocation, read
     [true, true, true, false]
   )
 })
+test('queue moves follow item IDs and an edit holds only its own slot until save', async (t) => {
+  const calls = []
+  const { own, pair } = await fixture(
+    t,
+    async (_, engine, prompt) =>
+      new Promise((resolve) => {
+        calls.push({ done: () => resolve('ok') })
+      })
+  )
+  const phone = await pair('mobile', 'queue')
+  const { id } = await own('private', plain)
+  const queue = (action, fields = {}) => own('queue', { id, action, ...fields })
+  const read = () => getThread(own, id)
+  for (const text of ['A', 'B', 'C', 'D']) await queue('add', { text })
+  const [a, b, c, d] = (await read()).queue
+  await queue('move', { item: c.id, target: a.id })
+  await queue('move', { item: a.id, target: b.id })
+  assert.deepEqual(
+    (await read()).queue.map((x) => x.text),
+    ['C', 'B', 'A', 'D']
+  )
+  await assert.rejects(queue('move', { item: c.id, target: 'missing' }), /409/)
+  await assert.rejects(queue('cancel-edit', { item: b.id }), /409/)
+  await assert.rejects(phone('queue', { id, action: 'move', item: c.id, target: a.id }), /403/)
+  await queue('begin-edit', { item: b.id, text: 'B' })
+  const editId = (await read()).queue[1].edit.id
+  await assert.rejects(queue('begin-edit', { item: a.id, text: 'A' }), /409/)
+  await assert.rejects(queue('remove', { item: b.id }), /409/)
+  await assert.rejects(queue('edit', { item: b.id, text: '旧窗口' }), /409/)
+  await own('save-draft', { key: 'thread:' + id, text: '普通草稿' })
+  await own('save-draft', { key: 'queue:' + editId, text: '新草稿' })
+  calls[0].done()
+  await until(() => calls.length === 2)
+  assert.equal((await read()).pairs[1].q, 'C')
+  calls[1].done()
+  await until(async () => (await read()).pairs.at(-1).status === 'done')
+  assert.equal((await read()).queue[0].edit.text, '新草稿')
+  assert.equal(calls.length, 2)
+  await assert.rejects(queue('resume', { item: b.id }), /409/)
+  await queue('edit', { item: b.id, editId, text: '改好\n第二行' })
+  await until(() => calls.length === 3)
+  assert.equal((await read()).pairs[2].q, '改好\n第二行')
+  assert.deepEqual(
+    (await read()).queue.map((x) => x.id),
+    [a.id, d.id]
+  )
+  assert.equal((await own('state')).drafts['thread:' + id], '普通草稿')
+  await queue('begin-edit', { item: a.id, text: 'A' })
+  const another = (await read()).queue[0].edit.id
+  await queue('cancel-edit', { item: a.id, editId: another })
+  await own('save-draft', { key: 'queue:' + another, text: '过期内容' })
+  await queue('begin-edit', { item: a.id, text: 'A' })
+  const fresh = (await read()).queue[0].edit
+  assert.equal(fresh.text, 'A')
+  await assert.rejects(queue('edit', { item: a.id, editId: another, text: '过期内容' }), /409/)
+  await queue('cancel-edit', { item: a.id, editId: fresh.id })
+  calls[2].done()
+  await until(() => calls.length === 4)
+  calls[3].done()
+  await until(() => calls.length === 5)
+  calls[4].done()
+  await until(async () => (await read()).pairs.at(-1).status === 'done')
+  assert.deepEqual(
+    (await read()).pairs.map((x) => x.q),
+    ['测试', 'C', '改好\n第二行', 'A', 'D']
+  )
+})
+test('queued steering is acknowledged once even if the running turn finishes first', async (t) => {
+  const calls = [],
+    steers = []
+  let acknowledge
+  const { own } = await fixture(
+    t,
+    async (_, engine, prompt, signal, options) =>
+      new Promise((resolve) => {
+        calls.push(() => resolve('完成'))
+        options.registerSteer(
+          (text) =>
+            new Promise((ok) => {
+              steers.push(text)
+              acknowledge = ok
+            })
+        )
+      })
+  )
+  const { id } = await own('private', plain)
+  for (const text of ['A', 'B', 'C']) await own('queue', { id, action: 'add', text })
+  const thread = await getThread(own, id)
+  const request = { id, item: thread.queue[1].id, action: 'steer', text: 'B', previousAt: thread.pairs[0].at }
+  await assert.rejects(own('queue', { ...request, previousAt: 0 }), /409/)
+  await assert.rejects(own('queue', { ...request, text: '旧内容' }), /409/)
+  const pending = own('queue', request)
+  await until(() => acknowledge)
+  await assert.rejects(own('queue', request), /409/)
+  await assert.rejects(own('queue', { id, action: 'remove', item: request.item }), /409/)
+  calls[0]()
+  await until(async () => (await getThread(own, id)).pairs[0].status === 'done')
+  assert.equal(calls.length, 1)
+  acknowledge()
+  await pending
+  await until(() => calls.length === 2)
+  assert.deepEqual(steers, ['B'])
+  assert.deepEqual((await getThread(own, id)).pairs[0].steers, ['B'])
+  calls[1]()
+  await until(() => calls.length === 3)
+  calls[2]()
+  await until(async () => (await getThread(own, id)).pairs.at(-1).status === 'done')
+  assert.deepEqual(
+    (await getThread(own, id)).pairs.map((x) => x.q),
+    ['测试', 'A', 'C']
+  )
+})
+test('a rejected steer retains the message, edit draft survives restart without auto-send', async (t) => {
+  let finish
+  const { own, restart } = await fixture(
+    t,
+    async (_, engine, prompt, signal, options) =>
+      new Promise((resolve) => {
+        options.registerSteer(async () => {
+          throw Error('未确认')
+        })
+        finish = resolve
+      })
+  )
+  const { id } = await own('private', plain)
+  await own('queue', { id, action: 'add', text: '保留' })
+  const t0 = await getThread(own, id)
+  const action = { id, item: t0.queue[0].id, text: '保留' }
+  await assert.rejects(own('queue', { ...action, action: 'steer', previousAt: t0.pairs[0].at }), /409/)
+  finish('完成')
+  await until(async () => (await getThread(own, id)).pairs[0].status === 'done')
+  assert.equal((await getThread(own, id)).paused, 'unconfirmed')
+  await own('queue', { ...action, action: 'begin-edit' })
+  const editId = (await getThread(own, id)).queue[0].edit.id
+  await own('save-draft', { key: 'queue:' + editId, text: '未保存的修改' })
+  await restart()
+  const restored = await getThread(own, id)
+  assert.equal(restored.queue[0].edit.text, '未保存的修改')
+  assert.equal(restored.queue[0].text, '保留')
+  await own('queue', { ...action, editId, action: 'cancel-edit' })
+  assert.equal((await getThread(own, id)).paused, 'restart')
+  assert.equal((await getThread(own, id)).pairs.length, 1)
+})
 test('granting an active project queue starts no duplicate task and drains in order', async (t) => {
   const project = tmp(t),
     calls = []

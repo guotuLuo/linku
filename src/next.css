@@ -194,9 +194,105 @@
   overflow: auto;
   font-size: 12px;
 }
-.queue input {
-  padding: 3px 6px;
-  min-height: 27px;
+.queue {
+  padding: 5px;
+  font-size: 13px;
+  overscroll-behavior: contain;
+}
+.queueRow {
+  position: relative;
+  min-height: 32px;
+  padding-inline: 6px 2px;
+  gap: 2px;
+  border-radius: 8px;
+}
+.queueRow:is(:hover, :focus-within) {
+  background: var(--hover);
+}
+.queueRow .clip {
+  padding-inline: 4px;
+}
+.queueRow button {
+  flex: none;
+  min-height: 26px;
+  height: 26px;
+  border-radius: 6px;
+}
+.queueRow button.icon {
+  width: 26px;
+}
+.queueRow button:hover:enabled {
+  color: var(--ink);
+  background: var(--paper);
+}
+.queueRow button svg {
+  width: 14px;
+  height: 14px;
+}
+.queueRow .queueGrip {
+  width: 20px;
+  touch-action: none;
+  cursor: grab;
+}
+.queueGrip:active {
+  cursor: grabbing;
+}
+.queueRow[data-dragging] {
+  opacity: 0.5;
+}
+.queueRow[data-drop]::after {
+  content: '';
+  position: absolute;
+  inset-inline: 4px;
+  height: 2px;
+  border-radius: 2px;
+  background: var(--blue);
+}
+.queueRow[data-drop='before']::after {
+  top: -1px;
+}
+.queueRow[data-drop='after']::after {
+  bottom: -1px;
+}
+.queueArrows {
+  display: flex;
+}
+@media (hover: hover) {
+  .queueRow:not(:hover, :focus-within) .queueArrows {
+    display: none;
+  }
+}
+.queueRow .queueGuide {
+  padding: 0 7px;
+  color: var(--text);
+  gap: 4px;
+  font-size: 12px;
+}
+.queueRow[data-editing] {
+  background: color-mix(in srgb, var(--blue) 9%, transparent);
+}
+.queueRow[data-editing] small,
+.editQueueActions > span {
+  padding-inline: 6px;
+  color: var(--blue);
+  font-size: 12px;
+  flex: none;
+}
+.inputPanel.queueEditing {
+  border-color: color-mix(in srgb, var(--blue) 60%, var(--edge));
+}
+.inputPanel .inputActions[hidden] {
+  display: none;
+}
+.queueEditing + .footnote {
+  visibility: hidden;
+}
+.inputPanel .editQueueActions .goButton {
+  margin-left: 3px;
+}
+.editQueueActions .goButton:not(.stopButton) {
+  background: var(--blue);
+  color: var(--paper);
 }
 .imageStrip {
   display: flex;

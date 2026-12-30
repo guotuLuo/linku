@@ -224,6 +224,7 @@ export type EditDecision = 'turn' | 'session' | 'read'
 export type Pending = {
   id: string
   text: string
+  edit?: { id: string; text: string }
   write: boolean
   plan?: boolean
   context: boolean
@@ -293,7 +294,7 @@ export interface Thread {
   dshSession?: NativeSession
   dshPowerShell?: boolean
   queue?: Pending[]
-  paused?: 'permission' | 'restart' | 'stopped' | 'failed' | 'blocked'
+  paused?: 'permission' | 'restart' | 'stopped' | 'failed' | 'blocked' | 'unconfirmed'
   parentId?: string
   sourceKey?: string
   preset?: ModelChoice
@@ -422,9 +423,12 @@ export interface Api {
   'save-draft': Endpoint<{ key: string; text: string }>
   queue: Endpoint<
     ById & {
-      action: 'add' | 'edit' | 'remove' | 'resume' | 'steer'
+      action: 'add' | 'begin-edit' | 'edit' | 'cancel-edit' | 'move' | 'remove' | 'resume' | 'steer'
       text?: string
       item?: string
+      target?: string
+      editId?: string
+      previousAt?: number
       confirmWrite?: string
       rememberWrite?: boolean
       context?: boolean

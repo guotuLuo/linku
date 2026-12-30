@@ -200,6 +200,7 @@ async function start({
   // Only the live host holds grants. A restored, imported or forked thread is a different object.
   // Engine and account are fixed for a thread and checked against each request below.
   const editGrants = new WeakMap<Thread, { projectId: string; dir: string }>()
+  const steering = new WeakSet<Thread>()
   const canEdit = (t: Thread) => {
     const grant = editGrants.get(t)
     return (
@@ -513,17 +514,37 @@ async function start({
   // after loading the engine config, so a revocation cannot race an edit.
   function advanceQueue(t: Thread) {
     const top = t.queue?.[0]
-    if (!top || closing || jobs.has(t.id) || t.paused) return
+    if (!top || top.edit || closing || jobs.has(t.id) || steering.has(t) || t.paused) return
+    const original = top.text
     void runNext(t, top.id).catch(() => {
-      if (closing || !state.threads.includes(t) || !t.queue?.length || jobs.has(t.id)) return
-      t.paused = t.queue[0].write && !canEdit(t) ? 'permission' : 'blocked'
+      if (
+        closing ||
+        !state.threads.includes(t) ||
+        t.queue?.[0] !== top ||
+        jobs.has(t.id) ||
+        top.edit ||
+        top.text !== original ||
+        t.paused
+      )
+        return
+      t.paused = top.write && !canEdit(t) ? 'permission' : 'blocked'
       commit()
     })
+  }
+  function queueChanged(t: Thread) {
+    const head = t.queue?.[0]
+    if (!head || (t.paused === 'permission' && (!head.write || canEdit(t)))) delete t.paused
+    commit()
+    advanceQueue(t)
   }
   async function runNext(t: Thread, item: string, decision: RequestBody = {}) {
     const top = t.queue?.[0],
       last = t.pairs.at(-1)
-    requireThat(top && top.id === item && last && !closing, '队列已变化', 409)
+    requireThat(
+      top && !top.edit && top.id === item && last && !closing && !steering.has(t),
+      '队列已变化',
+      409
+    )
     await route(
       'private',
       {
@@ -685,6 +706,20 @@ async function start({
     if (api === 'save-draft') {
       requireThat(host)
       const key = clean(b.key, 120)
+      if (key.startsWith('queue:')) {
+        requireThat(typeof b.text === 'string' && b.text.length <= 4000 && !b.text.includes('\0'))
+        // Late flushes from a closed editor must not overwrite a new edit of the same message.
+        const token = key.slice(6)
+        for (const t of state.threads) {
+          const edit = t.queue?.find((item) => item.edit?.id === token)?.edit
+          if (edit) {
+            edit.text = b.text
+            commit()
+            break
+          }
+        }
+        return {}
+      }
       requireThat(
         /^(?:thread|project):[\w-]+$/.test(key) && typeof b.text === 'string' && b.text.length <= 4000
       )
@@ -809,22 +844,56 @@ async function start({
     }
     if (api === 'queue') {
       requireThat(host && thread)
+      requireThat(!steering.has(thread), '正在确认引导，请稍后再试', 409)
       const items = (thread.queue ??= [])
       const active = jobs.get(thread.id),
         last = thread.pairs.at(-1)
       if (b.action === 'steer') {
         requireThat(
-          active?.steer && last && last.status === 'busy' && !active.decide,
-          '当前无法追加，请使用排队',
+          active?.steer &&
+            last &&
+            last.status === 'busy' &&
+            !active.decide &&
+            (b.previousAt === undefined || last.at === b.previousAt),
+          '当前轮次无法引导，请使用排队',
           409
         )
-        const message = clean(b.text, 4000)
+        const queued = items.find((item) => item.id === b.item)
+        if (b.item !== undefined) {
+          requireThat(
+            queued && !queued.edit && queued.text === b.text && b.previousAt === last.at,
+            '队列已变化',
+            409
+          )
+          requireThat(
+            queued.write === !!last.write &&
+              !!queued.plan === !!last.plan &&
+              queued.context === (last.context !== false),
+            '消息模式不同，请保留在队列中',
+            409
+          )
+        }
+        const message = clean(queued?.text ?? b.text, 4000)
+        // Hold automatic advancement until the active engine acknowledges turn/steer.
+        steering.add(thread)
+        let confirmed = false
         try {
           await active.steer(message)
+          confirmed = true
         } catch (e) {
+          if (queued && !thread.paused) {
+            thread.paused = 'unconfirmed'
+            commit()
+          }
           invalid(errorMessage(e), 409)
+        } finally {
+          steering.delete(thread)
+          if (!confirmed && !queued) advanceQueue(thread)
         }
         ;(last.steers ??= []).push(message)
+        if (queued) items.splice(items.indexOf(queued), 1)
+        queueChanged(thread)
+        return {}
       } else if (b.action === 'add') {
         requireThat(active && last && items.length < 12, '任务已结束或队列已满', 409)
         items.push({
@@ -839,6 +908,7 @@ async function start({
         const top = items[0]
         requireThat(
           top &&
+            !top.edit &&
             ((b.item === undefined && !top.write) || top.id === b.item) &&
             (b.text === undefined || b.text === top.text),
           '队列已变化',
@@ -866,16 +936,28 @@ async function start({
       } else {
         const index = items.findIndex((i) => i.id === b.item)
         requireThat(index >= 0, '排队内容已变化', 409)
-        if (b.action === 'remove') items.splice(index, 1)
-        else if (b.action === 'edit') items[index].text = clean(b.text, 4000)
-        else invalid('操作无效')
-        if (!items.length) delete thread.paused
-        else if (index === 0 && b.action === 'remove' && thread.paused === 'permission' && !items[0].write) {
-          delete thread.paused
-          commit()
-          advanceQueue(thread)
-          return {}
-        }
+        const item = items[index]
+        if (b.action === 'move') {
+          const target = items.findIndex((i) => i.id === b.target)
+          requireThat(target >= 0, '队列已变化', 409)
+          items.splice(index, 1)
+          items.splice(target, 0, item)
+        } else if (b.action === 'begin-edit') {
+          requireThat(!items.some((i) => i.edit), '请先完成当前编辑', 409)
+          requireThat(item.text === b.text, '排队内容已变化', 409)
+          item.edit = { id: id(), text: item.text }
+        } else if (b.action === 'edit' || b.action === 'cancel-edit') {
+          // Older clients submit a single inline edit without beginning a draft.
+          const inlineEdit = !item.edit && b.action === 'edit' && b.editId === undefined
+          requireThat(inlineEdit || (item.edit && item.edit.id === b.editId), '编辑已结束', 409)
+          if (b.action === 'edit') item.text = clean(b.text, 4000)
+          delete item.edit
+        } else if (b.action === 'remove') {
+          requireThat(!item.edit, '请先取消编辑', 409)
+          items.splice(index, 1)
+        } else invalid('操作无效')
+        queueChanged(thread)
+        return {}
       }
       commit()
       return {}
@@ -1435,7 +1517,7 @@ async function start({
         configId: config.id,
         pairs: [],
       }
-      requireThat(!jobs.has(t.id) && jobs.size < 3, '已有任务运行中', 409)
+      requireThat(!jobs.has(t.id) && !steering.has(t) && jobs.size < 3, '已有任务运行中', 409)
       const context = b.context !== false && !(retry && last?.context === false)
       // Only an owner-initiated, contextual Codex turn may bind a native thread.
       // Never accept IDs, storage locations or resume instructions from the client.
@@ -1518,7 +1600,13 @@ async function start({
       if (b.queued) {
         const top = t.queue?.[0]
         requireThat(
-          top && top.id === b.queued && top.text === question && (!write || top.write) && top.plan === b.plan,
+          top &&
+            !top.edit &&
+            top.id === b.queued &&
+            top.text === question &&
+            (!write || top.write) &&
+            top.plan === b.plan &&
+            top.context === context,
           '队列已变化',
           409
         )
@@ -1697,6 +1785,9 @@ async function start({
           'steer',
           'add',
           'resume',
+          'move',
+          'begin-edit',
+          'cancel-edit',
           'edit',
           'remove',
         ].includes(body.action)

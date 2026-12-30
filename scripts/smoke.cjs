@@ -214,6 +214,7 @@ async function testUI(){
   git('add','quotes.ts')
   git('-c','user.name=Fixture','-c','user.email=fixture@example.invalid','-c','commit.gpgsign=false','commit','--quiet','-m','Base')
   let current,releaseFirst,releaseQueued,releaseCoding
+  const guided=[]
   const firstCoding=new Promise(resolve=>{releaseCoding=resolve})
   const pausedReply=new Promise(resolve=>{releaseQueued=resolve})
   const firstReply=new Promise(resolve=>{releaseFirst=resolve})
@@ -221,6 +222,7 @@ async function testUI(){
     runner:async(s,engine,input,signal,options)=>{
       current=options
       if(input==='你是谁'||input.endsWith('用户：你是谁')){
+        options.registerSteer(async text=>{guided.push(text)})
         options.progress({partial:'示例\n\n~~~ts\nconst ready = true'})
         await firstReply
       }
@@ -357,16 +359,53 @@ async function testUI(){
     await page.evaluate(()=>{delete navigator.clipboard;delete window.streamCopies})
     assert.equal(await recent.first().locator('span').innerText(),'你是谁')
     assert.equal(await who.getAttribute('aria-current'),'page')
-    await question.fill('排队消息')
+    const rows=page.locator('.queueRow')
+    const order=async expected=>{
+      await page.waitForFunction(values=>JSON.stringify([...document.querySelectorAll('.queueRow .clip')].map(n=>n.textContent))===JSON.stringify(values),expected)
+    }
+    const [one,two,three]=['先检查当前的实现','补充回归测试','保留现有的接口']
+    for(const text of [one,two,three]){
+      await question.fill(text)
+      await question.press('Enter')
+      await rows.getByText(text,{exact:true}).waitFor()
+    }
+    const grip=await rows.last().locator('.queueGrip').boundingBox()
+    const first=await rows.first().boundingBox()
+    await page.mouse.move(grip.x+10,grip.y+12)
+    await page.mouse.down()
+    await page.mouse.move(grip.x+10,first.y+10,{steps:10})
+    await page.mouse.up()
+    await order([three,one,two])
+    await rows.last().hover()
+    await rows.last().getByLabel('上移').click()
+    await order([three,two,one])
+    await question.fill('原有的草稿')
+    await rows.nth(1).getByLabel('编辑排队消息').click()
+    await page.waitForFunction(text=>document.activeElement?.value===text,two)
+    await question.fill('暂不保存')
+    await question.press('Escape')
+    await order([three,two,one])
+    await page.waitForFunction(()=>document.querySelector('.inputPanel textarea').value==='原有的草稿')
+    await rows.nth(1).getByLabel('编辑排队消息').click()
+    await page.waitForFunction(text=>document.activeElement?.value===text,two)
+    await question.fill('补充回归测试')
+    await question.press('Shift+Enter')
+    await question.pressSequentially('test')
+    await shot('queue-editor')
     await question.press('Enter')
-    await shown('排队消息')
-    await click('编辑排队消息')
-    await page.locator('.queue input').fill('已编辑队列')
-    await page.locator('.queue input').press('Enter')
-    await shown('已编辑队列')
+    await order([three,two+'\ntest',one])
+    assert.equal(await question.inputValue(),'原有的草稿')
     await shot('queued')
+    await rows.nth(1).getByRole('button',{name:'引导',exact:true}).click()
+    await order([three,one])
+    assert.deepEqual(guided,[two+'\ntest'])
+    assert.equal(await question.inputValue(),'原有的草稿')
+    await question.fill('')
+    await click('移出队列')
+    await order([one])
     await click('移出队列')
     await page.locator('.queue').waitFor({state:'detached'})
+    console.log('Queue drag, move, main composer edit/cancel, draft restore and live steering OK')
     releaseFirst()
     await shown('回显测试')
     assert.equal(await page.locator('.answerLine .answerBlock').count(),0)
@@ -555,6 +594,11 @@ async function testUI(){
         await page.locator('.exchange').nth(3).waitFor()
         await queueFollowUps(page)
         assert.equal(await page.locator('.queueActions').count(),0)
+        assert.equal(await rows.getByRole('button',{name:'引导'}).count(),0)
+        await rows.last().getByLabel('移到队首').click()
+        await order(['继续','还有呢'])
+        await rows.first().getByLabel('调整排队顺序').press('ArrowDown')
+        await order(['还有呢','继续'])
         await shot('queue-auto')
         releaseQueued()
         await checkFollowUps(page)
@@ -1001,6 +1045,9 @@ async function codexLoopback(exe){
   const home=fs.mkdtempSync(path.join(require('node:os').tmpdir(),'bb-test-codex-'))
   let calls=0
   const observed=[]
+  const steerTest=process.argv.includes('--queue-steer')
+  const instruction='优先检查订单状态'
+  const gate=Promise.withResolvers()
   const server=require('node:http').createServer(async(req,res)=>{
     const chunks=[]
     for await(const chunk of req)chunks.push(chunk)
@@ -1010,16 +1057,20 @@ async function codexLoopback(exe){
     calls++
     const body=JSON.parse(Buffer.concat(chunks))
     const tools=body.tools?.map(t=>t.name)||[]
-    observed.push({tools,output:body.input?.filter(i=>i.type==='function_call_output').at(-1)?.output})
+    observed.push({tools,output:body.input?.filter(i=>i.type==='function_call_output').at(-1)?.output,
+      guided:steerTest&&JSON.stringify(body.input).includes(instruction)})
     res.writeHead(200,{'Content-Type':'text/event-stream'})
     const send=(type,fields)=>res.write('event: '+type+'\ndata: '+JSON.stringify({type,...fields})+'\n\n')
     const text='BullBear Codex reply '+(calls<=3?calls:calls===5?4:5)
-    const tool=calls===4?'list_project_files':calls===6?'read_project_file':null
+    const tool=steerTest?null:calls===4?'list_project_files':calls===6?'read_project_file':null
     const item=tool?{type:'function_call',name:tool,id:'fc_'+calls,call_id:'call_'+calls,
       arguments:JSON.stringify({path:calls===4?'.':'测试 文件.txt'}),status:'completed'}
       :{type:'message',id:'msg_'+calls,role:'assistant',content:[{type:'output_text',text,annotations:[]}],status:'completed'}
     const response={id:'resp_'+calls,model:'fixture',object:'response',status:'in_progress',output:[],created_at:Math.floor(Date.now()/1000)}
     send('response.created',{response})
+    // Codex can replace the in-flight request immediately after turn/steer.
+    if(steerTest)await gate.promise
+    if(res.destroyed)return
     send('response.output_item.added',{output_index:0,item:{...item,status:'in_progress',content:[]}})
     if(!tool)send('response.output_text.delta',{item_id:item.id,content_index:0,output_index:0,delta:text})
     send('response.output_item.done',{output_index:0,item})
@@ -1051,6 +1102,47 @@ async function codexLoopback(exe){
       page.setDefaultTimeout(6000)
       await page.locator('.startChat h1').getByText('codex-test').waitFor()
       await click('开始新会话')
+      if(steerTest){
+        const input=page.getByLabel('输入问题')
+        const rows=page.locator('.queueRow')
+        const state=()=>JSON.parse(fs.readFileSync(path.join(root,'store/workspace.json'),'utf8')).threads[0]
+        try{
+          await input.fill('梳理交易流程')
+          await click('发送')
+          await page.locator('.liveStatus').waitFor()
+          for(let i=0;i<120&&!calls;i++)await page.waitForTimeout(100)
+          assert.equal(calls,1)
+          for(const text of ['旧的排队问题',instruction]){
+            await input.fill(text)
+            await input.press('Enter')
+            await rows.getByText(text,{exact:true}).waitFor()
+          }
+          await rows.first().getByLabel('编辑排队消息').click()
+          await page.waitForFunction(()=>document.activeElement?.value==='旧的排队问题')
+          await input.fill('保存新的排队问题')
+          await rows.last().getByRole('button',{name:'引导',exact:true}).click()
+          await page.locator('.personalQuestion small').filter({hasText:instruction}).waitFor()
+          assert.equal(await input.inputValue(),'保存新的排队问题')
+          await ui(page).shot('windows-queue-edit')
+          gate.resolve()
+          await page.locator('.responseTools').waitFor({timeout:18000})
+          assert.equal(state().pairs.length,1)
+          assert.deepEqual(state().pairs[0].steers,[instruction])
+          assert.equal(state().queue[0].text,'旧的排队问题')
+          assert.ok(observed.some(turn=>turn.guided),'Codex did not forward the steering instruction')
+          await input.press('Enter')
+          await page.locator('.responseTools').nth(1).waitFor({timeout:18000})
+          assert.deepEqual(state().pairs.map(p=>p.q),['梳理交易流程','保存新的排队问题'])
+          assert.equal(state().queue.length,0)
+          await ui(page).shot('windows-queue-result')
+          console.log('Real Codex turn/steer reached the loopback model. Edited head waited and ran once.')
+          return
+        }catch(e){
+          await ui(page).shot('windows-queue-error')
+          console.log('Loopback requests',calls,'guided',observed.map(x=>x.guided))
+          throw e
+        }finally{gate.resolve()}
+      }
       for(const [i,q] of ['你是谁','再说两句','单轮消息','查看项目','读取测试文件'].entries()){
         if(i===1){
           await app.close()

@@ -6,7 +6,7 @@ import { ArrowRightLeft } from 'lucide-react'
 import { DevPanel, ReviewTurn } from './develop'
 import { Panel } from './panels'
 import { TerminalSquare, FileDiff } from 'lucide-react'
-import { Queue, BranchActions, ImportHistory, Mentions, Outline, useDraft } from './sessions'
+import { Queue, BranchActions, ImportHistory, Mentions, Outline, useDraft, useQueueDraft } from './sessions'
 import { ArchiveRestore, ListPlus, CornerDownLeft } from 'lucide-react'
 import { CopyButton, ModelAnswer } from './answer'
 import {
@@ -164,7 +164,7 @@ function Exchange({
           {p.q}
           {!!p.imageCount && <small>图片 × {p.imageCount}</small>}
           {p.steers?.map((s, i) => (
-            <small key={i}>追加 · {s}</small>
+            <small key={i}>引导 · {s}</small>
           ))}
           <time>{when(p.at)}</time>
         </div>
@@ -450,7 +450,11 @@ export function PrivateChat({
   const effortLabel = levels[mode === 'default' ? (inherited ?? 'default') : mode]
   const [context, setContext] = useState(last?.context !== false)
   const [menu, setMenu] = useState('')
-  const { text, setText, clear } = useDraft(data, thread, project?.id, pendingDrafts, initial?.text)
+  const composerDraft = useDraft(data, thread, project?.id, pendingDrafts, initial?.text)
+  const editing = thread?.queue?.find((item) => item.edit)
+  const queueDraft = useQueueDraft(editing)
+  const { text, setText } = editing ? queueDraft : composerDraft
+  const { clear } = composerDraft
   const [images, setImages] = useState<string[]>([])
   const [transfer, moveTo] = useState<number>()
   const [reviewing, review] = useState<number>(),
@@ -465,7 +469,12 @@ export function PrivateChat({
   }
   const [importing, setImporting] = useState(false)
   // Keep the unsent draft and model when changing folders, never history or edit permission.
-  useImperativeHandle(draft, () => ({ engine, text, choice, effort: mode }), [engine, text, choice, mode])
+  useImperativeHandle(draft, () => ({ engine, text: composerDraft.text, choice, effort: mode }), [
+    engine,
+    composerDraft.text,
+    choice,
+    mode,
+  ])
   const [sending, setSending] = useState(false)
   const [notice, setNotice] = useState('')
   const scroll = useRef<HTMLDivElement>(null),
@@ -477,6 +486,7 @@ export function PrivateChat({
   const found = engines.some((e) => e.name === engine && e.found)
   const job = thread ? data.activity[thread.id] : undefined
   const approval = job?.approval
+  const canSteer = busy && !!job?.canSteer && !approval
   const toggle = (name: string) => setMenu(menu === name ? '' : name)
   useEffect(() => {
     if (!menu) return
@@ -511,13 +521,45 @@ export function PrivateChat({
   useEffect(() => {
     if (window.matchMedia('(min-width: 760px)').matches) box.current?.focus()
   }, [engine, thread?.id])
+  useEffect(() => {
+    if (!editing) return
+    setMenu('')
+    setNotice('')
+    const el = box.current
+    el?.focus()
+    el?.setSelectionRange(el.value.length, el.value.length)
+  }, [editing?.edit?.id])
+  const finishEdit = async (cancel = false) => {
+    if (!editing?.edit || !thread || sending || (!cancel && !text.trim())) return
+    setSending(true)
+    try {
+      await perform('queue', {
+        id: thread.id,
+        item: editing.id,
+        editId: editing.edit.id,
+        action: cancel ? 'cancel-edit' : 'edit',
+        text: cancel ? undefined : text,
+      })
+      box.current?.focus()
+    } finally {
+      setSending(false)
+    }
+  }
   const queue = async (steer = false) => {
-    if (!thread || !text.trim() || sending) return
+    if (!thread || !text.trim() || sending || editing) return
     if (images.length) return setNotice('图片请在当前任务结束后发送')
     setSending(true)
     try {
       if (
-        await perform('queue', { id: thread.id, action: steer ? 'steer' : 'add', text, context, write, plan })
+        await perform('queue', {
+          id: thread.id,
+          action: steer ? 'steer' : 'add',
+          text,
+          context,
+          write,
+          plan,
+          previousAt: steer ? last?.at : undefined,
+        })
       )
         clear()
     } finally {
@@ -525,6 +567,7 @@ export function PrivateChat({
     }
   }
   const attach = async (f: File) => {
+    if (editing) return setNotice('排队消息只支持文字')
     if (/^image\/(png|jpeg|webp)$/.test(f.type)) {
       if (f.size > 2800000 || images.length >= 4) return setNotice('最多 4 张图片，单张不超过 2.8 MB')
       const reader = new FileReader()
@@ -573,7 +616,15 @@ export function PrivateChat({
     setSending(false)
   }
   const send = async (retry = false, decision?: EditDecision) => {
-    if (!host || busy || !found || !choice.configId || sending || (!retry && !text.trim() && !images.length))
+    if (
+      !host ||
+      busy ||
+      editing ||
+      !found ||
+      !choice.configId ||
+      sending ||
+      (!retry && !text.trim() && !images.length)
+    )
       return
     if (retry && last?.imageCount) {
       setText(last.q)
@@ -739,7 +790,7 @@ export function PrivateChat({
                   engine={engine}
                   last={p === last}
                   job={job}
-                  canRetry={host && found && !sending}
+                  canRetry={host && found && !sending && !editing}
                   retry={() => send(true)}
                   actions={
                     host ? (
@@ -850,7 +901,7 @@ export function PrivateChat({
                 {notice}
               </button>
             )}
-            {thread && <Queue {...{ thread, perform, busy, sending, granted, canWrite, resume }} />}
+            {thread && <Queue {...{ thread, perform, busy, sending, granted, canWrite, canSteer, resume }} />}
             {project && (
               <Mentions
                 text={text}
@@ -861,7 +912,7 @@ export function PrivateChat({
                 }}
               />
             )}
-            {images.length > 0 && (
+            {!editing && images.length > 0 && (
               <div className="imageStrip">
                 {images.map((img, i) => (
                   <button
@@ -876,7 +927,7 @@ export function PrivateChat({
               </div>
             )}
             <div
-              className="inputPanel"
+              className={editing ? 'inputPanel queueEditing' : 'inputPanel'}
               onDragOver={(e) => e.preventDefault()}
               onDrop={(e) => {
                 e.preventDefault()
@@ -897,24 +948,64 @@ export function PrivateChat({
                 maxLength={4000}
                 value={text}
                 placeholder={
-                  found
-                    ? project
-                      ? write
-                        ? '让 ' + engine + ' 修改代码…'
-                        : '询问 ' + engine + ' 项目中的问题…'
-                      : '发消息给 ' + engine + '…'
-                    : '未检测到 ' + engine + '，请检查本机安装'
+                  editing
+                    ? '修改排队消息…'
+                    : found
+                      ? project
+                        ? write
+                          ? '让 ' + engine + ' 修改代码…'
+                          : '询问 ' + engine + ' 项目中的问题…'
+                        : '发消息给 ' + engine + '…'
+                      : '未检测到 ' + engine + '，请检查本机安装'
                 }
                 onChange={(e) => setText(e.target.value)}
                 onKeyDown={(e) => {
-                  if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing && e.keyCode !== 229) {
+                  if (e.nativeEvent.isComposing || e.keyCode === 229) return
+                  if (editing && e.key === 'Escape') {
                     e.preventDefault()
-                    if (busy) void queue(e.ctrlKey && !!job?.canSteer)
+                    void finishEdit(true)
+                  } else if (e.key === 'Enter' && !e.shiftKey) {
+                    e.preventDefault()
+                    if (editing) void finishEdit()
+                    else if (busy) void queue(e.ctrlKey && canSteer)
                     else void send()
                   }
                 }}
               />
-              <div className="inputActions">
+              {editing && (
+                <div className="inputActions editQueueActions">
+                  <span>编辑队列第 {(thread?.queue?.indexOf(editing) ?? 0) + 1} 条</span>
+                  <div className="expand" />
+                  <button
+                    className="text"
+                    disabled={sending}
+                    title="取消编辑 (Esc)"
+                    onClick={() => finishEdit(true)}
+                  >
+                    取消
+                  </button>
+                  <button
+                    className="goButton"
+                    aria-label="保存排队消息"
+                    title="保存到原位置 (Enter)"
+                    disabled={sending || !text.trim()}
+                    onClick={() => finishEdit()}
+                  >
+                    <Check />
+                  </button>
+                  {busy && thread && (
+                    <button
+                      className="goButton stopButton"
+                      aria-label="停止"
+                      title="停止"
+                      onClick={() => perform('stop', { id: thread.id })}
+                    >
+                      <Square fill="currentColor" />
+                    </button>
+                  )}
+                </div>
+              )}
+              <div className="inputActions" hidden={!!editing}>
                 <div className="popupBase">
                   <button
                     className="icon attach"
@@ -1075,10 +1166,10 @@ export function PrivateChat({
                 )}
                 {busy && text.trim() && (
                   <>
-                    {job?.canSteer && (
-                      <button className="text" title="Ctrl+Enter" onClick={() => queue(true)}>
+                    {canSteer && (
+                      <button className="text" title="引导当前轮次 (Ctrl+Enter)" onClick={() => queue(true)}>
                         <CornerDownLeft />
-                        追加
+                        引导
                       </button>
                     )}
                     <button className="text" title="Enter" onClick={() => queue()}>
@@ -1109,7 +1200,7 @@ export function PrivateChat({
                 )}
               </div>
             </div>
-            <div className="footnote">
+            <div className="footnote" inert={!!editing}>
               {data.canBrowse ? (
                 <div className="folderControl">
                   <button

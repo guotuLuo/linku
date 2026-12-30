@@ -369,7 +369,7 @@ function projectTurn(
                   clearTimeout(timeout)
                   steering.delete(rid)
                   if (ok) resolve()
-                  else reject(Error('追加未确认，请检查本轮进度后再操作'))
+                  else reject(Error('引导未确认，请检查本轮进度后再操作'))
                 })
                 call(rid, 'turn/steer', {
                   threadId,
