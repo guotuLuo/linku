@@ -88,6 +88,9 @@ async function checkStartLayout(page){
       return {
         centered:Math.abs((heading.top+panel.bottom)/2-innerHeight/2)<60,
         aligned:Math.abs(heading.left-panel.left)<5,
+        compact:panel.width<=720 && panel.height<=100 && heading.height<=36 &&
+          buttons.every(b=>b.height<=33) && buttons[0].top-heading.bottom<=16 &&
+          panel.top-buttons.at(-1).bottom<=18,
         fit:home.scrollWidth<=home.clientWidth+1 && actions.height<=40 &&
           buttons.every(b=>b.bottom<panel.top&&b.left>=panel.left&&b.right<=panel.right),
         plain:!home.querySelector('.welcomePattern')&&image.backgroundImage==='none'&&
@@ -95,16 +98,22 @@ async function checkStartLayout(page){
           getComputedStyle(home).backgroundImage==='none'
       }
     })
-    assert.deepEqual(layout,{centered:true,aligned:true,fit:true,plain:true},'New chat at '+width)
+    assert.deepEqual(layout,{centered:true,aligned:true,compact:true,fit:true,plain:true},'New chat at '+width)
   }
   await page.setViewportSize(original)
+  const input=page.getByLabel('输入问题')
+  const initial=await input.boundingBox()
+  await input.fill('第一行\n第二行\n第三行')
+  assert.ok((await input.boundingBox()).height>initial.height)
+  await input.fill('')
+  assert.equal((await input.boundingBox()).height,initial.height)
   assert.ok(await page.locator('.account').evaluate(b=>{
     const bounds=selector=>b.querySelector(selector).getBoundingClientRect()
     const person=bounds('.person'),name=bounds('strong'),theme=bounds('[aria-label="切换外观"]'),settings=bounds('[aria-label="设置"]')
     return person.right<=name.left&&name.right<=theme.left&&theme.right<=settings.left&&
       theme.top===settings.top&&Math.abs(person.top-theme.top)<2
   }))
-  console.log('Plain background, composer from 320 to 1560 px and original account layout OK')
+  console.log('Compact start layout 320 to 1560 px, multiline growth, plain background and account layout OK')
 }
 async function checkThreadRows(rows){
   assert.ok(await rows.evaluateAll(items=>items.length>0&&items.every(row=>{
@@ -2033,6 +2042,9 @@ async function testDesktop(target,loopback=false,repository=path.join(root,'demo
       await page.locator('.startChat h1').getByText(target?'demo-repository':'聊点什么').waitFor()
       await capture('windows')
       if(target){
+        const panel=await page.locator('.newChatHome .inputPanel').boundingBox()
+        assert.ok(panel.width<=720&&panel.height<=100,JSON.stringify(panel))
+        console.log('Windows project composer',panel.width,panel.height)
         if(process.argv.includes('--frame'))await verifyCaption(app,page)
         const tasks=page.locator('.projectTree .thread')
         assert.equal(await tasks.count(),8)
@@ -2620,6 +2632,7 @@ async function permissionUI(){
     await shown('实现功能')
     if(await page.locator('.projectFiles').count())await click('关闭项目文件')
     await label('每次询问')
+    await checkStartLayout(page)
     await question.fill('保留这个草稿')
     await click('发送')
     await click('取消')

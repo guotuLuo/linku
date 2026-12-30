@@ -195,13 +195,14 @@
   color: var(--blue);
 }
 
-/* The start view and active chat share the same composer and width. */
+/* Keep the title and empty composer aligned without narrowing an active conversation. */
 .newChatHome {
   justify-content: safe center;
 }
-.newChatHome > .talkWidth {
+.chatColumn.newChatHome > .talkWidth {
   position: relative;
-  padding-inline: clamp(18px, 4.2vw, 52px);
+  width: min(100%, 768px);
+  padding-inline: 24px;
 }
 .newChatHome .inputDock {
   padding-top: 0;
@@ -227,14 +228,35 @@
   container-type: inline-size;
 }
 .newChatHome .inputPanel {
+  padding: 10px 10px 9px;
+  border-radius: 16px;
   border-color: light-dark(#dbe2ee, #27333e);
 }
 .newChatHome .inputPanel:focus-within {
   border-color: light-dark(#adbbd9, #36525c);
 }
 .newChatHome .inputPanel textarea {
-  font-size: 16px;
-  padding-inline: 6px;
+  min-height: 41px;
+  font-size: 14px;
+  padding-inline: 5px;
+}
+.newChatHome .inputActions .goButton {
+  width: 32px;
+  height: 32px;
+}
+.newChatHome .goButton svg {
+  width: 17px;
+  height: 17px;
+}
+.newChatHome .inputActions .icon.attach svg {
+  width: 18px;
+  height: 18px;
+}
+.newChatHome .footnote {
+  height: 40px;
+}
+.newChatHome .taskMode {
+  padding: 1px;
 }
 .inputActions .icon.attach {
   width: 32px;
@@ -331,11 +353,10 @@
 
 @container (max-width: 575px) {
   .startChat h1 {
-    font-size: 23px;
+    font-size: 20px;
   }
   .quickPrompts {
     gap: 6px;
-    margin-top: 16px;
   }
   .quickPrompts button {
     padding: 5px 8px;
@@ -348,6 +369,10 @@
   }
   .inputActions {
     flex-wrap: wrap;
+  }
+  /* On the start screen let the model name shrink before wrapping the send button. */
+  .newChatHome .inputActions {
+    flex-wrap: nowrap;
   }
   .inputActions .enginePick,
   .inputActions .effort {
@@ -389,10 +414,10 @@
   }
 }
 @media (max-width: 720px) {
-  .introSpace {
-    padding-bottom: 16px;
+  .newChatHome .inputPanel textarea {
+    font-size: 16px;
   }
-  .newChatHome > .talkWidth {
+  .chatColumn.newChatHome > .talkWidth {
     padding-inline: 14px;
   }
   .toolbar h1 {
@@ -429,7 +454,8 @@
   .introSpace {
     padding-bottom: 12px;
   }
-  .footnote {
+  .footnote,
+  .newChatHome .footnote {
     height: 34px;
   }
 }
