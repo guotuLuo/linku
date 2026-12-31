@@ -20,6 +20,7 @@ final class PhoneUI: XCTestCase {
         app.launch()
         func tap(_ element: XCUIElement, line: UInt = #line) {
             XCTAssertTrue(element.waitForExistence(timeout: 18), "Missing control at line \(line)", line: line)
+            XCTAssertTrue(element.wait(for: \.isEnabled, toEqual: true, timeout: 24), "Control disabled at line \(line)", line: line)
             element.tap()
         }
         tap(app.buttons["输入配对码"])
@@ -38,10 +39,22 @@ final class PhoneUI: XCTestCase {
         try await Task.sleep(for: .milliseconds(700))
         _ = try await fixture("conversation")
         _ = try await fixture("dark")
-        try await Task.sleep(for: .milliseconds(800))
+        try await Task.sleep(for: .seconds(2))
         _ = try await fixture("night")
         _ = try await fixture("light")
-        tap(app.buttons["model-picker"])
+        // Simulate a relay restart with an open conversation. Check that
+        // commands stay unavailable until a fresh sync, without re-pairing.
+        let picker = app.buttons["model-picker"]
+        XCTAssertTrue(picker.wait(for: \.isEnabled, toEqual: true, timeout: 45), "Offline before controlled outage")
+        let paused = try await fixture("pause-relay")
+        XCTAssertEqual(paused, "offline")
+        XCTAssertTrue(picker.wait(for: \.isEnabled, toEqual: false, timeout: 45), "Model changes still enabled offline")
+        XCTAssertTrue(app.buttons["复制代码"].firstMatch.exists, "Conversation lost while offline")
+        let restarted = try await fixture("resume-relay")
+        XCTAssertEqual(restarted, "started")
+        XCTAssertTrue(picker.wait(for: \.isEnabled, toEqual: true, timeout: 50), "Phone did not reconnect")
+        XCTAssertTrue(app.buttons["复制代码"].firstMatch.exists, "Lost conversation after relay restart")
+        tap(picker)
         tap(app.buttons["retry-catalog"])
         tap(app.buttons["model-codex-pro"])
         XCTAssertTrue(app.staticTexts["快速模式"].firstMatch.waitForExistence(timeout: 8))

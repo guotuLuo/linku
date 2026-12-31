@@ -6,7 +6,8 @@ const fs = require('node:fs')
 const os = require('node:os')
 const path = require('node:path')
 const { createHash } = require('node:crypto')
-const { spawn, execFileSync } = require('node:child_process')
+const { spawn, execFile, execFileSync } = require('node:child_process')
+const run = require('node:util').promisify(execFile)
 const http = require('node:http')
 const simulator = process.argv[2] === '--simulator'
 
@@ -14,11 +15,13 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 async function verify() {
   const { startRelay } = await import('../relay/server.mjs')
   const token = newPhoneKey()
-  const relay = await startRelay({
+  const relayConfig = {
     digest: createHash('sha256').update(token).digest('hex'),
     origin: 'https://relay.invalid',
-  })
-  const origin = 'http://127.0.0.1:' + relay.port
+  }
+  let relay = await startRelay(relayConfig)
+  const port = relay.port
+  const origin = 'http://127.0.0.1:' + port
   const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'linku-ios-')))
   const project = path.join(dir, '测试项目')
   fs.mkdirSync(project)
@@ -156,7 +159,8 @@ async function verify() {
         'export',
       ])
       let delivered = false
-      fixture = http.createServer((req, res) => {
+      let outage = 'pending'
+      async function serveTest(req, res) {
         res.setHeader('cache-control', 'no-store')
         if (req.method === 'GET' && req.url === '/invitation' && !delivered) {
           delivered = true
@@ -169,9 +173,30 @@ async function verify() {
           return
         }
         const name = req.url.slice(1)
+        // A real loopback outage freezes the composer but must not clear this
+        // conversation, grant more access or replay a request on reconnection.
+        if (req.method === 'GET' && !captures.has('conversation')) {
+          if (name === 'pause-relay' && outage === 'pending') {
+            outage = 'pausing'
+            await relay.close()
+            relay = undefined
+            outage = 'paused'
+            res.end('offline')
+            return
+          }
+          if (name === 'resume-relay' && outage === 'paused') {
+            outage = 'resuming'
+            relay = await startRelay({ ...relayConfig, port })
+            outage = 'restored'
+            res.end('started')
+            return
+          }
+        }
         if (req.method === 'GET' && (name === 'dark' || name === 'light')) {
           console.log('Testing', name, 'appearance')
-          execFileSync('xcrun', ['simctl', 'ui', PHONE, 'appearance', name])
+          // UI and screenshot commands can take several seconds on busy runners.
+          // Keep the relay event loop available while the simulator is working.
+          await run('xcrun', ['simctl', 'ui', PHONE, 'appearance', name])
           res.end('ok')
           return
         }
@@ -181,7 +206,7 @@ async function verify() {
         // capture is isolated from the pairing flow and no user data is used.
         if (req.method === 'GET' && name === 'picker-ready' && !captures.has('preview')) {
           const file = path.join(RUNNER_TEMP, 'export.png')
-          execFileSync('xcrun', ['simctl', 'io', PHONE, 'screenshot', file], { stdio: 'ignore' })
+          await run('xcrun', ['simctl', 'io', PHONE, 'screenshot', file])
           require('sharp')(file)
             .resize(200, 430, { fit: 'fill' })
             .extract({ top: 40, left: 155, width: 41, height: 29 })
@@ -198,12 +223,19 @@ async function verify() {
           return
         }
         if (req.method === 'GET' && captures.delete(name)) {
-          execFileSync('xcrun', ['simctl', 'io', PHONE, 'screenshot', path.join(RUNNER_TEMP, name + '.png')])
+          await run('xcrun', ['simctl', 'io', PHONE, 'screenshot', path.join(RUNNER_TEMP, name + '.png')])
+          console.log('Captured', name)
           res.end('ok')
           return
         }
         res.writeHead(404)
         res.end()
+      }
+      fixture = http.createServer((req, res) => {
+        serveTest(req, res).catch(() => {
+          res.writeHead(500)
+          res.end('Simulator fixture failed')
+        })
       })
       await new Promise((resolve, reject) => fixture.once('error', reject).listen(19772, '127.0.0.1', resolve))
       const test = spawn(
@@ -277,6 +309,7 @@ async function verify() {
       }
       assert.equal(exit, 0)
       assert.equal(captures.size, 0)
+      assert.equal(outage, 'restored')
       assert.deepEqual(executions, [false])
       assert.equal((await own('state')).devices.length, 0)
       console.log('iPhone Simulator UI passed')
@@ -320,7 +353,7 @@ async function verify() {
     fixture?.close()
     fixture?.closeAllConnections()
     host?.close()
-    await relay.close()
+    await relay?.close()
     await fs.promises.rm(dir, { recursive: true, force: true, maxRetries: 4 })
   }
 }
