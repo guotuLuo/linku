@@ -779,6 +779,15 @@ test('0.8 grants belong to one phone, bind approvals once and deny elevated cont
   await assert.rejects(phone('remote-action', approve), /403/)
   await assert.rejects(phone('push-subscribe', { subscription: { endpoint: 'http://127.0.0.1' } }), /422/)
   assert.equal((await phone('push-key')).key.length, 87)
+  // No network calls: register a synthetic subscription only while no job runs.
+  const push = {
+    endpoint: 'https://web.push.apple.com/test-only',
+    keys: { p256dh: 'A'.repeat(87), auth: 'B'.repeat(22) },
+  }
+  await phone('push-subscribe', { subscription: push })
+  assert.ok(!JSON.stringify(await second('state')).includes(push.endpoint))
+  await second('push-subscribe', { subscription: push })
+  await second('push-subscribe', { subscription: null })
   await own('revoke', { id: device })
   await assert.rejects(phone('state'), /401/)
 })
@@ -1495,6 +1504,107 @@ test('DSH uses host-bound sessions in projects and chat, skipping one-off turns'
   await assert.rejects(mobile('link-native', { id, sessionId: stored.id }), /403/)
   await assert.rejects(own('link-native', { id, sessionId: 'spoof' }), /409/)
 })
+test('link-native confirms the original Codex ID without replay, including after a failed attempt', async (t) => {
+  const project = fs.realpathSync.native(tmp(t))
+  const original = { id: 'local-session', scope: 'isolated', storage: 'local' }
+  const inputs = []
+  let attempts = 0
+  const { own, restart } = await fixture(
+    t,
+    async (_, engine, input, signal, options) => {
+      if (options.session?.linkOnly) {
+        assert.equal(input, '')
+        assert.equal(options.write, false)
+        assert.equal(options.project.dir, project)
+        assert.equal(options.session.existing.id, original.id)
+        options.session.bind({
+          ...original,
+          id: ++attempts === 1 ? 'different-session' : original.id,
+          storage: 'native',
+          projectId: 'native-project',
+        })
+        return ''
+      }
+      inputs.push(input)
+      options.session.bind(original)
+      return 'done'
+    },
+    { chooseDirectory: async () => project }
+  )
+  const { id: projectId } = await own('add-project')
+  const { id } = await own('private', { ...plain, projectId })
+  await until(async () => (await getThread(own, id)).pairs[0].status === 'done')
+  const before = await getThread(own, id)
+  const link = () => own('link-native', { id, sessionId: original.id })
+  await assert.rejects(link(), /409/)
+  assert.deepEqual((await getThread(own, id)).codexSession, original)
+  await link()
+  await restart()
+  const after = await getThread(own, id)
+  assert.equal(after.codexSession.projectId, 'native-project')
+  assert.equal(after.codexSession.id, original.id)
+  assert.deepEqual(after.pairs, before.pairs)
+  await assert.rejects(link(), /409/)
+  assert.equal(attempts, 2)
+  assert.deepEqual(inputs, [plain.question])
+})
+
+test('diagnostics, subscription refresh and removing a linked profile are local and keep its files', async (t) => {
+  const home = tmp(t)
+  const configFile = path.join(home, 'config.toml')
+  fs.writeFileSync(configFile, 'model="demo"')
+  const queries = []
+  const makeCatalog = (_, accounts) => ({
+    clear() {},
+    async list(engine) {
+      if (engine !== 'Codex') return []
+      return [
+        { id: 'default', label: 'Default', base: 'demo', models: [{ id: 'demo' }], native: false },
+        ...accounts.map((a) => ({ id: a.id, label: a.name, base: '', native: true, models: [] })),
+      ]
+    },
+    async refresh(id) {
+      queries.push(id)
+      return {
+        id,
+        base: 'shown',
+        label: 'Linked',
+        plan: 'Example',
+        limits: [{ used: 25 }],
+        models: [{ id: 'shown' }],
+      }
+    },
+  })
+  const { own, pair, restart } = await fixture(t, undefined, {
+    installed: { Codex: { exe: process.execPath }, DSH: null, OpenCode: null },
+    chooseDirectory: async () => home,
+    makeCatalog,
+  })
+  const { id } = await own('add-account', { name: 'Linked' })
+  assert.equal((await own('add-account', { name: 'Duplicate' })).id, id)
+  const other = await pair('mobile', 'phone')
+  for (const route of ['diagnose', 'remove-account', 'subscription']) {
+    await assert.rejects(other(route, { id, configId: id }), /403/)
+  }
+  const info = await own('diagnose')
+  const codex = info.find((item) => item.name === 'Codex')
+  assert.equal(codex.version, process.versions.node)
+  assert.equal(codex.profiles, 2)
+  assert.equal(codex.models, 1)
+  assert.ok(info.filter((item) => item.name !== 'Codex').every((item) => item.version === '未安装'))
+  assert.deepEqual(queries, [])
+  await assert.rejects(own('subscription', { configId: 'default' }), /422/)
+  const refreshed = await own('subscription', { configId: id })
+  assert.equal(refreshed.plan, 'Example')
+  assert.equal(refreshed.limits[0].used, 25)
+  await own('remove-account', { id })
+  await restart()
+  assert.deepEqual((await own('state')).accounts, [])
+  await assert.rejects(own('subscription', { configId: id }), /422/)
+  assert.deepEqual(queries, [id])
+  assert.equal(fs.readFileSync(configFile, 'utf8'), 'model="demo"')
+})
+
 test('linking a Codex record keeps the original, rejects a different project and never overwrites native history', (t) => {
   const { copyRollout } = require('../build/host/native-project.js')
   const store = tmp(t),
