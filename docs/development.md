@@ -91,7 +91,7 @@ macOS 从 Finder 启动时只有精简的 `PATH`。`host/agents.ts` 的 `macPath
 
 ## 维护发布说明
 
-1. 同步 `package.json`、锁文件和相关说明。在[版本记录](../CHANGELOG.md)最上方沿用现有二级标题格式，写一段读者能直接验证的变化。需要注意的兼容性或升级限制写在该版本正文里。仓库首页的下载链接跟随 GitHub 最新发布。
+1. 同步 `package.json`、锁文件和相关说明。在[版本记录](../CHANGELOG.md)最上方沿用现有二级标题格式，写一段读者能直接验证的变化。需要注意的兼容性或升级限制写在该版本正文里。
 2. 测试、打包并验证升级后历史。给通过验证的提交打 `vX.Y.Z` 标签。Windows 压缩包命名为 `linku-X.Y.Z-win-x64.zip`，macOS Apple Silicon 压缩包命名为 `linku-X.Y.Z-mac-arm64.zip`。
 3. 在仓库根目录执行下面的命令。脚本从版本记录读取标题、正文和上一个版本，计算本地 ZIP 的 SHA-256，输出 GitHub Release 的 `name` 和 `body`。它只在本机生成文案，不上传文件。第二个参数省略时只生成 Windows 段落。
 
@@ -103,3 +103,4 @@ macOS 从 Finder 启动时只有精简的 `PATH`。`host/agents.ts` 的 `macPath
    ```
 
 4. 发布时使用生成的标题、正文和同一个 ZIP，再核对远端标签、附件大小、摘要和下载链接。旧版保留用于回退。
+5. [首页](../README.md)的三个下载按钮分别指向该平台最近发布的 ZIP。只更新本次提供了附件的平台，同步 README 中的链接、替代文字和 [按钮图](assets/)里的版本号。逐个打开链接，核对下载的文件名。
