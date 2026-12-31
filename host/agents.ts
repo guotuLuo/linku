@@ -70,7 +70,7 @@ function invocation(
   name: Engine,
   out: string,
   effort: Effort = 'default',
-  { config = {}, project, write = false, patch, dshSession, openSession, images }: RunOptions = {}
+  { config = {}, project, recentDir, write = false, patch, dshSession, openSession, images }: RunOptions = {}
 ) {
   const { model, provider, profile } = config
   switch (name) {
@@ -107,7 +107,7 @@ function invocation(
         'run',
         '--pure',
         '--agent',
-        project && write ? 'build' : 'plan',
+        (project || recentDir) && write ? 'build' : 'plan',
         ...(openSession?.existing ? ['--session', openSession.existing.id] : []),
         '--format',
         'json',
@@ -121,7 +121,8 @@ function invocation(
         'headless',
         ...patches,
         '--permission-mode',
-        project && write ? 'workspace-write' : 'read-only',
+        (project || recentDir) && write ? 'workspace-write' : 'read-only',
+        ...(recentDir && write ? ['--add-dir', recentDir] : []),
         ...(dshSession?.existing ? ['--session-id', dshSession.existing.id] : []),
         '--json',
         '-',
@@ -153,6 +154,7 @@ function run(
     effort = 'default',
     config = {},
     project,
+    recentDir: target,
     write = false,
     approve,
     askUser,
@@ -165,6 +167,7 @@ function run(
   }: RunOptions = {}
 ): Promise<string> {
   if (!spec) return Promise.reject(Error(name + ' 未安装或路径未配置'))
+  const recentDir = !project && write ? target : undefined
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bullbear-'))
   const output = path.join(dir, 'reply.txt')
   const cleanup = () => fs.promises.rm(dir, { recursive: true, force: true, maxRetries: 3 }).catch(() => {})
@@ -201,10 +204,11 @@ function run(
       reject(e instanceof Error && !('code' in e) ? e : Error('无法创建 Codex 临时工作区'))
       return
     }
-    if (codex && (project || runtime || session || images?.length)) {
+    if (codex && (project || recentDir || runtime || session || images?.length)) {
       progress({ phase: 'starting', network: network.name })
       projectTurn(spec, input, signal, {
-        project: project || { id: '', name: '', dir: chatDir },
+        project: project || { id: '', name: '', dir: recentDir || chatDir },
+        recentDir,
         chatOnly: !project,
         runtime,
         session,
@@ -223,13 +227,20 @@ function run(
         .finally(cleanup)
       return
     }
-    if (name === 'OpenCode')
+    if (name === 'OpenCode') {
+      // Keep the original session cwd. OpenCode checks external directories against absolute globs.
+      const folder = recentDir?.replaceAll('\\', '/')
+      if (folder && /[*?]/.test(folder)) {
+        cleanup()
+        reject(Error('OpenCode 不支持该目录名，请更换文件夹。'))
+        return
+      }
       env.OPENCODE_CONFIG_CONTENT = JSON.stringify({
         permission: {
           '*': 'deny',
-          ...(project ? { read: 'allow', glob: 'allow', grep: 'allow', list: 'allow' } : {}),
-          ...(project && write ? { edit: 'allow' } : {}),
-          external_directory: 'deny',
+          ...(project || recentDir ? { read: 'allow', glob: 'allow', grep: 'allow', list: 'allow' } : {}),
+          ...((project || recentDir) && write ? { edit: 'allow' } : {}),
+          external_directory: folder ? { '*': 'deny', [folder]: 'allow', [folder + '/**']: 'allow' } : 'deny',
           bash: 'deny',
           task: 'deny',
         },
@@ -238,6 +249,7 @@ function run(
           : {}),
         share: 'disabled',
       })
+    }
     let patch
     let persistence: ReturnType<typeof dshRuntime>['persistence']
     let cwd = dir
@@ -262,13 +274,21 @@ function run(
         const runtime = dshRuntime(dir, {
           config,
           imageTurn,
-          disablePowerShell,
+          recentDir,
+          disablePowerShell: disablePowerShell || !!recentDir,
           session: dshSession,
           projectDir: project?.dir || (dshSession?.chatOnly ? cwd : undefined),
         })
         persistence = runtime.persistence
         env.DSH_HOME = runtime.home
-        if (imageTurn) env.DSH_PERMISSION_MODE = project && write ? 'workspace-write' : 'read-only'
+        if (recentDir) {
+          // DSH grants its OS temp directory alongside workspace-write. Give this turn its own.
+          const temp = path.join(dir, 'scratch')
+          fs.mkdirSync(temp, { mode: 0o700 })
+          env.TEMP = env.TMP = env.TMPDIR = temp
+        }
+        if (imageTurn)
+          env.DSH_PERMISSION_MODE = (project || recentDir) && write ? 'workspace-write' : 'read-only'
         patch = runtime.patches
         if (!dshSession?.chatOnly) {
           cwd = path.join(dir, 'work')
@@ -299,6 +319,7 @@ function run(
           ...invocation(name, output, effort, {
             config,
             project,
+            recentDir,
             write,
             patch,
             dshSession,

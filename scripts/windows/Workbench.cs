@@ -65,6 +65,7 @@ internal sealed partial class Workbench : Form
         if (node == null) info.EnvironmentVariables["ELECTRON_RUN_AS_NODE"] = "1";
         else info.EnvironmentVariables.Remove("ELECTRON_RUN_AS_NODE");
         info.EnvironmentVariables["BULLBEAR_DATA"] = profile;
+        info.EnvironmentVariables["BULLBEAR_DESKTOP"] = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
         info.EnvironmentVariables["TMP"] = info.EnvironmentVariables["TEMP"] = temp;
         host = Process.Start(info);
         reader = host.StandardOutput;

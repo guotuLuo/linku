@@ -61,6 +61,7 @@ import {
   type Turn,
   type Thread,
   type Pending,
+  type Payload,
   type Perform,
   type Snapshot,
   type ModelChoice,
@@ -530,6 +531,14 @@ export function PrivateChat({
   const [effort, setEffort] = useState<Effort>(last?.effort || initial?.effort || saved?.effort || 'default')
   // The mode is a local preference. Only a live grant from the host allows a follow-up edit.
   const canWrite = !!project && !thread?.reviewOf && data.canEditProjects !== false
+  const recentFolders =
+    !project && !thread?.projectId && !thread?.reviewOf && data.canEditProjects !== false
+      ? data.recentFolders
+      : undefined
+  const selectedFolder = thread ? thread.recentFolder : data.recentDraft
+  const recent = recentFolders && (selectedFolder === undefined ? recentFolders[0] : selectedFolder)
+  const recentFolder = recentFolders ? (recent?.id ?? 'read') : undefined
+  const customFolder = recent && !recentFolders?.some((folder) => folder.id === recent.id) ? recent : null
   const dshWindows = !!project && engine === 'DSH' && navigator.platform.startsWith('Win')
   const shellPaused = dshWindows && thread?.dshPowerShell === false
   const toggleShell = () => {
@@ -542,7 +551,7 @@ export function PrivateChat({
   const scopeKey = JSON.stringify([project?.id, project?.dir, engine, choice.configId])
   const [firstGrant, setFirstGrant] = useState<string>()
   const preselected = !thread && canWrite && firstGrant === scopeKey
-  const granted = preselected || (canWrite && !!thread && !!data.editGrants?.includes(thread.id))
+  const granted = !!recent || preselected || (canWrite && !!thread && !!data.editGrants?.includes(thread.id))
   const [projectMode, setProjectMode] = useState<'ask' | 'read' | 'plan'>(() =>
     last?.plan ? 'plan' : canWrite && (last?.write ?? !thread?.side) ? 'ask' : 'read'
   )
@@ -631,9 +640,15 @@ export function PrivateChat({
     if (initial?.review && thread) review(thread.pairs.length - 1)
   }, [initial?.review])
   const plan = !granted && projectMode === 'plan'
-  const write = canWrite && (granted || projectMode === 'ask')
+  const write = !!recent || (canWrite && (granted || projectMode === 'ask'))
   const editScope = granted ? '本会话可编辑' : '每次询问'
-  const permissionLabel = write ? editScope : plan ? '计划 · 只读' : '只读'
+  const permissionLabel = recent
+    ? '可编辑 · ' + recent.name
+    : write
+      ? editScope
+      : plan
+        ? '计划 · 只读'
+        : '只读'
   const comment = (note: string) => {
     review(undefined)
     setDev(false)
@@ -671,6 +686,16 @@ export function PrivateChat({
     !!last?.plan === plan &&
     (last?.context !== false) === context
   const toggle = (name: string) => setMenu(menu === name ? '' : name)
+  const changeRecent = async (target: Payload<'recent-folder'>['target']) => {
+    setMenu('')
+    setSending(true)
+    try {
+      await perform('recent-folder', { id: thread?.id, target })
+      box.current?.focus()
+    } finally {
+      setSending(false)
+    }
+  }
   useEffect(() => {
     if (!menu) return
     const outside = (e: PointerEvent | KeyboardEvent) => {
@@ -679,6 +704,7 @@ export function PrivateChat({
         !composer.current?.contains(e.target) ||
         e.target.closest('.modelChooser') ||
         (menu === 'scope' && !e.target.closest('.modePicker')) ||
+        (menu === 'recent' && !e.target.closest('.recentAccess')) ||
         ('key' in e && e.key === 'Escape')
       )
         setMenu('')
@@ -745,6 +771,7 @@ export function PrivateChat({
           text: message,
           fileIds: steer ? undefined : fileIds,
           context,
+          recentFolder,
           write,
           plan,
           previousAt: steer ? last?.at : undefined,
@@ -906,6 +933,7 @@ export function PrivateChat({
         model: choice.model,
         configId: choice.configId,
         projectId: project?.id,
+        recentFolder,
         defer,
         write: write && decision !== 'read',
         plan,
@@ -1753,7 +1781,68 @@ export function PrivateChat({
               </div>
             </div>
             <div className="footnote" inert={!!editing}>
-              {data.canBrowse ? (
+              {recentFolders ? (
+                <div className="recentAccess">
+                  <button
+                    className="folderFoot"
+                    aria-label="会话文件权限"
+                    aria-expanded={menu === 'recent'}
+                    title={busy || thread?.queue?.length ? '本轮和队列结束后可切换' : (recent?.dir ?? '只读')}
+                    disabled={sending || busy || !!thread?.queue?.length}
+                    onClick={() => toggle('recent')}
+                  >
+                    {recent ? <FilePenLine /> : <Eye />}
+                    <span>{permissionLabel}</span>
+                    <ChevronDown />
+                  </button>
+                  {menu === 'recent' && (
+                    <div className="scopePicker" role="group" aria-label="会话写入目录">
+                      <small>写入目录</small>
+                      {recentFolders.map((folder) => (
+                        <button
+                          key={folder.id}
+                          aria-pressed={recent?.id === folder.id}
+                          title={folder.dir}
+                          onClick={() => changeRecent(folder.id === 'desktop' ? 'desktop' : 'default')}
+                        >
+                          <Folder />
+                          <span>{folder.name}</span>
+                          {recent?.id === folder.id && <Check />}
+                        </button>
+                      ))}
+                      {data.canBrowse && (
+                        <button
+                          aria-pressed={!!customFolder}
+                          title={customFolder?.dir}
+                          onClick={() => changeRecent('pick')}
+                        >
+                          <ListPlus />
+                          <span>选择其他文件夹…</span>
+                          {customFolder && <Check />}
+                        </button>
+                      )}
+                      <button aria-pressed={!recent} onClick={() => changeRecent('read')}>
+                        <Eye />
+                        <span>只读</span>
+                        {!recent && <Check />}
+                      </button>
+                      {data.canBrowse && (
+                        <button
+                          className="newProject"
+                          onClick={() => {
+                            setMenu('')
+                            chooseFolder()
+                          }}
+                        >
+                          <Folder />
+                          <span>在项目中新建会话</span>
+                          <ArrowUpRight />
+                        </button>
+                      )}
+                    </div>
+                  )}
+                </div>
+              ) : data.canBrowse ? (
                 <div className="folderControl">
                   <button
                     className="folderFoot"
@@ -1871,10 +1960,12 @@ export function PrivateChat({
                   </button>
                 </div>
               ) : (
-                <span>
-                  <LockKeyhole />
-                  仅自己可见
-                </span>
+                !recentFolders && (
+                  <span>
+                    <LockKeyhole />
+                    仅自己可见
+                  </span>
+                )
               )}
               {shellPaused && (
                 <button

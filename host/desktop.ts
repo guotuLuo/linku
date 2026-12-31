@@ -28,6 +28,10 @@ else {
       }
       server = await start({
         dir: path.join(app.getPath('userData'), 'store'),
+        desktopDir:
+          process.env.BULLBEAR_TEST_HIDDEN === '1'
+            ? path.join(app.getPath('userData'), 'test-desktop')
+            : app.getPath('desktop'),
         port: Number(process.env.BULLBEAR_PORT || 0),
         publicUrl: process.env.BULLBEAR_PUBLIC_URL,
         chooseDirectory,

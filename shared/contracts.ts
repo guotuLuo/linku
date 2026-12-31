@@ -365,7 +365,14 @@ export interface CodexSession extends NativeSession {
   projectId?: string
   projectTools?: boolean
 }
+export interface RecentFolder {
+  id: string
+  name: string
+  dir: string
+}
 export interface Thread {
+  /** Missing on older conversations, null when explicitly read-only. */
+  recentFolder?: RecentFolder | null
   /** Only sent in the lightweight sidebar index. */
   count?: number
   revision?: number
@@ -447,6 +454,8 @@ export interface Snapshot {
   lastProjectId?: string
   canBrowse: boolean
   canEditProjects?: boolean
+  recentFolders?: RecentFolder[]
+  recentDraft?: RecentFolder | null
   editGrants?: string[]
   remoteReady: boolean
   engines: { name: Engine; found: boolean }[]
@@ -524,6 +533,7 @@ export interface Api {
   subscription: Endpoint<{ configId: string }, ModelRow>
   'add-account': Endpoint<{ name: string }, DirectoryResult>
   'remove-account': Endpoint<ById>
+  'recent-folder': Endpoint<{ id?: string; target: 'default' | 'desktop' | 'pick' | 'read' }>
   'add-project': Endpoint<Empty, DirectoryResult>
   'select-project': Endpoint<{ projectId: string }>
   'project-files': Endpoint<{ projectId: string; relative: string }, ProjectContent>
@@ -574,6 +584,7 @@ export interface Api {
       editId?: string
       fileIds?: string[]
       previousAt?: number
+      recentFolder?: string
       confirmWrite?: string
       rememberWrite?: boolean
       context?: boolean
@@ -592,6 +603,7 @@ export interface Api {
       effort?: Effort
       context?: boolean
       projectId?: string
+      recentFolder?: string
       write?: boolean
       confirmWrite?: string
       rememberWrite?: boolean

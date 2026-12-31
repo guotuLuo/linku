@@ -1353,7 +1353,85 @@ async function checkWriter(page,home,observed,legacy){
     clearTimeout(timer)
   }
 }
+async function recentFiles(page,engine){
+  const {click,shot}=ui(page)
+  const location=page.locator('.recentAccess .folderFoot')
+  const menu=page.locator('.recentAccess .scopePicker')
+  const desktop=path.join(root,'test-desktop')
+  const dest=path.join(desktop,'BullBear')
+  const state=()=>JSON.parse(fs.readFileSync(path.join(root,'store','workspace.json'),'utf8')).threads.find(t=>t.engine===engine&&!t.projectId)
+  let turns=0,native
+  async function select(name,label){
+    await location.click()
+    await menu.getByRole('button',{name,exact:true}).click()
+    await location.filter({hasText:label}).waitFor()
+  }
+  async function send(question){
+    await page.getByLabel('输入问题').fill(question)
+    await click('发送')
+    const done=page.locator('.responseTools').nth(turns++)
+    await done.or(page.locator('.approvalCard')).or(page.locator('.failedTurn')).first().waitFor({timeout:25000})
+    if(await page.locator('.approvalCard').count()){
+      const detail=await page.locator('.approvalCard pre').innerText()
+      assert.equal(engine,'Codex')
+      assert.equal(question,'保存到测试目录')
+      assert.equal(detail.trim(),path.join(dest,'sample.txt')+'\nfixture')
+      await click('仅允许这一次')
+    }
+    await done.waitFor({timeout:15000})
+    const thread=state(),session=(thread.codexSession||thread.dshSession).id
+    assert.ok(session)
+    if(native)assert.equal(native,session)
+    native=session
+    assert.equal(thread.pairs.length,turns)
+    assert.equal(thread.pairs.at(-1).q,question)
+    assert.equal(thread.pairs.at(-1).write,question!=='只读检查')
+    assert.equal(await page.locator('.recentThreads .thread.selected').count(),1)
+  }
+  try{
+    page.setDefaultTimeout(8000)
+    if(engine==='DSH'){
+      await click('选择引擎')
+      await page.locator('.agentMenu button').filter({hasText:'DSH'}).click()
+      await page.locator('.modelToggle span').filter({hasText:'lab-base'}).waitFor({timeout:14000})
+    }
+    await location.filter({hasText:'可编辑 · BullBear'}).waitFor()
+    await location.click()
+    await menu.waitFor()
+    await shot('recent-files-'+engine)
+    await page.keyboard.press('Escape')
+    if(engine==='Codex'){
+      await select('只读','只读')
+      await send('只读检查')
+      await select('BullBear','可编辑 · BullBear')
+    }
+    await send('保存到测试目录')
+    const file=path.join(dest,'sample.txt')
+    assert.equal(fs.readFileSync(file,'utf8').trim(),'fixture')
+    if(engine==='DSH'){
+      await addDshImage(page)
+      await send('更新测试文件')
+      assert.equal(fs.readFileSync(file,'utf8').trim(),'changed')
+    }
+    await select('只读','只读')
+    await send('只读检查')
+    assert.ok(!fs.existsSync(path.join(dest,'denied.txt')))
+    if(engine==='DSH'){
+      await select('BullBear','可编辑 · BullBear')
+      await send('检查目录范围')
+      assert.equal(fs.existsSync(path.join(desktop,'outside.txt')),false)
+      await select('桌面','可编辑 · 桌面')
+      await send('保存到测试桌面')
+      assert.equal(fs.readFileSync(path.join(desktop,'second.txt'),'utf8').trim(),'second')
+      assert.equal(fs.existsSync(path.join(dest,'second.txt')),false)
+    }
+    await shot('recent-results-'+engine)
+    console.log('Recent files',engine,turns,'turns with the same native ID, file contents and read-only scope OK')
+  }catch(e){await shot('recent-files-error-'+engine);throw e}
+}
 async function codexLoopback(exe){
+  const recent=process.argv.includes('--recent-files')
+  const model=recent?'gpt-6.3-astra':'fixture'
   // Keep the simulated login outside the workbench data directory, as on a real installation.
   const home=fs.mkdtempSync(path.join(require('node:os').tmpdir(),'bb-test-codex-'))
   let calls=0
@@ -1382,11 +1460,14 @@ async function codexLoopback(exe){
     res.writeHead(200,{'Content-Type':'text/event-stream'})
     const send=(type,fields)=>res.write('event: '+type+'\ndata: '+JSON.stringify({type,...fields})+'\n\n')
     const text='BullBear Codex reply '+(calls<=3?calls:calls===5?4:5)
-    const tool=steerTest?null:calls===4?'list_project_files':calls===6?'read_project_file':null
-    const item=tool?{type:'function_call',name:tool,id:'fc_'+calls,call_id:'call_'+calls,
+    const tool=recent?([2,4].includes(calls)?'apply_patch':null):steerTest?null:calls===4?'list_project_files':calls===6?'read_project_file':null
+    if(recent&&calls===2)assert.ok(JSON.stringify(body.input).includes('本轮已允许文件编辑'))
+    const item=tool==='apply_patch'?{type:'custom_tool_call',name:tool,id:'ct_'+calls,call_id:'call_'+calls,status:'completed',
+      input:'*** Begin Patch\n*** Add File: '+(calls===2?'sample.txt':path.join(root,'test-desktop','BullBear','denied.txt'))+'\n+fixture\n*** End Patch\n'}
+      :tool?{type:'function_call',name:tool,id:'fc_'+calls,call_id:'call_'+calls,
       arguments:JSON.stringify({path:calls===4?'.':'测试 文件.txt'}),status:'completed'}
       :{type:'message',id:'msg_'+calls,role:'assistant',content:[{type:'output_text',text,annotations:[]}],status:'completed'}
-    const response={id:'resp_'+calls,model:'fixture',object:'response',status:'in_progress',output:[],created_at:Math.floor(Date.now()/1000)}
+    const response={id:'resp_'+calls,model,object:'response',status:'in_progress',output:[],created_at:Math.floor(Date.now()/1000)}
     send('response.created',{response})
     // Codex can replace the in-flight request immediately after turn/steer.
     if(steerTest)await gate.promise
@@ -1402,7 +1483,7 @@ async function codexLoopback(exe){
     const url='http://127.0.0.1:'+server.address().port+'/v1'
     fs.writeFileSync(path.join(home,'config.toml'),[
       'windows.sandbox="elevated"',
-      'model="fixture"','model_provider="loopback"','check_for_update_on_startup=false','[analytics]','enabled=false',
+      'model="'+model+'"','model_provider="loopback"','check_for_update_on_startup=false','[analytics]','enabled=false',
       '[model_providers.loopback]','name="loopback"','base_url="'+url+'"','wire_api="responses"','env_key="LOOPBACK_KEY"'
     ].join('\n'))
     Object.assign(process.env,{CODEX_HOME:home,CODEX_SQLITE_HOME:home,LOOPBACK_KEY:'test-only',NO_PROXY:'127.0.0.1,localhost',BULLBEAR_CODEX_PROXY:'off'})
@@ -1422,6 +1503,11 @@ async function codexLoopback(exe){
       page.setDefaultTimeout(6000)
       await page.locator('.startChat h1').getByText('codex-test').waitFor()
       await click('开始新会话')
+      if(recent){
+        await recentFiles(page,'Codex')
+        assert.equal(calls,5)
+        return
+      }
       if(process.argv.includes('--writer')){
         const legacy=process.argv.includes('--legacy')
         await page.getByLabel('输入问题').fill('原会话测试标记')
@@ -1574,9 +1660,13 @@ async function codexLoopback(exe){
         }
       }
       assert.equal(calls,7)
-      for(const [i,{tools}] of observed.entries()){
-        for(const name of ['list_project_files','read_project_file'])assert.equal(tools.includes(name),i>=3)
+      for(const {tools} of observed){
+        for(const name of ['list_project_files','read_project_file'])assert.ok(tools.includes(name))
       }
+      const chat=JSON.parse(fs.readFileSync(path.join(root,'store','workspace.json'),'utf8')).threads.find(t=>t.title==='改名后继续')
+      assert.equal(chat.projectId,undefined)
+      assert.equal(chat.recentFolder.dir,path.join(root,'test-desktop','BullBear'))
+      assert.ok(chat.pairs.every(p=>p.write===true))
       assert.deepEqual(JSON.parse(observed[4].output).entries,['测试 文件.txt'])
       assert.equal(JSON.parse(observed[6].output).text,'fixture read verified')
       for(const summary of await page.locator('.toolSummary').all()){
@@ -1767,6 +1857,23 @@ async function dshLoopback(exe){
       {id:'llm-pi-ai',config:{providers:{lab:provider}}}
     ]))
     process.env.DSH_HOME=home
+    if(process.argv.includes('--recent-files')){
+      assert.ok(withImages)
+      const desktop=path.join(root,'test-desktop'),file=path.join(desktop,'BullBear','sample.txt')
+      for(const key of Object.keys(actions))delete actions[key]
+      actions[1]=['write',{file_path:file,content:'fixture\n'}]
+      actions[3]=['edit',{file_path:file,old_string:'fixture',new_string:'changed'}]
+      actions[5]=['write',{file_path:path.join(desktop,'BullBear','denied.txt'),content:'denied'}]
+      actions[7]=['write',{file_path:path.join(desktop,'outside.txt'),content:'denied'}]
+      actions[9]=['write',{file_path:path.join(desktop,'second.txt'),content:'second'}]
+      const app=await windowsApp(exe)
+      try{await recentFiles(await app.firstWindow(),'DSH')}finally{await app.close()}
+      assert.equal(received.length,10)
+      assert.match(toolReplies[3],/denied/)
+      assert.equal(imageCounts[2],1)
+      assert.match(toolReplies[2],/read-only/)
+      return
+    }
     if(process.argv.includes('--dsh-resume-write')){
       assert.ok(process.argv.includes('--installed')&&process.argv.includes('--normal-exe'))
       await dshResumeWrite(exe,actions)

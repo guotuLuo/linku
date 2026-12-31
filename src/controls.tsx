@@ -244,7 +244,7 @@ export function EngineContext({
           </div>
           <div>
             下条消息权限
-            <b>{!project ? '独立会话' : permissionLabel}</b>
+            <b>{permissionLabel}</b>
           </div>
           <div>
             实时引导

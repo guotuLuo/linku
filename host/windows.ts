@@ -1,5 +1,6 @@
 import { spawn } from 'node:child_process'
 import path from 'node:path'
+import os from 'node:os'
 import { createInterface } from 'node:readline'
 import { start } from './server'
 import type { ChooseDirectory } from './types'
@@ -43,6 +44,10 @@ async function main(dir: string) {
     if (!dir || !path.isAbsolute(dir)) throw Error('Missing desktop profile')
     server = await start({
       dir: path.join(dir, 'store'),
+      desktopDir:
+        process.env.BULLBEAR_TEST_HIDDEN === '1'
+          ? path.join(dir, 'test-desktop')
+          : process.env.BULLBEAR_DESKTOP || path.join(os.homedir(), 'Desktop'),
       port: Number(process.env.BULLBEAR_PORT || 0),
       publicUrl: process.env.BULLBEAR_PUBLIC_URL,
       chooseDirectory,

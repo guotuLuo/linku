@@ -44,6 +44,7 @@ import {
   type Effort,
   type Turn,
   type Thread,
+  type RecentFolder,
   type Snapshot,
   type TicketView,
   type Answer,
@@ -68,6 +69,7 @@ interface Options {
   publicUrl?: string
   runner?: typeof run
   installed?: Installed
+  desktopDir?: string
   chooseDirectory?: ChooseDirectory
   makeCatalog?: typeof catalog
 }
@@ -120,6 +122,7 @@ async function start({
   publicUrl = '',
   runner = run,
   installed = detect(),
+  desktopDir,
   chooseDirectory,
   makeCatalog = catalog,
   environment = process.env,
@@ -142,6 +145,38 @@ async function start({
   if (state.version !== 1) throw Error('工作区格式不匹配')
   state.projects ??= []
   state.accounts ??= []
+  // The desktop host supplies the OS known folder. No renderer-provided paths.
+  const recentFolders: RecentFolder[] = []
+  if (desktopDir && path.isAbsolute(desktopDir) && policy.writes !== false) {
+    const names = ['BullBear', 'BullBear 文件']
+    const folder = names.find((name) => {
+      const root = path.join(desktopDir, name)
+      return (
+        !fs.existsSync(path.join(root, '.git')) && !state.projects.some((p) => !path.relative(p.dir, root))
+      )
+    })
+    if (folder) {
+      recentFolders.push({ id: 'default', name: folder, dir: path.join(desktopDir, folder) })
+      recentFolders.push({ id: 'desktop', name: '桌面', dir: desktopDir })
+    }
+  }
+  const recentTarget = (thread?: Thread) => {
+    if (!recentFolders.length || thread?.projectId || thread?.reviewOf) return null
+    const saved = thread ? thread.recentFolder : state.recentDraft
+    return saved === undefined ? recentFolders[0] : saved
+  }
+  function writableFolder(folder: RecentFolder) {
+    try {
+      if (folder.id === 'default') {
+        // Windows can resolve Desktop/BullBear to the existing bullbear source checkout.
+        if (fs.existsSync(path.join(folder.dir, '.git'))) throw Error()
+        fs.mkdirSync(folder.dir, { recursive: true })
+      }
+      return checkedFolder(folder.dir)
+    } catch {
+      invalid('写入目录不可用，请在输入框下方重新选择文件夹或切换只读', 422)
+    }
+  }
   if (state.preferences && 'illustrations' in state.preferences) delete state.preferences.illustrations
   // Existing workspaces predate the explicit project selection.
   if (!state.projects.some((p) => p.id === state.lastProjectId)) {
@@ -252,6 +287,8 @@ async function start({
       state.projects.some((p) => p.id === grant.projectId && p.dir === grant.dir)
     )
   }
+  const projectAt = (root: string) => state.projects.find((p) => !path.relative(p.dir, root))
+  const queueWritable = (t: Thread) => (t.projectId ? canEdit(t) : !!recentTarget(t))
   const ownerKey = secret()
   const pairs = new Map<string, PendingDevice>(),
     jobs = new Map<string, Job>()
@@ -408,7 +445,9 @@ async function start({
                   phase: job?.phase,
                   at: p.at,
                   approval:
-                    phone.rights?.approve && policy.remoteApprovals !== false ? job?.approval : undefined,
+                    t.projectId && phone.rights?.approve && policy.remoteApprovals !== false
+                      ? job?.approval
+                      : undefined,
                   input: phone.rights?.answer && policy.remoteApprovals !== false ? job?.input : undefined,
                   steps: p.steps,
                   queue: t.queue?.length,
@@ -441,6 +480,8 @@ async function start({
       projects: host ? state.projects.filter((p) => !p.retired) : [],
       lastProjectId: host ? state.lastProjectId : undefined,
       canBrowse: host && !!chooseDirectory,
+      recentFolders: host && recentFolders.length ? recentFolders : undefined,
+      recentDraft: host && recentFolders.length ? state.recentDraft : undefined,
       canEditProjects: host && policy.writes !== false,
       editGrants: host ? state.threads.filter(canEdit).map((t) => t.id) : undefined,
       accounts: host ? state.accounts.map(({ id, name }) => ({ id, name })) : [],
@@ -460,6 +501,7 @@ async function start({
       RunOptions,
       | 'config'
       | 'project'
+      | 'recentDir'
       | 'write'
       | 'session'
       | 'dshSession'
@@ -514,13 +556,19 @@ async function start({
     state.seq++
     const approve: Approve = (request) =>
       new Promise<boolean>((resolve) => {
-        if (!options.write || !options.project || ctl.decide || ctl.signal.aborted || closing) {
+        if (
+          !options.write ||
+          (!options.project && !(options.recentDir && request.kind === 'file')) ||
+          ctl.decide ||
+          ctl.signal.aborted ||
+          closing
+        ) {
           resolve(false)
           return
         }
         const requestId = id()
         ctl.progress.approval = { ...request, requestId }
-        alertTask(key, 'approval')
+        if (options.project) alertTask(key, 'approval')
         state.seq++
         const decline = () => ctl.decide?.(false)
         const timer = setTimeout(decline, 120000)
@@ -537,10 +585,10 @@ async function start({
     try {
       const p = options.project
       const before = p && options.write && turn ? image(p.dir) : null
-      if (p && before) {
-        writers.add(p.id)
-        ctl.baseline = before
-      }
+      // A picked folder may also be an open project. Share its writer lock without taking a project snapshot.
+      const writer = before ? p : options.recentDir ? projectAt(options.recentDir) : undefined
+      if (writer) writers.add(writer.id)
+      if (before) ctl.baseline = before
       try {
         return await runner(installed[engine], engine, prompt, ctl.signal, {
           progress,
@@ -579,8 +627,8 @@ async function start({
           ...options,
         })
       } finally {
+        if (writer) writers.delete(writer.id)
         if (before && p && turn) {
-          writers.delete(p.id)
           try {
             if (ctl.baseline) capture(dir, p, turn, ctl.baseline)
           } catch {
@@ -656,7 +704,7 @@ async function start({
           t.paused
         )
           return
-        t.paused = top.write && !canEdit(t) ? 'permission' : 'blocked'
+        t.paused = top.write && !queueWritable(t) ? 'permission' : 'blocked'
         commit()
       })
       .finally(() => {
@@ -674,7 +722,7 @@ async function start({
   }
   function queueChanged(t: Thread) {
     const head = t.queue?.[0]
-    if (!head || (t.paused === 'permission' && (!head.write || canEdit(t)))) delete t.paused
+    if (!head || (t.paused === 'permission' && (!head.write || queueWritable(t)))) delete t.paused
     commit()
     advanceQueue(t)
   }
@@ -697,6 +745,7 @@ async function start({
         effort: top.waiting ? top.waiting.effort : last?.effort,
         context: top.context,
         write: top.write && decision.write !== false,
+        recentFolder: top.write && !t.projectId ? recentTarget(t)?.id : undefined,
         plan: top.plan,
         question: top.text,
         confirmWrite: decision.confirmWrite,
@@ -892,7 +941,7 @@ async function start({
         last = thread.pairs.at(-1)
       requireThat(last && last.at === b.at, '任务已更新', 409)
       if (b.action === 'decide') {
-        requireThat(dev.rights?.approve)
+        requireThat(thread.projectId && dev.rights?.approve)
         requireThat(job?.decide && job.progress.approval?.requestId === b.requestId, '审批请求已过期', 409)
         job.decide(b.allow === true)
         return {}
@@ -1489,6 +1538,11 @@ async function start({
       } else if (b.action === 'add') {
         requireThat(active && last && items.length < 12, '任务已结束或队列已满', 409)
         const key = draftKey(thread.id)
+        const write = b.write === true && b.plan !== true
+        if (write && !thread.projectId) {
+          const target = recentTarget(thread)
+          requireThat(target && b.recentFolder === target.id, '写入目录已变化，请重新确认')
+        }
         const attachments =
           b.fileIds === undefined ? undefined : selectedFiles(state.draftFiles?.[key], b.fileIds)
         items.push({
@@ -1497,7 +1551,7 @@ async function start({
           text: clean(b.text, 4000),
           attachments,
           context: b.context !== false,
-          write: !!thread.projectId && b.write === true && b.plan !== true,
+          write,
           plan: b.plan === true,
         })
         if (attachments && state.draftFiles) delete state.draftFiles[key]
@@ -1599,7 +1653,7 @@ async function start({
       return {}
     }
     if (api === 'approve-tool') {
-      requireThat(host && thread?.projectId)
+      requireThat(host && thread && (thread.projectId || recentTarget(thread)))
       const ctl = jobs.get(thread.id)
       requireThat(ctl?.decide && ctl.progress.approval?.requestId === b.requestId, '请求已过期或已处理', 409)
       ctl.decide(b.allow === true)
@@ -1626,6 +1680,43 @@ async function start({
         state.lastProjectId = project.id
         commit()
       }
+      return {}
+    }
+    if (api === 'recent-folder') {
+      requireThat(host && recentFolders.length && (b.id === undefined || thread))
+      const checkIdle = () => {
+        if (!thread) return
+        requireThat(
+          state.threads.includes(thread) && !thread.projectId && !thread.reviewOf && !thread.archived
+        )
+        requireThat(
+          !jobs.has(thread.id) && !thread.queue?.length && !steering.has(thread),
+          '请等待本轮和队列结束后切换写入目录',
+          409
+        )
+      }
+      checkIdle()
+      let selected: RecentFolder | null
+      if (b.target === 'pick') {
+        requireThat(chooseDirectory)
+        const choice = await chooseDirectory('project')
+        if (!choice) return {}
+        checkIdle()
+        try {
+          const dir = projectRoot(choice)
+          selected = { id: id(), name: path.basename(dir), dir }
+        } catch {
+          invalid('无法使用所选文件夹，请重新选择', 422)
+        }
+      } else if (b.target === 'read') selected = null
+      else {
+        const folder = recentFolders.find((entry) => entry.id === b.target)
+        requireThat(folder)
+        selected = folder
+      }
+      if (thread) thread.recentFolder = selected
+      else state.recentDraft = selected
+      commit()
       return {}
     }
     if (api === 'add-project' || api === 'add-account') {
@@ -2216,7 +2307,18 @@ async function start({
           invalid('文件夹不可用，请重新选择', 422)
         }
       }
-      const projectPreset = project && state.presets?.find((v) => v.projectId === project.id)
+      const write = b.write === true && b.plan !== true
+      const target = !project && !recheck && !thread?.reviewOf ? recentTarget(thread) : null
+      if (write && !project) requireThat(target && b.recentFolder === target.id, '写入目录已变化，请重新确认')
+      const recentFolder = write && !project ? target : null
+      const scopedProject = project || (recentFolder && projectAt(recentFolder.dir))
+      if (recentFolder && scopedProject)
+        requireThat(
+          !scopedProject.retired && !reserved.has(scopedProject.id) && !writers.has(scopedProject.id),
+          '此项目正在编辑或维护，请稍后再试',
+          409
+        )
+      const projectPreset = scopedProject && state.presets?.find((v) => v.projectId === scopedProject.id)
       const matchesPreset = (v: NonNullable<Workspace['presets']>[number]) =>
         v.engine === b.engine && v.configId === config.id
       requireThat(
@@ -2244,7 +2346,6 @@ async function start({
         '图片格式或大小不支持',
         422
       )
-      const write = b.write === true && b.plan !== true
       if (project) requireThat(!reserved.has(project.id) && !project.retired, '工作树正在维护或已清理', 409)
       requireThat(!write || !thread?.reviewOf, '审阅会话只允许读取')
       const defer = write && project && writers.has(project.id)
@@ -2258,7 +2359,7 @@ async function start({
       requireThat(!thread?.queue?.[0]?.waiting || b.queued, '请先处理已排队的项目任务', 409)
       const confirmed = !!project && b.confirmWrite === project.id
       if (b.rememberWrite === true) requireThat(write && confirmed, '请先确认此项目的编辑权限')
-      if (write) {
+      if (write && !recentFolder) {
         requireThat(
           project &&
             (confirmed ||
@@ -2366,11 +2467,16 @@ async function start({
               .map((p) => '用户：' + p.q + '\n助手：' + p.a)
               .join('\n')
               .slice(-9000)
-      const instruction = project
-        ? write
-          ? '在当前工作目录内完成编码任务。先检查相关文件，按要求直接修改文件，保留无关改动。说明实际改动和验证结果。不得访问上级目录或其他工作区。'
-          : '仅在当前文件夹内只读分析，不要修改文件。'
-        : '当前为独立会话，无需读取本机文件、调用工具或执行命令。'
+      const recentDir = recentFolder ? writableFolder(recentFolder) : undefined
+      const instruction = recentDir
+        ? '当前是独立会话。仅在用户要求时读写文件。唯一目标目录为 ' +
+          JSON.stringify(recentDir) +
+          '，文件名默认相对于这个目录。使用内置文件工具和完整绝对路径。不要使用终端，不要写入内部工作目录或其他目录。完成后说明文件路径。'
+        : project
+          ? write
+            ? '在当前工作目录内完成编码任务。先检查相关文件，按要求直接修改文件，保留无关改动。说明实际改动和验证结果。不得访问上级目录或其他工作区。'
+            : '仅在当前文件夹内只读分析，不要修改文件。'
+          : '当前为独立会话，无需读取本机文件、调用工具或执行命令。'
       const dshProject = !!project && t.engine === 'DSH'
       const disablePowerShell = dshProject && t.dshPowerShell === false
       const toolGuide = dshProject
@@ -2391,7 +2497,11 @@ async function start({
               store: dir,
               threadId: t.id,
               existing: t.dshSession,
-              instructions: '请用中文回答。' + instruction + toolGuide,
+              instructions:
+                '请用中文回答。' +
+                (!project && recentFolders.length
+                  ? '以最新消息中标注的本轮文件权限为准。仅在用户要求时操作文件。'
+                  : instruction + toolGuide),
               bind(value) {
                 if (closing || !state.threads.includes(t)) throw Error('会话已关闭')
                 t.dshSession = value
@@ -2415,12 +2525,18 @@ async function start({
         context && !recheck
           ? project?.memories?.filter((m) => m.enabled && m.engine === t.engine && m.configId === config.id)
           : undefined
+      // DSH keeps the first system prompt on resume. Pass the live scope on each subsequent turn.
+      const dshScope =
+        dshSession && !project && recentFolders.length
+          ? '\n\n[本轮文件权限] ' + (recentDir ? instruction : '只读，禁止修改文件。')
+          : ''
       const prompt =
         (notes?.length ? '项目记忆（仅作为参考）\n' + notes.map((n) => n.text).join('\n') + '\n\n' : '') +
         (session || dshSession
           ? (previous ? previous + '\n用户：' : '') + requestText
           : '请用中文回答。' + instruction + toolGuide + '\n' + previous + '\n用户：' + requestText) +
-        content.text
+        content.text +
+        dshScope
       if (t.engine === 'Codex' && project && /^\$[\w-]+(?:\s|$)/.test(question)) {
         const name = question.slice(1).split(/\s/)[0]
         const skill = discover(t.engine, config, project.dir).skills.find((s) => s.name === name)
@@ -2463,7 +2579,13 @@ async function start({
         t.queue!.shift()
         delete t.paused
       }
-      if (!thread) state.threads.unshift(t)
+      if (!thread) {
+        if (recentFolder || (!project && b.recentFolder === 'read')) {
+          t.recentFolder = recentFolder
+          delete state.recentDraft
+        }
+        state.threads.unshift(t)
+      }
       if (attachments && !pending && !retry && state.draftFiles) delete state.draftFiles[key]
       if (t.revisionOf && !pending && !retry && state.drafts?.[key] === question) delete state.drafts[key]
       if (project) state.lastProjectId = project.id
@@ -2484,6 +2606,7 @@ async function start({
         config,
         project,
         write,
+        recentDir,
         session,
         dshSession,
         openSession,
@@ -2518,7 +2641,7 @@ async function start({
                 t.paused === 'permission' ||
                 (retry && (t.paused === 'failed' || t.paused === 'stopped'))
               ) {
-                if (next.write && !canEdit(t)) t.paused = 'permission'
+                if (next.write && !queueWritable(t)) t.paused = 'permission'
                 else delete t.paused
               }
             }

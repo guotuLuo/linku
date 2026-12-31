@@ -127,6 +127,7 @@ export function dshRuntime(
     disablePowerShell?: boolean
     session?: HarnessSession
     projectDir?: string
+    recentDir?: string
   }
 ) {
   const home = dshHome()
@@ -141,6 +142,9 @@ export function dshRuntime(
   ].filter((file) => fs.existsSync(file))
   if (options) {
     const extra: object[] = dshPatch(options.config) || []
+    if (options.recentDir) {
+      extra.push({ id: 'sandbox-policy', config: { additionalWritableRoots: [options.recentDir] } })
+    }
     if (options.imageTurn) {
       const { provider, model, base } = options.config
       if (!provider || !(model || base)) throw Error('无法确定 DSH 图片模型，请刷新配置并选择模型。')

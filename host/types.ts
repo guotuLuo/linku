@@ -49,6 +49,7 @@ export interface Workspace {
   accounts: Project[]
   projects: Project[]
   lastProjectId?: string
+  recentDraft?: Thread['recentFolder']
   drafts?: Record<string, string>
   draftFiles?: Record<string, Attachment[]>
   assertions?: Record<string, number>
@@ -120,6 +121,7 @@ export interface RunOptions {
   session?: SessionOptions
   config?: Partial<Config>
   project?: Project
+  recentDir?: string
   write?: boolean
   effort?: Effort
   approve?: Approve

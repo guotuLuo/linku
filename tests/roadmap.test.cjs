@@ -100,6 +100,109 @@ const sampleText = {
 const sampleImage = { name: '屏幕.png', type: 'image/png', data: 'data:image/png;base64,iVBORw0KGgo=' }
 const free = 'project:free'
 
+test('Recent preserves native sessions, keeps the selected folder out of projects and runs a queue in order', async (t) => {
+  const desktopDir = fs.realpathSync.native(tmp(t))
+  const picked = fs.realpathSync.native(tmp(t))
+  const calls = []
+  const gate = Promise.withResolvers()
+  const { own, restart, pair } = await fixture(
+    t,
+    async (_, engine, input, signal, opts) => {
+      calls.push({ input, opts })
+      if (!opts.dshSession.existing)
+        opts.dshSession.bind({ id: 'fixture-session', scope: 'same', storage: 'local' })
+      if (input.startsWith('hold')) await gate.promise
+      return 'ok'
+    },
+    { desktopDir, chooseDirectory: async () => picked }
+  )
+  const ask = { engine: 'DSH', question: 'first' }
+  const { id } = await own('private', ask)
+  const done = () => until(async () => (await getThread(own, id)).pairs.at(-1)?.status === 'done')
+  await done()
+  await restart()
+  const edit = { ...ask, id, write: true, recentFolder: 'default' }
+  const folder = path.join(desktopDir, 'BullBear')
+  assert.equal(fs.existsSync(folder), false)
+  await assert.rejects(own('private', { ...edit, recentFolder: picked }), /403/)
+  await own('private', { ...edit, question: 'hold' })
+  assert.equal(fs.statSync(folder).isDirectory(), true)
+  const queued = { action: 'add', id, text: 'queued', write: true, recentFolder: 'default' }
+  await assert.rejects(own('queue', { ...queued, recentFolder: 'desktop' }), /403/)
+  await own('queue', queued)
+  await assert.rejects(own('recent-folder', { id, target: 'desktop' }), /409/)
+  gate.resolve()
+  await until(async () => calls.length === 3)
+  await done()
+  for (const { input, opts } of calls.slice(1)) {
+    assert.equal(opts.recentDir, folder)
+    assert.equal(opts.write, true)
+    assert.equal(opts.project, undefined)
+    assert.ok(input.includes(JSON.stringify(folder)))
+    assert.equal(opts.dshSession.existing.id, 'fixture-session')
+    assert.equal(opts.dshSession.chatOnly, true)
+  }
+  await own('recent-folder', { id, target: 'pick' })
+  const choice = (await getThread(own, id)).recentFolder
+  assert.equal(choice.dir, picked)
+  await assert.rejects(own('private', edit), /403/)
+  await assert.rejects(own('private', { ...edit, id: undefined, recentFolder: choice.id }), /403/)
+  await own('private', { ...edit, recentFolder: choice.id })
+  await done()
+  assert.equal(calls.at(-1).opts.recentDir, picked)
+  await own('recent-folder', { id, target: 'desktop' })
+  await own('private', { ...edit, recentFolder: 'desktop' })
+  await done()
+  assert.equal(calls.at(-1).opts.recentDir, desktopDir)
+  const mobile = await pair('mobile', 'phone')
+  assert.equal((await mobile('state')).recentFolders, undefined)
+  await assert.rejects(mobile('recent-folder', { id, target: 'desktop' }), /403/)
+  await assert.rejects(mobile('private', { ...edit, recentFolder: 'desktop' }), /403/)
+  await own('recent-folder', { id, target: 'read' })
+  await restart()
+  assert.equal((await getThread(own, id)).recentFolder, null)
+  await assert.rejects(own('private', edit), /403/)
+  await own('private', { ...ask, id })
+  await done()
+  assert.equal(calls.at(-1).opts.recentDir, undefined)
+  assert.equal(calls.at(-1).opts.write, false)
+  const state = await own('state')
+  assert.equal(state.projects.length, 0)
+  assert.equal(state.lastProjectId, undefined)
+  assert.equal(state.threads.length, 1)
+  assert.equal(state.threads[0].projectId, undefined)
+  assert.equal(state.threads[0].pairs.length, 6)
+})
+
+test('Recent avoids a desktop checkout, rejects replaced folders and respects writes policy', async (t) => {
+  const desktopDir = fs.realpathSync.native(tmp(t))
+  const source = path.join(desktopDir, process.platform === 'win32' ? 'bullbear' : 'BullBear')
+  fs.mkdirSync(path.join(source, '.git'), { recursive: true })
+  const other = fs.realpathSync.native(tmp(t))
+  const folder = path.join(desktopDir, 'BullBear 文件')
+  const { own } = await fixture(t, undefined, { desktopDir, chooseDirectory: async () => null })
+  assert.equal((await own('state')).recentFolders[0].dir, folder)
+  await own('recent-folder', { target: 'read' })
+  await own('recent-folder', { target: 'pick' })
+  const { id } = await own('private', { ...plain, recentFolder: 'read' })
+  await until(async () => (await getThread(own, id)).pairs.at(-1)?.status === 'done')
+  assert.equal((await getThread(own, id)).recentFolder, null)
+  assert.equal((await own('state')).recentDraft, undefined)
+  fs.symlinkSync(other, folder, 'junction')
+  await assert.rejects(own('private', { ...plain, write: true, recentFolder: 'default' }), /422/)
+  assert.deepEqual(fs.readdirSync(source), ['.git'])
+  assert.deepEqual(fs.readdirSync(other), [])
+  const policy = path.join(other, 'policy.json')
+  fs.writeFileSync(policy, JSON.stringify({ writes: false }))
+  const restricted = await fixture(t, undefined, {
+    desktopDir,
+    environment: { BULLBEAR_POLICY_FILE: policy },
+  })
+  assert.equal((await restricted.own('state')).recentFolders, undefined)
+  await assert.rejects(restricted.own('recent-folder', { target: 'desktop' }), /403/)
+  await assert.rejects(restricted.own('private', { ...plain, write: true, recentFolder: 'default' }), /403/)
+})
+
 test('OpenCode resumes only a matching host-bound session after restart and never duplicates its prompt', async (t) => {
   const root = tmp(t)
   const script = path.join(root, 'runner.cjs')
@@ -109,14 +212,21 @@ test('OpenCode resumes only a matching host-bound session after restart and neve
     [
       "const fs=require('node:fs')",
       'const args=process.argv.slice(2)',
+      'const permission=JSON.parse(process.env.OPENCODE_CONFIG_CONTENT).permission',
       "const prompt=fs.readFileSync(0,'utf8')",
-      'fs.appendFileSync(' + JSON.stringify(log) + ",JSON.stringify({args,prompt})+'\\n')",
+      'fs.appendFileSync(' +
+        JSON.stringify(log) +
+        ",JSON.stringify({args,prompt,permission,cwd:process.cwd()})+'\\n')",
       "console.log(JSON.stringify({type:'text',sessionID:'ses_bullbearFixture',part:{text:'fixture-reply'}}))",
     ].join('\n')
   )
   const { run } = require('../build/host/agents.js')
-  const { own, restart } = await fixture(t, (_, name, input, signal, options) =>
-    run({ exe: process.execPath, prefix: [script] }, name, input, signal, options)
+  const desktopDir = fs.realpathSync.native(tmp(t))
+  const { own, restart } = await fixture(
+    t,
+    (_, name, input, signal, options) =>
+      run({ exe: process.execPath, prefix: [script] }, name, input, signal, options),
+    { desktopDir }
   )
   const ask = { engine: 'OpenCode', question: 'first fixture', openSession: { id: 'ses_foreign' } }
   const { id } = await own('private', ask)
@@ -130,7 +240,7 @@ test('OpenCode resumes only a matching host-bound session after restart and neve
     })
   assert.equal((await done()).openSession.id, 'ses_bullbearFixture')
   await restart()
-  await own('private', { ...ask, id, question: 'second fixture' })
+  await own('private', { ...ask, id, question: 'second fixture', write: true, recentFolder: 'default' })
   await done()
   await own('private', { ...ask, id, question: 'single fixture', context: false })
   await done()
@@ -143,6 +253,16 @@ test('OpenCode resumes only a matching host-bound session after restart and neve
   assert.equal(calls[1].args[calls[1].args.indexOf('--session') + 1], 'ses_bullbearFixture')
   assert.doesNotMatch(calls[1].prompt, /fixture-reply|first fixture/)
   assert.ok(!calls[2].args.includes('--session'))
+  const folder = path.join(desktopDir, 'BullBear').replaceAll('\\', '/')
+  assert.equal(calls[0].cwd, calls[1].cwd)
+  assert.equal(calls[0].permission.external_directory, 'deny')
+  assert.equal(calls[1].permission.external_directory[folder + '/**'], 'allow')
+  assert.equal(calls[1].permission.external_directory['*'], 'deny')
+  assert.equal(calls[1].permission.edit, 'allow')
+  assert.equal(calls[1].permission.bash, 'deny')
+  assert.ok(calls[1].args.includes('build'))
+  assert.equal(calls[2].permission.external_directory, 'deny')
+  assert.ok(calls[2].args.includes('plan'))
 })
 
 test('Codex compact is owner-only, uses the existing session, and leaves transcript intact', async (t) => {

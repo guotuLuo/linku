@@ -692,7 +692,50 @@ dialog .permissionOptions {
   width: 11px;
   height: 11px;
 }
-.taskMode .scopePicker {
+.recentAccess {
+  position: relative;
+  min-width: 0;
+  margin-left: -5px;
+}
+.recentAccess .folderFoot {
+  max-width: 100%;
+  padding: 4px 6px;
+  font-size: inherit;
+  gap: 5px;
+  color: var(--muted);
+}
+.recentAccess .folderFoot:hover,
+.recentAccess .folderFoot[aria-expanded='true'] {
+  background: var(--hover);
+  color: var(--ink);
+}
+.recentAccess .folderFoot span {
+  display: block;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.recentAccess .folderFoot svg {
+  flex: none;
+}
+.recentAccess .folderFoot svg:last-child {
+  width: 11px;
+}
+.recentAccess .scopePicker > small {
+  padding: 4px 9px;
+  color: var(--muted);
+}
+.recentAccess .scopePicker .newProject {
+  display: grid;
+  grid-template-columns: 16px 1fr 16px;
+  gap: 8px;
+  padding: 8px 9px;
+  font-size: 13px;
+  border-top: 1px solid var(--line);
+  color: var(--muted);
+}
+.taskMode .scopePicker,
+.recentAccess .scopePicker {
   position: absolute;
   bottom: calc(100% + 6px);
   left: min(0px, 100% - 226px);
@@ -710,6 +753,11 @@ dialog .permissionOptions {
     0 4px 22px #0002,
     var(--shadow);
 }
+.recentAccess .scopePicker {
+  left: 0;
+  width: 204px;
+}
+.recentAccess .scopePicker button[aria-pressed],
 .taskMode .scopePicker button[aria-pressed] {
   display: grid;
   grid-template-columns: 16px 1fr 16px;
@@ -721,6 +769,7 @@ dialog .permissionOptions {
   background: transparent;
   box-shadow: none;
 }
+.recentAccess .scopePicker button:hover,
 .taskMode .scopePicker button[aria-pressed]:hover:not(:disabled) {
   background: var(--hover);
 }
@@ -739,6 +788,7 @@ dialog .permissionOptions {
   width: 15px;
   height: 15px;
 }
+.recentAccess .scopePicker button[aria-pressed='true'] svg,
 .taskMode .scopePicker button[aria-pressed='true'] svg {
   color: var(--blue);
 }
