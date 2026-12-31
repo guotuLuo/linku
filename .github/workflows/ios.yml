@@ -9,7 +9,7 @@ permissions:
 jobs:
   iphone:
     runs-on: macos-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
     steps:
       - name: Fetch the requested SHA-256 commit
         run: |
@@ -48,10 +48,18 @@ jobs:
           sleep 4
           xcrun simctl io "$PHONE" screenshot "$RUNNER_TEMP/pairing.png"
           xcrun simctl terminate "$PHONE" io.github.guotuLuo.linku
-      - name: Save the fresh simulator screenshot
+      - name: Run signed-out simulator UI checks on an isolated desktop
+        run: node scripts/ios-bridge.cjs --simulator
+      - name: Save simulated screens
+        if: always()
         uses: actions/upload-artifact@v4
         with:
           name: iphone-simulator
-          path: ${{ runner.temp }}/pairing.png
+          path: |
+            ${{ runner.temp }}/pairing.png
+            ${{ runner.temp }}/sessions.png
+            ${{ runner.temp }}/conversation.png
+            ${{ runner.temp }}/review.png
+            ${{ runner.temp }}/device.png
           retention-days: 3
           if-no-files-found: error

@@ -46,7 +46,7 @@
 			productRefGroup = 75D1B60A0000000000000006;
 			projectDirPath = "";
 			projectRoot = "";
-			targets = (75D1B60A0000000000000002,);
+			targets = (75D1B60A0000000000000002, 75D1B60A0000000000000060,);
 		};
 		75D1B60A0000000000000002 /* linku */ = {
 			isa = PBXNativeTarget;
@@ -59,7 +59,7 @@
 			productReference = 75D1B60A0000000000000003;
 			productType = "com.apple.product-type.application";
 		};
-		75D1B60A0000000000000004 = {isa = PBXGroup; children = (75D1B60A0000000000000005, 75D1B60A0000000000000006,); sourceTree = "<group>"; };
+		75D1B60A0000000000000004 = {isa = PBXGroup; children = (75D1B60A0000000000000005, 75D1B60A0000000000000062, 75D1B60A0000000000000006,); sourceTree = "<group>"; };
 		75D1B60A0000000000000005 /* linku */ = {
 			isa = PBXGroup;
 			children = (
@@ -78,7 +78,7 @@
 			path = linku;
 			sourceTree = "<group>";
 		};
-		75D1B60A0000000000000006 /* Products */ = {isa = PBXGroup; children = (75D1B60A0000000000000003,); name = Products; sourceTree = "<group>"; };
+		75D1B60A0000000000000006 /* Products */ = {isa = PBXGroup; children = (75D1B60A0000000000000003, 75D1B60A0000000000000061,); name = Products; sourceTree = "<group>"; };
 		75D1B60A0000000000000007 /* Sources */ = {
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
@@ -184,6 +184,52 @@
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
 				SUPPORTS_MACCATALYST = NO;
 				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Release;
+		};
+		75D1B60A0000000000000060 /* linkuUITests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 75D1B60A0000000000000070;
+			buildPhases = (75D1B60A0000000000000064, 75D1B60A0000000000000065, 75D1B60A0000000000000066,);
+			buildRules = ();
+			dependencies = (75D1B60A0000000000000067,);
+			name = linkuUITests;
+			productName = linkuUITests;
+			productReference = 75D1B60A0000000000000061;
+			productType = "com.apple.product-type.bundle.ui-testing";
+		};
+		75D1B60A0000000000000061 = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = linkuUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		75D1B60A0000000000000062 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Tests/PhoneUI.swift; sourceTree = "<group>"; };
+		75D1B60A0000000000000063 = {isa = PBXBuildFile; fileRef = 75D1B60A0000000000000062; };
+		75D1B60A0000000000000064 = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (75D1B60A0000000000000063,); runOnlyForDeploymentPostprocessing = 0; };
+		75D1B60A0000000000000065 = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+		75D1B60A0000000000000066 = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+		75D1B60A0000000000000067 = {isa = PBXTargetDependency; target = 75D1B60A0000000000000002; targetProxy = 75D1B60A0000000000000068; };
+		75D1B60A0000000000000068 = {isa = PBXContainerItemProxy; containerPortal = 75D1B60A0000000000000001; proxyType = 1; remoteGlobalIDString = 75D1B60A0000000000000002; remoteInfo = linku; };
+		75D1B60A0000000000000070 = {isa = XCConfigurationList; buildConfigurations = (75D1B60A0000000000000071, 75D1B60A0000000000000072,); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
+		75D1B60A0000000000000071 = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				GENERATE_INFOPLIST_FILE = YES;
+				PRODUCT_BUNDLE_IDENTIFIER = io.github.guotuLuo.linkuUITests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SUPPORTED_PLATFORMS = iphonesimulator;
+				TARGETED_DEVICE_FAMILY = 1;
+				TEST_TARGET_NAME = linku;
+			};
+			name = Debug;
+		};
+		75D1B60A0000000000000072 = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				GENERATE_INFOPLIST_FILE = YES;
+				PRODUCT_BUNDLE_IDENTIFIER = io.github.guotuLuo.linkuUITests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SUPPORTED_PLATFORMS = iphonesimulator;
+				TARGETED_DEVICE_FAMILY = 1;
+				TEST_TARGET_NAME = linku;
 			};
 			name = Release;
 		};

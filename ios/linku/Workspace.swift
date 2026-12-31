@@ -143,7 +143,7 @@ private struct Sessions: View {
                                 }.font(.caption)
                             }
                         }.padding(.vertical, 3)
-                    }
+                    }.accessibilityIdentifier("thread-" + session.title)
                 }
             } header: { Text("\(title)  \(rows.count)").textCase(nil) }
         }
@@ -204,7 +204,7 @@ private struct DeviceSettings: View {
         }
         .background(Backdrop())
         .confirmationDialog(local ? "清除本机连接？" : "解除与电脑的配对？", isPresented: $remove, titleVisibility: .visible) {
-            Button(local ? "清除本机连接" : "解除配对", role: .destructive) {
+            Button(local ? "确认清除" : "确认解除", role: .destructive) {
                 Task { await store.disconnect(onlyHere: local) }
             }
             Button("取消", role: .cancel) {}

@@ -6,7 +6,9 @@ const fs = require('node:fs')
 const os = require('node:os')
 const path = require('node:path')
 const { createHash } = require('node:crypto')
-const { spawn } = require('node:child_process')
+const { spawn, execFileSync } = require('node:child_process')
+const http = require('node:http')
+const simulator = process.argv[2] === '--simulator'
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 async function verify() {
@@ -20,7 +22,7 @@ async function verify() {
   const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'linku-ios-')))
   const project = path.join(dir, '测试项目')
   fs.mkdirSync(project)
-  let host
+  let host, fixture
   const executions = []
   try {
     host = await start({
@@ -31,6 +33,21 @@ async function verify() {
       vault: { encryptString: (s) => Buffer.from(s), decryptString: (b) => b.toString() },
       runner: async (_, engine, prompt, signal, options) => {
         if (prompt.includes('隐藏的本机会话')) return 'hidden'
+        if (simulator) {
+          if (prompt.includes('检查发布前的变更') && options.write) {
+            const ok = await options.approve({
+              kind: 'command',
+              detail: 'npm test',
+              reason: '运行项目测试，确认本轮改动未影响现有功能。',
+            })
+            return ok ? '审批已完成' : '已拒绝'
+          }
+          if (prompt.includes('Hello from iPhone')) {
+            executions.push(options.write)
+            return '收到手机的续聊'
+          }
+          return '从项目根目录执行测试。\n\n**命令示例**\n\n\x60\x60\x60bash\nnpm test\n\x60\x60\x60\n\n单独运行一组用例时，指定测试文件即可。'
+        }
         executions.push(options.write)
         if (options.write) {
           if (!(await options.approve({ kind: 'command', detail: 'npm test' }))) return 'cancelled'
@@ -55,6 +72,90 @@ async function verify() {
     const projectId = (await own('add-project')).id
     await own('private', { question: '隐藏的本机会话', engine: 'DSH', projectId })
     const request = await own('phone-invite', { name: 'iPhone' })
+    if (simulator) {
+      const first = await own('private', { question: '整理项目的测试入口', engine: 'Codex', projectId })
+      const second = await own('private', { question: '梳理权限校验流程', engine: 'DSH' })
+      const third = await own('private', { question: '优化会话列表滚动', engine: 'OpenCode', projectId })
+      const fourth = await own('private', {
+        question: '检查发布前的变更',
+        engine: 'Codex',
+        projectId,
+        write: true,
+        confirmWrite: projectId,
+      })
+      const ids = [first.id, second.id, third.id, fourth.id]
+      const { PHONE, RUNNER_TEMP } = process.env
+      assert.ok(PHONE && RUNNER_TEMP && process.platform === 'darwin')
+      const captures = new Set(['sessions', 'conversation', 'review', 'device'])
+      let delivered = false
+      fixture = http.createServer((req, res) => {
+        res.setHeader('cache-control', 'no-store')
+        if (req.method === 'GET' && req.url === '/invitation' && !delivered) {
+          delivered = true
+          res.end(request.code)
+          return
+        }
+        const name = req.url.slice(1)
+        if (req.method === 'GET' && captures.delete(name)) {
+          execFileSync('xcrun', ['simctl', 'io', PHONE, 'screenshot', path.join(RUNNER_TEMP, name + '.png')])
+          res.end('ok')
+          return
+        }
+        res.writeHead(404)
+        res.end()
+      })
+      await new Promise((resolve, reject) => fixture.once('error', reject).listen(19772, '127.0.0.1', resolve))
+      const test = spawn(
+        'xcodebuild',
+        [
+          '-quiet',
+          '-project',
+          'ios/linku.xcodeproj',
+          '-scheme',
+          'linku',
+          '-destination',
+          'platform=iOS Simulator,id=' + PHONE,
+          '-derivedDataPath',
+          path.join(RUNNER_TEMP, 'ios'),
+          '-parallel-testing-enabled',
+          'NO',
+          '-only-testing:linkuUITests',
+          'test',
+        ],
+        { stdio: 'inherit' }
+      )
+      let exited = false
+      const result = new Promise((resolve, reject) => {
+        test.on('error', reject)
+        test.on('close', (code) => {
+          exited = true
+          resolve(code)
+        })
+      })
+      for (let i = 0; i < 1600 && !exited; i++) {
+        if (delivered && (await own('state')).devices.some((d) => d.id === request.id)) {
+          await own('remote-rights', {
+            id: request.id,
+            ids,
+            projects: [projectId],
+            approve: true,
+            answer: true,
+            start: true,
+            edit: true,
+            reply: true,
+            stop: true,
+          })
+          break
+        }
+        await sleep(150)
+      }
+      assert.equal(await result, 0)
+      assert.equal(captures.size, 0)
+      assert.deepEqual(executions, [false])
+      assert.equal((await own('state')).devices.length, 0)
+      console.log('iPhone Simulator UI passed')
+      return
+    }
     const swift = spawn(process.argv[2], [], { stdio: ['pipe', 'inherit', 'inherit'] })
     let exited = false
     const result = new Promise((resolve, reject) => {
@@ -87,6 +188,8 @@ async function verify() {
     assert.deepEqual(executions, [true, false])
     assert.equal((await own('state')).devices.length, 0)
   } finally {
+    fixture?.close()
+    fixture?.closeAllConnections()
     host?.close()
     await relay.close()
     await fs.promises.rm(dir, { recursive: true, force: true, maxRetries: 4 })

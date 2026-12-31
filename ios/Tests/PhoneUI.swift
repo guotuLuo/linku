@@ -1,0 +1,61 @@
+// Simulator only. scripts/ios-bridge.cjs creates a fresh workspace and serves
+// its single-use invitation on the runner's loopback interface for this test.
+import XCTest
+
+final class PhoneUI: XCTestCase {
+    private func fixture(_ name: String) async throws -> String {
+        let url = URL(string: "http://127.0.0.1:19772/" + name)!
+        let (data, response) = try await URLSession.shared.data(from: url)
+        XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 200)
+        return String(decoding: data, as: UTF8.self)
+    }
+
+    @MainActor
+    func testiPhone() async throws {
+        continueAfterFailure = false
+        let code = try await fixture("invitation")
+        XCTAssertTrue(code.hasPrefix("linku1|http://127.0.0.1:"))
+        let app = XCUIApplication()
+        app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
+        app.launch()
+        func tap(_ element: XCUIElement) {
+            XCTAssertTrue(element.waitForExistence(timeout: 18))
+            element.tap()
+        }
+        tap(app.buttons["输入配对码"])
+        let field = app.secureTextFields.firstMatch
+        tap(field)
+        field.typeText(code)
+        tap(app.buttons["下一步"])
+        tap(app.buttons["连接电脑"])
+        let row = app.buttons["thread-整理项目的测试入口"]
+        XCTAssertTrue(row.waitForExistence(timeout: 24))
+        XCTAssertFalse(app.buttons["thread-隐藏的本机会话"].exists)
+        try await Task.sleep(for: .seconds(1))
+        _ = try await fixture("sessions")
+        tap(row)
+        XCTAssertTrue(app.buttons["复制代码"].firstMatch.waitForExistence(timeout: 16))
+        _ = try await fixture("conversation")
+        let text = app.descendants(matching: .any)["composer"].firstMatch
+        tap(text)
+        text.typeText("Hello from iPhone")
+        tap(app.buttons["发送"])
+        XCTAssertTrue(app.staticTexts["收到手机的续聊"].firstMatch.waitForExistence(timeout: 20))
+        tap(app.navigationBars.buttons.firstMatch)
+        tap(app.tabBars.buttons["待处理"])
+        tap(app.buttons["thread-检查发布前的变更"])
+        tap(app.buttons["查看并审批"])
+        XCTAssertTrue(app.buttons["允许一次"].waitForExistence(timeout: 10))
+        _ = try await fixture("review")
+        tap(app.buttons["允许一次"])
+        XCTAssertTrue(app.staticTexts["审批已完成"].firstMatch.waitForExistence(timeout: 15))
+        app.terminate()
+        app.launch()
+        XCTAssertTrue(row.waitForExistence(timeout: 20))
+        tap(app.tabBars.buttons["设备"])
+        _ = try await fixture("device")
+        tap(app.buttons["解除配对"].firstMatch)
+        tap(app.buttons["确认解除"])
+        XCTAssertTrue(app.buttons["输入配对码"].waitForExistence(timeout: 15))
+    }
+}

@@ -158,7 +158,7 @@ struct Conversation: View {
         } else if composing || (current != nil && store.overview?.rights.reply == true) {
             VStack(spacing: 4) {
                 TextField("发消息给 \(chosenEngine)", text: $text, axis: .vertical)
-                    .focused($focus).lineLimit(1...6)
+                    .accessibilityIdentifier("composer").focused($focus).lineLimit(1...6)
                     .padding(.horizontal, 8).padding(.top, 6).disabled(store.working)
                 HStack {
                     if writable {
