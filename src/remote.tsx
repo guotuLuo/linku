@@ -83,6 +83,7 @@ const labels = {
   tool: '运行工具',
   formatting: '整理回复',
   reconnecting: '重连中',
+  waitingWriter: '等待 Codex 释放会话',
   retry: '重试中',
 }
 export function RemoteDesk({ data, save }: { data: Snapshot; save: Save }) {

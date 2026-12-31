@@ -11,7 +11,28 @@ import { version } from '../package.json'
 import type { AgentItem } from './workspace'
 import type { Executable, ProjectOptions } from './types'
 import type { PromptQuestion, PlanStep } from '../shared/contracts'
-type RpcError = { message?: string }
+type RpcError = { code?: number; message?: string }
+type NativeTurn = {
+  id: string
+  status?: string
+  items?: { type: string; text?: string; content?: { text?: string }[] }[]
+}
+
+// Pre-1.3.0 sessions have no saved turn IDs. Match a unique completed exchange
+// locally so a later edit in Codex cannot silently advance the branch point.
+function findAnchor(turns: NativeTurn[] | undefined, anchor: { q: string; a: string }) {
+  const matches = turns?.filter((turn) => {
+    if (turn.status !== 'completed' || !Array.isArray(turn.items)) return false
+    const question = turn.items.find((x) => x.type === 'userMessage')?.content
+    const answer = [...turn.items].reverse().find((x) => x.type === 'agentMessage' || x.type === 'plan')
+    return (
+      Array.isArray(question) &&
+      question.some((x) => x.text?.includes(anchor.q.trim())) &&
+      answer?.text?.trim() === anchor.a.trim()
+    )
+  })
+  return matches?.length === 1 ? matches[0].id : undefined
+}
 interface Counts {
   inputTokens: number
   outputTokens: number
@@ -24,7 +45,7 @@ interface Notification {
   method?: string
   error?: RpcError
   result?: ProjectReply & {
-    thread?: { id: string; ephemeral?: boolean; turns?: { id: string }[] }
+    thread?: { id: string; ephemeral?: boolean; forkedFromId?: string | null; turns?: NativeTurn[] }
     model?: string
     turn?: { id: string }
   }
@@ -110,9 +131,14 @@ function projectTurn(
       retries = 0,
       lastPaint = 0
     let projectId: string | undefined
-    let projectReply: ((response: ProjectReply | undefined) => void) | undefined
+    let resumeParams: object | undefined
+    let writerTimer: ReturnType<typeof setTimeout> | undefined
+    let nextResumeId = 2
+    let writerAttempts = 0
+    let forkThrough = session?.fork?.lastTurnId
+    let projectReply: ((response: Notification['result']) => void) | undefined
     const request = (method: string, params: object) =>
-      new Promise<ProjectReply | undefined>((resolve) => {
+      new Promise<Notification['result']>((resolve) => {
         if (closed) return resolve(undefined)
         projectReply = resolve
         call(7, method, params)
@@ -125,25 +151,26 @@ function projectTurn(
       if (!closed && child.stdin.writable) child.stdin.write(JSON.stringify(obj) + '\n')
     }
     const call = (id: number, method: string, params: object) => send({ id, method, params })
-    const finish = (error: string | null, text = '') => {
+    const finish = (error: string | null, text = '', blocked = false) => {
       if (closed) return
       closed = true
       for (const ctl of prompts.values()) ctl.abort()
       projectReply?.(undefined)
       for (const finishSteer of steering.values()) finishSteer(false)
       clearTimeout(timer)
+      clearTimeout(writerTimer)
       signal?.removeEventListener('abort', cancel)
       child.stdin.end()
       const grace = setTimeout(() => {
         if (child.exitCode === null) child.kill()
       }, 1300)
       grace.unref()
-      if (error) reject(Error(error))
+      if (error) reject(blocked ? Object.assign(Error(error), { code: 'CODEX_WRITER_BUSY' }) : Error(error))
       else resolve(text.slice(0, 30000))
     }
     const interrupt = (reason: string) => {
       if (threadId && turnId) call(5, 'turn/interrupt', { threadId, turnId })
-      finish(reason)
+      finish(reason, '', !threadId && writerAttempts > 0)
     }
     const cancel = () => interrupt('已停止')
     const timer = setTimeout(() => finish('Codex 任务已超时，请重试。'), chatOnly ? 150000 : 600000)
@@ -305,6 +332,11 @@ function projectTurn(
         resolve?.(msg.result)
         return
       }
+      // Only retry a rejected thread/resume RPC. A turn/start has side effects and is never replayed.
+      if (msg.id === 2 || (typeof msg.id === 'number' && msg.id >= 10000 && msg.id < 10100)) {
+        if (msg.id !== nextResumeId || writerTimer || threadId) return
+        msg.id = 2
+      }
       // Naming is cosmetic. Older servers may not support it.
       if (typeof msg.id === 'number' && msg.id > 20) {
         steering.get(msg.id)?.(!msg.error)
@@ -313,9 +345,38 @@ function projectTurn(
       if (msg.id === 4) return
       if (msg.error) {
         if (msg.id === 2 && prior) {
+          const text = msg.error.message || ''
+          if (
+            resumeParams &&
+            msg.error.code === -32600 &&
+            text.trim() === 'thread ' + prior.id + ' already has an active writer'
+          ) {
+            const delays = [250, 550, 1000, 1800]
+            const wait = delays[writerAttempts] ?? (session?.waitForWriter && writerAttempts < 23 ? 2400 : 0)
+            if (wait) {
+              progress({ phase: 'waitingWriter' })
+              nextResumeId = 10000 + writerAttempts++
+              writerTimer = setTimeout(() => {
+                writerTimer = undefined
+                if (!closed && !signal.aborted && !threadId && resumeParams)
+                  call(nextResumeId, 'thread/resume', resumeParams)
+              }, wait)
+              return
+            }
+            finish(
+              session?.compact || session?.linkOnly
+                ? '其他 Codex 客户端正占用原会话。请退出占用它的客户端后重试。'
+                : '其他 Codex 客户端正占用原会话，消息尚未发送。',
+              '',
+              true
+            )
+            return
+          }
           finish(
-            describeFailure(msg.error.message || '', network) ||
-              '无法续接原 Codex 会话。请检查所选账号和会话是否仍存在，或新建会话。'
+            describeFailure(text, network) ||
+              (session?.fork
+                ? 'Codex 无法创建原生分支，原会话未更改。'
+                : '未能打开原 Codex 会话。请检查账号、目录及归档状态。')
           )
           return
         }
@@ -343,13 +404,25 @@ function projectTurn(
           projectId = await codexProject(project, request).catch(() => undefined)
           if (closed) return
         }
-        call(2, session?.fork ? 'thread/fork' : prior ? 'thread/resume' : 'thread/start', {
+        if (prior && session?.fork?.anchor && !forkThrough) {
+          const source = await request('thread/read', { threadId: prior.id, includeTurns: true })
+          if (closed) return
+          if (source?.thread?.id === prior.id)
+            forkThrough = findAnchor(source.thread.turns, session.fork.anchor)
+          if (!forkThrough) {
+            finish('无法核对上次成功的对话，未创建分支。请释放原会话后重试。')
+            return
+          }
+        }
+        const params = {
           cwd: project.dir,
           ...(prior
             ? {
                 threadId: prior.id,
                 excludeTurns: !session?.fork,
-                ...(session?.fork ? { ...session.fork, ephemeral: false } : {}),
+                ...(session?.fork
+                  ? { lastTurnId: forkThrough, ephemeral: false, deferGoalContinuation: true }
+                  : {}),
               }
             : { ephemeral: !session, projectId }),
           ...(reader && !prior ? { dynamicTools: projectTools } : {}),
@@ -375,7 +448,9 @@ function projectTurn(
                 (write
                   ? 'Edit only the files needed for this request. Preserve unrelated work and report verification results.'
                   : 'Read-only inspection. Never modify files.')),
-        })
+        }
+        if (prior && !session?.fork) resumeParams = params
+        call(2, session?.fork ? 'thread/fork' : prior ? 'thread/resume' : 'thread/start', params)
       } else if (msg.id === 2) {
         threadId = r?.thread?.id
         if (session?.fork && prior) {
@@ -383,7 +458,8 @@ function projectTurn(
             !threadId ||
             threadId === prior.id ||
             r?.thread?.ephemeral ||
-            (session.fork.lastTurnId && r?.thread?.turns?.at(-1)?.id !== session.fork.lastTurnId)
+            (r?.thread?.forkedFromId && r.thread.forkedFromId !== prior.id) ||
+            (forkThrough && r?.thread?.turns?.at(-1)?.id !== forkThrough)
           ) {
             finish('Codex 未确认分支位置，请使用文字分支。')
             return

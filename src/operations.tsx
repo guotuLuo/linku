@@ -240,21 +240,23 @@ export function TaskDesk({
                 {data.projects.find((x) => x.id === t.projectId)?.name || '项目外'} · {t.engine} ·{' '}
                 {job?.approval
                   ? '待审批'
-                  : job?.input
-                    ? '待回答'
-                    : t.paused
-                      ? '队列已暂停'
-                      : t.queue?.[0]?.waiting
-                        ? '等待项目空闲'
-                        : job?.compacting
-                          ? '压缩中'
-                          : p.status === 'busy'
-                            ? p.tools?.at(-1)?.label || '运行中'
-                            : t.interrupted
-                              ? '已中断'
-                              : p.status === 'error'
-                                ? '已停止或失败'
-                                : '已完成'}
+                  : job?.phase === 'waitingWriter'
+                    ? '等待 Codex 释放会话'
+                    : job?.input
+                      ? '待回答'
+                      : t.paused
+                        ? '队列已暂停'
+                        : t.queue?.[0]?.waiting
+                          ? '等待项目空闲'
+                          : job?.compacting
+                            ? '压缩中'
+                            : p.status === 'busy'
+                              ? p.tools?.at(-1)?.label || '运行中'
+                              : t.interrupted
+                                ? '已中断'
+                                : p.status === 'error'
+                                  ? '已停止或失败'
+                                  : '已完成'}
                 {t.queue?.length ? ' · 排队 ' + t.queue.length : ''}
               </small>
               <Plan steps={job?.steps} />

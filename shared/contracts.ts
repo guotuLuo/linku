@@ -296,7 +296,8 @@ export interface Activity {
   loop?: string
   at: number
   engine: Engine
-  phase: 'starting' | 'connected' | 'thinking' | 'tool' | 'formatting' | 'reconnecting' | 'retry'
+  phase:
+    'starting' | 'connected' | 'thinking' | 'tool' | 'formatting' | 'reconnecting' | 'retry' | 'waitingWriter'
   network?: Network
   actualModel?: string
   attempt?: number
@@ -309,6 +310,7 @@ export interface Activity {
 }
 export type Decision = 'accept' | 'reject'
 export interface Turn {
+  resumeBlocked?: boolean
   nativeTurn?: string
   steps?: PlanStep[]
   imported?: boolean
@@ -342,6 +344,17 @@ export interface Turn {
   baseModel?: string
   usage?: Usage
   tools?: (Tool & { at: number; ended?: number })[]
+}
+// 1.2.x preserved the question but did not distinguish writer conflicts from other resume failures.
+export function unsentCodexTurn(p?: Turn) {
+  return (
+    !!p &&
+    p.status === 'error' &&
+    p.context !== false &&
+    !p.nativeTurn &&
+    (p.resumeBlocked === true ||
+      p.a === '无法续接原 Codex 会话。请检查所选账号和会话是否仍存在，或新建会话。')
+  )
 }
 export interface NativeSession {
   id: string
@@ -568,7 +581,7 @@ export interface Api {
       plan?: boolean
     }
   >
-  fork: Endpoint<ById & { index: number; side?: boolean; native?: boolean }, ById>
+  fork: Endpoint<ById & { index: number; side?: boolean; native?: boolean; recoverAt?: number }, ById>
   history: Endpoint<
     { engine: Engine; projectId?: string; key?: string },
     { rows: NativeHistory[]; id?: string }

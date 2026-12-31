@@ -92,7 +92,8 @@ export interface SessionOptions {
   store: string
   existing?: CodexSession
   linkOnly?: boolean
-  fork?: { lastTurnId?: string }
+  fork?: { lastTurnId?: string; anchor?: { q: string; a: string } }
+  waitForWriter?: boolean
   plan?: boolean
   resetPlan?: boolean
   compact?: boolean

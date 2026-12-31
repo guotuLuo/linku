@@ -35,6 +35,7 @@ import {
   isDeviceRole,
   isEffort,
   isEngine,
+  unsentCodexTurn,
   type Agent,
   type Device,
   type Activity,
@@ -480,6 +481,12 @@ async function start({
     })
     const progress: Progress = (fields) => {
       if (jobs.get(key) !== ctl) return
+      if (turn && options.project && options.write) {
+        // Exclude changes made by the other writer before this turn owns the thread.
+        if (fields.phase === 'waitingWriter') delete ctl.baseline
+        if (fields.phase === 'thinking' && ctl.progress.phase === 'waitingWriter')
+          ctl.baseline = image(options.project.dir)
+      }
       if (turn && fields.network) turn.network = fields.network
       if (turn && fields.actualModel) turn.actualModel = fields.actualModel
       if (turn && fields.phase === 'retry') turn.retries = fields.attempt
@@ -575,7 +582,7 @@ async function start({
         if (before && p && turn) {
           writers.delete(p.id)
           try {
-            capture(dir, p, turn, before)
+            if (ctl.baseline) capture(dir, p, turn, ctl.baseline)
           } catch {
             ctl.progress.loop = '快照不可用'
           }
@@ -1323,6 +1330,21 @@ async function start({
       )
       const tid = id()
       let branch: Thread['codexSession']
+      const recovery = b.recoverAt !== undefined ? thread.pairs.at(-1) : undefined
+      if (b.recoverAt !== undefined) {
+        requireThat(
+          b.native === true &&
+            recovery &&
+            recovery.at === b.recoverAt &&
+            unsentCodexTurn(recovery) &&
+            (!recovery.imageCount || recovery.attachments?.length) &&
+            !thread.pairs.slice(index + 1).some((p) => p.status === 'done' && p.context !== false),
+          '会话已更新，请检查最后一条消息。',
+          409
+        )
+      }
+      const idleQueue = () =>
+        !thread.queue?.length || (!!recovery && !!thread.paused && !thread.queue.some((i) => i.edit))
       if (b.native === true) {
         const prior = thread.codexSession,
           p = thread.pairs[index]
@@ -1333,9 +1355,9 @@ async function start({
             thread.engine === 'Codex' &&
             !b.side &&
             p.context !== false &&
-            (p.nativeTurn || (index === thread.pairs.length - 1 && !p.inherited)) &&
+            (recovery || p.nativeTurn || (index === thread.pairs.length - 1 && !p.inherited)) &&
             !jobs.has(thread.id) &&
-            !thread.queue?.length,
+            idleQueue(),
           '该轮暂不支持原生分支',
           409
         )
@@ -1344,9 +1366,11 @@ async function start({
         requireThat(
           state.threads.includes(thread) &&
             thread.pairs[index] === p &&
+            thread.codexSession === prior &&
+            (!recovery || thread.pairs.at(-1) === recovery) &&
             (!thread.projectId || project) &&
             !jobs.has(thread.id) &&
-            !thread.queue?.length
+            idleQueue()
         )
         if (project) checkedFolder(project.dir)
         try {
@@ -1356,7 +1380,10 @@ async function start({
             write: false,
             session: {
               existing: prior,
-              fork: { lastTurnId: p.nativeTurn },
+              fork: {
+                lastTurnId: p.nativeTurn,
+                anchor: recovery && !p.nativeTurn ? { q: p.q, a: p.a } : undefined,
+              },
               store: dir,
               title: ('分支 · ' + thread.title).slice(0, 70),
               bind(v) {
@@ -1369,6 +1396,12 @@ async function start({
         }
         requireThat(branch && !closing && state.threads.includes(thread), '无法创建原生分支', 409)
       }
+      if (recovery) {
+        // Never dispatch from a fork operation or transfer the parent's write grant/queue.
+        ;(state.drafts ??= {})[draftKey(tid)] = recovery.q
+        if (recovery.attachments?.length) (state.draftFiles ??= {})[draftKey(tid)] = [...recovery.attachments]
+        thread.seenAt = recovery.at
+      }
       const copies = thread.pairs
         .slice(0, index + 1)
         .filter((p) => (p.status === 'done' && p.context !== false) || p === thread.pairs[index])
@@ -1378,6 +1411,7 @@ async function start({
         parentId: thread.id,
         at: Date.now(),
         codexSession: branch,
+        reviewOf: thread.reviewOf,
         side: b.side === true,
         privateLocal: true,
         title: ((b.side ? '旁聊 · ' : '分支 · ') + thread.title).slice(0, 70),
@@ -2309,6 +2343,7 @@ async function start({
           ? {
               store: dir,
               existing: t.codexSession,
+              waitForWriter: retry && last?.resumeBlocked === true,
               plan: b.plan === true,
               resetPlan: !!last?.plan && b.plan !== true,
               title: question.slice(0, 70),
@@ -2457,7 +2492,12 @@ async function start({
       })
         .then(
           (a) => Object.assign(pair, { a, status: 'done' }),
-          (err) => Object.assign(pair, { a: err.message, status: 'error' })
+          (err) =>
+            Object.assign(pair, {
+              a: err.message,
+              status: 'error',
+              resumeBlocked: t.engine === 'Codex' && err.code === 'CODEX_WRITER_BUSY' ? true : undefined,
+            })
         )
         .finally(() => {
           for (const tool of pair.tools || []) if (tool.status === 'busy') tool.status = 'interrupted'

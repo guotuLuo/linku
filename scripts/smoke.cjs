@@ -1266,6 +1266,93 @@ async function checkStoredLink(exe,engine){
     throw e
   }finally{await app.close();process.argv.pop()}
 }
+// Hold a real Codex writer open like the desktop viewer. Never use the signed-in profile.
+async function checkWriter(page,home,observed,legacy){
+  const workspace=path.join(root,'store','workspace.json')
+  const state=()=>JSON.parse(fs.readFileSync(workspace,'utf8'))
+  const original=state().threads.find(t=>!t.projectId)
+  const parent=()=>state().threads.find(t=>t.id===original.id)
+  const {id:threadId,scope,storage}=original.codexSession
+  const dir=storage==='native'?home:path.join(root,'store','codex-sessions',scope)
+  const cli=require('../build/host/agents.js').detect().Codex.exe
+  const proc=spawn(cli,['app-server','--disable','plugins','--disable','apps'],{
+    cwd:root,windowsHide:true,stdio:['pipe','pipe','ignore'],
+    env:{...process.env,CODEX_HOME:dir,CODEX_SQLITE_HOME:dir}
+  })
+  const closed=new Promise(resolve=>proc.once('close',resolve))
+  const lines=require('node:readline').createInterface({input:proc.stdout})[Symbol.asyncIterator]()
+  const write=msg=>proc.stdin.write(JSON.stringify(msg)+'\n')
+  const call=async(id,method,params)=>{
+    write({id,method,params})
+    while(true){
+      const {value,done}=await lines.next()
+      assert.ok(!done,'fixture stopped before '+method)
+      const msg=JSON.parse(value)
+      if(msg.id!==id)continue
+      assert.ok(!msg.error,method+': '+msg.error?.message)
+      return msg.result
+    }
+  }
+  const timer=setTimeout(()=>proc.kill(),45000)
+  const {click,shot}=ui(page)
+  const input=page.getByLabel('输入问题')
+  const blocked='这是尚未发出的消息'
+  try{
+    await call(1,'initialize',{clientInfo:{name:'fixture_viewer',version:'1.0.0'},capabilities:{experimentalApi:true}})
+    write({method:'initialized',params:{}})
+    assert.equal((await call(2,'thread/read',{threadId,includeTurns:true})).thread.turns.length,1)
+    assert.equal((await call(3,'thread/resume',{threadId,excludeTurns:true})).thread.status.type,'idle')
+    await input.fill(blocked)
+    await click('发送')
+    await page.locator('.liveStatus').filter({hasText:'释放会话'}).waitFor()
+    if(process.argv.includes('--short-lock')){
+      proc.stdin.end()
+      await closed
+      await page.locator('.exchange').nth(1).locator('.prose').waitFor({timeout:12000})
+      assert.equal(parent().codexSession.id,threadId)
+      assert.equal(state().threads.filter(t=>t.codexSession).length,1)
+      assert.equal(observed.length,2)
+      assert.ok(observed[1].previous)
+      console.log('Temporary Codex writer released, resumed the original thread and sent exactly once')
+      return
+    }
+    await ui(page).button('等待原会话').waitFor({timeout:11000})
+    assert.ok(parent().pairs.at(-1).resumeBlocked)
+    assert.equal(observed.length,1)
+    await shot('codex-writer')
+    await input.fill('保留原会话草稿')
+    await click('分支续聊')
+    await page.locator('.recentThreads .thread.selected').filter({hasText:'分支 · '}).waitFor({timeout:15000})
+    await page.waitForFunction(text=>document.querySelector('textarea[aria-label="输入问题"]')?.value===text,blocked)
+    assert.equal(observed.length,1)
+    const fork=state().threads.find(t=>t.parentId===original.id)
+    assert.ok(fork.codexSession?.id && fork.codexSession.id!==threadId)
+    assert.equal(parent().codexSession.id,threadId)
+    await click('发送')
+    await page.locator('.exchange').nth(1).locator('.prose').waitFor({timeout:12000})
+    assert.equal(observed.length,2)
+    assert.ok(observed[1].previous)
+    await page.locator('.recentThreads .thread').filter({hasText:original.title}).filter({hasNotText:'分支'}).first().click()
+    await ui(page).button('等待原会话').waitFor()
+    assert.equal(await input.inputValue(),'保留原会话草稿')
+    await click('等待原会话')
+    await page.locator('.liveStatus').filter({hasText:'释放会话'}).waitFor()
+    proc.stdin.end()
+    await closed
+    await page.locator('.exchange').nth(1).locator('.prose').waitFor({timeout:12000})
+    assert.equal(observed.length,3)
+    assert.ok(observed[2].previous && !observed[2].branch)
+    assert.equal(parent().codexSession.id,threadId)
+    assert.equal(parent().pairs.length,2)
+    assert.equal(await input.inputValue(),'保留原会话草稿')
+    console.log('Idle Codex writer, no accidental send, '+(legacy?'legacy ':'')+'native fork with draft, independent context and same-ID recovery OK')
+  }catch(e){await shot('codex-writer-error');throw e}
+  finally{
+    if(!proc.stdin.writableEnded)proc.stdin.end()
+    await closed
+    clearTimeout(timer)
+  }
+}
 async function codexLoopback(exe){
   // Keep the simulated login outside the workbench data directory, as on a real installation.
   const home=fs.mkdtempSync(path.join(require('node:os').tmpdir(),'bb-test-codex-'))
@@ -1283,7 +1370,10 @@ async function codexLoopback(exe){
     calls++
     const body=JSON.parse(Buffer.concat(chunks))
     const tools=body.tools?.map(t=>t.name)||[]
-    if(process.argv.includes('--attachments')){
+    if(process.argv.includes('--writer')){
+      const input=JSON.stringify(body.input)
+      observed.push({previous:input.includes('原会话测试标记')&&input.includes('BullBear Codex reply 1'),branch:input.includes('BullBear Codex reply 2')})
+    }else if(process.argv.includes('--attachments')){
       const parts=body.input.flatMap(i=>Array.isArray(i.content)?i.content:[])
       observed.push({long:parts.some(p=>p.text?.includes(attachmentSample)&&p.text.includes('checkOrder')&&p.text.includes('updated')),
         picture:parts.some(p=>p.type==='input_image' && p.image_url?.startsWith('data:image/png;base64,'))})
@@ -1332,6 +1422,28 @@ async function codexLoopback(exe){
       page.setDefaultTimeout(6000)
       await page.locator('.startChat h1').getByText('codex-test').waitFor()
       await click('开始新会话')
+      if(process.argv.includes('--writer')){
+        const legacy=process.argv.includes('--legacy')
+        await page.getByLabel('输入问题').fill('原会话测试标记')
+        await click('发送')
+        await page.locator('.responseTools').waitFor({timeout:18000})
+        if(legacy){
+          await app.close()
+          const ws=path.join(root,'store','workspace.json')
+          const data=JSON.parse(fs.readFileSync(ws,'utf8'))
+          for(const t of data.threads)for(const p of t.pairs)delete p.nativeTurn
+          fs.writeFileSync(ws,JSON.stringify(data))
+          fs.rmSync(path.join(root,'WebView2','EBWebView','DevToolsActivePort'),{force:true})
+          app=await windowsApp(exe)
+          page=await app.firstWindow()
+          page.setDefaultTimeout(6000)
+          await page.locator('.recentThreads .thread').filter({hasText:'原会话测试标记'}).click()
+          await page.locator('.responseTools').waitFor()
+        }
+        await page.waitForTimeout(1400)
+        await checkWriter(page,home,observed,legacy)
+        return
+      }
       if(process.argv.includes('--native-compact')){
         const input=page.getByLabel('输入问题')
         await input.fill('本地续接示例')

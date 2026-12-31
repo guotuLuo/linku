@@ -1647,6 +1647,151 @@ test('Codex app-server plan, interactive answer and bounded native fork use real
   assert.equal(binding.id, 'fork')
 })
 
+test('Codex writer conflicts retry only resume, never replay a turn, and stop promptly', async (t) => {
+  const { projectTurn } = require('../build/host/project-codex.js')
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'bb-codex-writer-'))
+  t.after(() => fs.promises.rm(root, { recursive: true, force: true, maxRetries: 12, retryDelay: 100 }))
+  fs.writeFileSync(
+    path.join(root, 'app-server'),
+    [
+      'const send = m => console.log(JSON.stringify(m))',
+      'let count=0',
+      "require('node:readline').createInterface({input:process.stdin}).on('line',line=>{",
+      'const {method,id,params}=JSON.parse(line), mode=process.env.FIXTURE_SCENARIO',
+      "if(method==='initialize')return send({id,result:{}})",
+      "if(method==='thread/resume'||method==='turn/start'||method==='thread/fork')require('fs').appendFileSync(mode,method+'\\n')",
+      "const error={code:-32600,message:'thread held already has an active writer'}",
+      "if(method==='thread/resume'){",
+      " if(mode==='auth')return send({id,error:{code:-32600,message:'unauthorized'}})",
+      " if(mode==='other')return send({id,error:{...error,message:'thread different already has an active writer'}})",
+      " if(mode==='stop'||(mode==='short'&&!count++))return send({id,error})",
+      " return send({id,result:{thread:{id:'held',ephemeral:false}}})}",
+      "if(method==='turn/start'){",
+      " if(mode==='after')return send({id,error})",
+      " send({id,result:{turn:{id:'new'}}})",
+      " send({method:'item/completed',params:{threadId:'held',item:{type:'agentMessage',text:'OK'}}})",
+      " send({method:'turn/completed',params:{threadId:'held',turn:{status:'completed'}}})}",
+      "if(method==='thread/read'){",
+      " const turn={id:'T',status:'completed',items:[{type:'userMessage',content:[{text:'q'}]},{type:'agentMessage',text:'a'}]}",
+      " send({id,result:{thread:{id:'held',turns:[turn,turn]}}})}",
+      '})',
+    ].join('\n')
+  )
+  const attempt = (name) => {
+    const ctrl = new AbortController()
+    return projectTurn(
+      { exe: process.execPath },
+      'hello',
+      AbortSignal.any([ctrl.signal, AbortSignal.timeout(3500)]),
+      {
+        project: { dir: root },
+        chatOnly: true,
+        write: false,
+        env: { ...process.env, FIXTURE_SCENARIO: name },
+        config: { home: root },
+        effort: 'default',
+        progress: (update) => {
+          if (name === 'stop' && update.phase === 'waitingWriter') setTimeout(() => ctrl.abort(), 25)
+        },
+        session: {
+          store: root,
+          title: 'test',
+          existing: { id: 'held' },
+          bind() {
+            throw Error('unexpected rebind')
+          },
+          ...(name === 'ambiguous' ? { fork: { anchor: { q: 'q', a: 'a' } } } : {}),
+        },
+      }
+    )
+  }
+  const methods = (name) => fs.readFileSync(path.join(root, name), 'utf8').trim().split('\n')
+  assert.equal(await attempt('short'), 'OK')
+  assert.deepEqual(methods('short'), ['thread/resume', 'thread/resume', 'turn/start'])
+  await assert.rejects(attempt('auth'), /登录已失效/)
+  await assert.rejects(attempt('other'), /未能打开/)
+  await assert.rejects(attempt('stop'), /已停止/)
+  await assert.rejects(attempt('after'), /请求失败/)
+  await assert.rejects(attempt('ambiguous'), /无法核对/)
+  await delay(310)
+  for (const name of ['auth', 'other', 'stop']) assert.deepEqual(methods(name), ['thread/resume'])
+  assert.deepEqual(methods('after'), ['thread/resume', 'turn/start'])
+  assert.equal(fs.existsSync(path.join(root, 'ambiguous')), false)
+})
+
+test('a blocked Codex question can become a native branch draft without transferring grants, files outside the question or queued work', async (t) => {
+  const folder = tmp(t)
+  let release,
+    calls = 0
+  const { own, pair, restart } = await fixture(
+    t,
+    async (_, engine, input, signal, o) => {
+      if (o.session.fork) {
+        assert.equal(o.session.existing.id, 'original')
+        assert.equal(o.session.fork.lastTurnId, 't1')
+        assert.equal(o.write, false)
+        o.session.bind({ id: 'branch', storage: 'native', scope: 'config' })
+        return ''
+      }
+      if (++calls === 1) {
+        o.session.bind({ id: 'original', storage: 'native', scope: 'config' })
+        o.progress({ nativeTurn: 't1' })
+        return 'ok'
+      }
+      o.progress({ phase: 'waitingWriter' })
+      await new Promise((resolve) => {
+        release = resolve
+      })
+      throw Object.assign(Error('busy'), { code: 'CODEX_WRITER_BUSY' })
+    },
+    { chooseDirectory: async () => folder }
+  )
+  const { id: projectId } = await own('add-project')
+  const { id } = await own('private', {
+    ...plain,
+    projectId,
+    write: true,
+    confirmWrite: projectId,
+    rememberWrite: true,
+  })
+  await until(async () => (await getThread(own, id)).pairs[0].status === 'done')
+  const key = 'thread:' + id
+  await own('draft-files', { key, add: [sampleText, sampleImage] })
+  const fileIds = (await own('state')).draftFiles[key].map((f) => f.id)
+  await own('private', { ...plain, id, question: 'followup', fileIds, write: true })
+  await until(() => !!release)
+  fs.writeFileSync(path.join(folder, 'other-writer.txt'), 'external')
+  await own('queue', { id, action: 'add', text: 'queued', write: true })
+  await own('save-draft', { key, text: 'separate draft' })
+  release()
+  await until(async () => (await getThread(own, id)).pairs[1].status === 'error')
+  const original = await getThread(own, id)
+  assert.equal(original.pairs[1].resumeBlocked, true)
+  assert.equal(original.pairs[1].review, undefined)
+  const payload = { id, index: 0, native: true, recoverAt: original.pairs[1].at }
+  await assert.rejects(own('fork', { ...payload, recoverAt: 0 }), /409/)
+  await assert.rejects(own('fork', { ...payload, native: false }), /409/)
+  const mobile = await pair('mobile', 'viewer')
+  await assert.rejects(mobile('fork', payload), /403/)
+  const { id: fork } = await own('fork', payload)
+  const s = await own('state')
+  assert.equal((await getThread(own, id)).codexSession.id, 'original')
+  assert.equal((await getThread(own, id)).queue.length, 1)
+  assert.equal((await getThread(own, fork)).codexSession.id, 'branch')
+  assert.equal((await getThread(own, fork)).pairs.length, 1)
+  assert.equal((await getThread(own, fork)).queue, undefined)
+  assert.deepEqual(s.editGrants, [id])
+  assert.equal(s.drafts[key], 'separate draft')
+  assert.equal(s.drafts['thread:' + fork], 'followup')
+  assert.deepEqual(
+    s.draftFiles['thread:' + fork].map((f) => f.id),
+    fileIds
+  )
+  await restart()
+  assert.equal((await own('state')).drafts['thread:' + fork], 'followup')
+  assert.equal(calls, 2)
+})
+
 test('sync appends only new completed local turns without starting a model or replacing newer drafts', async (t) => {
   const home = tmp(t),
     folder = fs.realpathSync.native(tmp(t)),

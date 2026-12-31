@@ -29,6 +29,7 @@ import {
   LockKeyhole,
   ShieldCheck,
   RotateCw,
+  GitFork,
   AlertCircle,
   Folder,
   FileText,
@@ -50,6 +51,7 @@ import type { LucideIcon } from 'lucide-react'
 import {
   efforts,
   draftKey,
+  unsentCodexTurn,
   errorMessage,
   type Upload,
   type EditDecision,
@@ -126,6 +128,7 @@ export function LiveStatus({ job, since }: { job?: Activity; since?: number }) {
         : {
             starting: '正在启动',
             connected: '正在连接模型',
+            waitingWriter: '正在等其他 Codex 客户端释放会话',
             thinking: '正在生成回复',
             tool: '正在使用工具',
             reconnecting: '正在重新连接',
@@ -160,6 +163,7 @@ function Exchange({
   engine,
   last,
   retry,
+  recover,
   job,
   canRetry,
   actions,
@@ -171,6 +175,7 @@ function Exchange({
   engine: Engine
   last: boolean
   retry: () => void
+  recover?: () => void
   job?: Activity
   actions?: React.ReactNode
   canRetry: boolean
@@ -215,13 +220,39 @@ function Exchange({
         ) : p.status === 'error' ? (
           <div className={'failedTurn ' + (stopped ? 'stopped' : '')}>
             {stopped ? <CircleSlash /> : <AlertCircle />}
-            <span>{stopped ? '已停止生成' : p.a}</span>
+            <span>
+              {stopped
+                ? '已停止生成'
+                : engine === 'Codex' && unsentCodexTurn(p) && !p.resumeBlocked
+                  ? '上次未能续接 Codex 会话，消息尚未发送。'
+                  : p.a}
+            </span>
             {actions}
             {last && canRetry && (
-              <button className="retry" onClick={retry}>
-                <RotateCw />
-                重试
-              </button>
+              <>
+                <button
+                  className="retry"
+                  onClick={retry}
+                  title={
+                    p.resumeBlocked
+                      ? '退出占用此会话的 Codex 客户端后自动续接，最多等 50 秒，可随时停止'
+                      : undefined
+                  }
+                >
+                  <RotateCw />
+                  {p.resumeBlocked ? '等待原会话' : recover ? '重试原会话' : '重试'}
+                </button>
+                {recover && (
+                  <button
+                    className="retry"
+                    onClick={recover}
+                    title="从上次成功回复创建 Codex 原生分支，带入消息和附件，确认后发送"
+                  >
+                    <GitFork />
+                    分支续聊
+                  </button>
+                )}
+              </>
             )}
           </div>
         ) : (
@@ -814,6 +845,18 @@ export function PrivateChat({
     }
     setSending(false)
   }
+  const recoverBranch = async () => {
+    if (!thread || !last || sending || busy || !host) return
+    const index = thread.pairs.map((p) => p.status === 'done' && p.context !== false).lastIndexOf(true)
+    if (index < 0) return setNotice('没有可续接的已完成轮次。')
+    setSending(true)
+    try {
+      const result = await perform('fork', { id: thread.id, index, native: true, recoverAt: last.at })
+      if (result) open(result.id, { choice, effort: mode, projectId: project?.id })
+    } finally {
+      setSending(false)
+    }
+  }
   const send = async (retry = false, decision?: EditDecision, defer = false) => {
     if (!host || busy || editing || !found || !choice.configId || sending || attaching || (!retry && !ready))
       return
@@ -836,6 +879,8 @@ export function PrivateChat({
       showConflict(true)
       return
     }
+    if (retry && engine === 'Codex' && unsentCodexTurn(last) && !context)
+      return setNotice('请先在输入选项中打开「保存并续接 Codex 会话」，再重试原会话。')
     if (retry && last?.imageCount && !last.attachments?.length) {
       setText(last.q)
       setNotice('请重新附加图片后发送')
@@ -1150,8 +1195,20 @@ export function PrivateChat({
                     engine={engine}
                     last={p === last}
                     job={job}
-                    canRetry={host && found && !sending && !editing}
+                    canRetry={host && found && !sending && !editing && !busy && !job}
                     retry={() => send(true)}
+                    recover={
+                      host &&
+                      p === last &&
+                      engine === 'Codex' &&
+                      thread.codexSession &&
+                      context &&
+                      unsentCodexTurn(p) &&
+                      (!p.imageCount || p.attachments?.length) &&
+                      thread.pairs.some((v) => v.status === 'done' && v.context !== false)
+                        ? recoverBranch
+                        : undefined
+                    }
                     actions={
                       host ? (
                         <>
