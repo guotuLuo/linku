@@ -1,0 +1,33 @@
+const {test} = require('node:test')
+const assert = require('node:assert/strict')
+
+const repo = 'https://github.com/guotuLuo/BullBear'
+const notes = [
+  '# 版本记录',
+  '## [v2.0.0](' + repo + '/releases/tag/v2.0.0) · 分屏',
+  '',
+  '同时查看两条会话。',
+  '',
+  '## [v1.9.4](' + repo + '/releases/tag/v1.9.4) · 旧版',
+  '旧版说明。',
+].join('\r\n')
+const digest = '12ab'.repeat(16)
+
+test('发布说明只使用当前版本的正文，并链接到实际的上一版', async () => {
+  const {releaseNotes} = await import('../scripts/release-notes.mjs')
+  const {name, body} = releaseNotes(notes, 'v2.0.0', digest)
+  assert.equal(name, 'v2.0.0 · 分屏')
+  assert.ok(body.startsWith('同时查看两条会话。\n\n'))
+  assert.ok(!body.includes('旧版说明'))
+  assert.ok(body.includes(repo + '/compare/v1.9.4...v2.0.0'))
+  assert.ok(body.includes(repo + '/releases/download/v2.0.0/BullBear-2.0.0-win-x64.zip'))
+  assert.ok(body.includes(digest))
+})
+
+test('拒绝缺少或重复的版本、错误的标签链接和无效校验值', async () => {
+  const {releaseNotes} = await import('../scripts/release-notes.mjs')
+  assert.throws(() => releaseNotes(notes, 'v2.0.1', digest))
+  assert.throws(() => releaseNotes(notes + '\n' + notes, 'v2.0.0', digest))
+  assert.throws(() => releaseNotes(notes.replace('/tag/v2', '/tag/v3'), 'v2.0.0', digest))
+  assert.throws(() => releaseNotes(notes, 'v2.0.0', ''))
+})
