@@ -5,13 +5,14 @@ struct TurnView: View {
     let session: Session
     let latest: Bool
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 11) {
             Text(message.q)
                 .textSelection(.enabled).padding(.vertical, 11).padding(.horizontal, 15)
                 .background(Color.accentColor.opacity(0.11), in: UnevenRoundedRectangle(
                     topLeadingRadius: 19, bottomLeadingRadius: 19, bottomTrailingRadius: 5, topTrailingRadius: 19))
                 .padding(.leading, 26).frame(maxWidth: .infinity, alignment: .trailing)
                 .contextMenu { Button("复制") { copyText(message.q) } }
+                .padding(.bottom, 7)
             HStack {
                 EngineMark(engine: session.engine)
                 Text(session.engine).font(.subheadline.weight(.semibold))
@@ -21,10 +22,10 @@ struct TurnView: View {
             if latest { Execution(session: session) }
             if !message.a.isEmpty {
                 Answer(text: message.a).equatable()
-                CopyText(value: message.a, showLabel: true)
             }
-            if (message.changes ?? 0) > 0 {
-                ToolLauncher(session: session, turn: message)
+            HStack(spacing: 12) {
+                if !message.a.isEmpty { CopyText(value: message.a, showLabel: true) }
+                if (message.changes ?? 0) > 0 { ToolLauncher(session: session, turn: message) }
             }
             if message.truncated == true {
                 Text("长消息已截断，请在电脑上查看全文。").font(.caption).foregroundStyle(.secondary)
@@ -143,7 +144,9 @@ private struct Answer: View, Equatable {
                             .font(.system(.footnote, design: .monospaced))
                             .textSelection(.enabled).padding(14)
                     }
-                }.background(Color(uiColor: .secondarySystemBackground), in: .rect(cornerRadius: 15))
+                }
+                .background(Color.secondary.opacity(0.065), in: .rect(cornerRadius: 14))
+                .overlay { RoundedRectangle(cornerRadius: 14).stroke(Color.secondary.opacity(0.14), lineWidth: 0.6).allowsHitTesting(false) }
             } else {
                 let raw = block.value.trimmingCharacters(in: .newlines)
                 let rich = try? AttributedString(markdown: raw, options: .init(

@@ -6,7 +6,7 @@ final class PhoneUI: XCTestCase {
     private func fixture(_ name: String) async throws -> String {
         let url = URL(string: "http://127.0.0.1:19772/" + name)!
         let (data, response) = try await URLSession.shared.data(from: url)
-        XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 200)
+        XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 200, "fixture \(name)")
         return String(decoding: data, as: UTF8.self)
     }
 
@@ -18,8 +18,8 @@ final class PhoneUI: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
         app.launch()
-        func tap(_ element: XCUIElement) {
-            XCTAssertTrue(element.waitForExistence(timeout: 18))
+        func tap(_ element: XCUIElement, line: UInt = #line) {
+            XCTAssertTrue(element.waitForExistence(timeout: 18), "Missing control at line \(line)", line: line)
             element.tap()
         }
         tap(app.buttons["输入配对码"])
@@ -34,7 +34,8 @@ final class PhoneUI: XCTestCase {
         try await Task.sleep(for: .seconds(1))
         _ = try await fixture("sessions")
         tap(row)
-        XCTAssertTrue(app.buttons["复制代码"].firstMatch.waitForExistence(timeout: 16))
+        XCTAssertTrue(app.buttons["复制代码"].firstMatch.waitForExistence(timeout: 18), "Conversation did not present code")
+        try await Task.sleep(for: .milliseconds(700))
         _ = try await fixture("conversation")
         _ = try await fixture("dark")
         try await Task.sleep(for: .milliseconds(800))

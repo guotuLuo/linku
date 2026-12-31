@@ -21,8 +21,10 @@ struct Workspace: View {
             .navigationTitle(store.tab.rawValue)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
-                    Image("Mark").resizable().frame(width: 28, height: 28)
-                        .clipShape(.rect(cornerRadius: 8)).accessibilityLabel("linku")
+                    HStack(spacing: 8) {
+                        Image("Mark").resizable().frame(width: 25, height: 25).clipShape(.rect(cornerRadius: 7))
+                        Text(verbatim: "linku").font(.headline.weight(.bold)).tracking(-0.65)
+                    }.padding(.horizontal, 3).accessibilityElement(children: .combine)
                 }
                 ToolbarItem(placement: .principal) { Color.clear.frame(width: 1, height: 1) }
                 ToolbarItem(placement: .topBarTrailing) {
@@ -31,8 +33,8 @@ struct Workspace: View {
                             Circle().fill(store.online ? Color.green : Color.secondary).frame(width: 7, height: 7)
                             Text(store.online ? "电脑在线" : (store.network != nil ? "离线" : "连接中"))
                             Image(systemName: "arrow.clockwise")
-                        }.font(.footnote).foregroundStyle(.secondary)
-                    }.accessibilityLabel("刷新连接")
+                        }.font(.footnote.weight(.medium)).foregroundStyle(Color.secondary)
+                    }.buttonStyle(.plain).accessibilityLabel("刷新连接")
                 }
             }
             .navigationDestination(for: Store.Screen.self) { screen in
@@ -60,6 +62,7 @@ private struct Sessions: View {
     @EnvironmentObject private var store: Store
     @State private var query = ""
     @FocusState private var searching: Bool
+    @State private var height: CGFloat = 0
     let pending: Bool
 
     private var sessions: [Session] {
@@ -73,15 +76,15 @@ private struct Sessions: View {
         let list = sessions
         VStack(spacing: 0) {
             ConnectionWarning()
-            HStack {
-                Text(pending ? "待处理" : "会话").font(.largeTitle.bold())
+            HStack(spacing: 8) {
+                Text(pending ? "待处理" : "会话").font(.title.bold())
                 Spacer()
                 if !pending { ToolLauncher() }
                 if !pending && store.canStart {
-                    NavigationLink(value: Store.Screen.compose) {
+                    Button { searching = false; store.path.append(.compose) } label: {
                         Image(systemName: "square.and.pencil").font(.title3)
                             .frame(width: 44, height: 44).contentShape(.rect)
-                    }.buttonStyle(ToolButtonStyle()).disabled(!store.online).accessibilityLabel("新建会话")
+                    }.buttonStyle(ToolButtonStyle(prominent: true)).disabled(!store.online).accessibilityLabel("新建会话")
                 }
             }.padding(.horizontal, 20).padding(.vertical, 6)
             if !store.records.isEmpty && (!pending || store.records.contains(where: \.attention)) {
@@ -96,7 +99,8 @@ private struct Sessions: View {
                     }
                 }
                 .padding(.vertical, 9).padding(.horizontal, 12)
-                .background(Color(uiColor: .tertiarySystemFill), in: .rect(cornerRadius: 12))
+                .background(Color.secondary.opacity(0.095), in: .rect(cornerRadius: 12))
+                .overlay { RoundedRectangle(cornerRadius: 12).stroke(Color.accentColor.opacity(searching ? 0.56 : 0), lineWidth: 1) }
                 .padding(.horizontal, 20).padding(.top, 5)
             }
             if store.overview == nil {
@@ -112,56 +116,88 @@ private struct Sessions: View {
                         description: Text(store.canStart ? "点右上角新建会话" : "在电脑「设备配对」中选择允许访问的会话"))
                 }
             } else {
-                List {
-                    group(pending ? "等待回应" : "进行中", list.filter(\.running))
-                    group(pending ? "需查看" : "最近", list.filter { !$0.running })
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 0) {
+                        group(pending ? "等待回应" : "进行中", list.filter(\.running))
+                        group(pending ? "需查看" : "最近", list.filter { !$0.running })
+                    }
+                    .padding(.horizontal, 12).padding(.bottom, 22)
+                    .frame(maxWidth: .infinity, alignment: .top)
+                    .frame(minHeight: height, alignment: .top)
+                    .background { Color.clear.contentShape(.rect).onTapGesture { searching = false } }
                 }
-                .listStyle(.insetGrouped).contentMargins(.top, 20, for: .scrollContent)
-                .scrollDismissesKeyboard(.immediately).scrollContentBackground(.hidden)
-                .contentMargins(.bottom, 36, for: .scrollContent)
-                .simultaneousGesture(TapGesture().onEnded { searching = false })
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
+                .scrollDismissesKeyboard(.immediately)
                 .refreshable { store.refresh() }
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        .background(Backdrop())
+        .background(WorkspacePaper())
     }
 
     @ViewBuilder
     private func group(_ title: String, _ rows: [Session]) -> some View {
         if !rows.isEmpty {
-            Section {
-                ForEach(rows) { session in
-                    NavigationLink(value: Store.Screen.conversation(session.id)) {
-                        HStack(spacing: 12) {
-                            EngineMark(engine: session.engine)
-                            VStack(alignment: .leading, spacing: 5) {
-                                HStack {
-                                    Text(session.title).font(.body.weight(.medium)).lineLimit(1)
-                                    Spacer(minLength: 2)
-                                    Text(session.date, format: Calendar.current.isDateInToday(session.date)
-                                         ? .dateTime.hour().minute() : .dateTime.month(.defaultDigits).day())
-                                        .font(.caption).foregroundStyle(.secondary).fixedSize()
-                                }
-                                HStack {
-                                    Text(session.subtitle).lineLimit(1).foregroundStyle(.secondary).truncationMode(.middle)
-                                    Spacer(minLength: 2)
-                                    Text(session.progress).foregroundStyle(session.attention ? Color.orange :
-                                        session.running ? Color.accentColor : Color.secondary).fixedSize()
-                                }.font(.caption)
-                            }
-                        }.padding(.vertical, 3)
-                    }.accessibilityIdentifier("thread-" + session.title)
+            HStack(spacing: 7) {
+                Text(title).font(.subheadline.weight(.semibold))
+                Text(rows.count, format: .number).font(.caption.monospacedDigit())
+            }
+            .foregroundStyle(.secondary).padding(.horizontal, 8).padding(.top, 22).padding(.bottom, 5)
+            .accessibilityElement(children: .combine).accessibilityAddTraits(.isHeader)
+            ForEach(rows) { session in
+                Button {
+                    searching = false
+                    store.path.append(.conversation(session.id))
+                } label: {
+                    SessionRow(session: session)
                 }
-            } header: {
-                HStack(spacing: 7) {
-                    Text(title).font(.subheadline.weight(.medium))
-                    Text(rows.count, format: .number).font(.caption.monospacedDigit().weight(.semibold))
-                        .padding(.horizontal, 6).padding(.vertical, 2)
-                        .background(Color.secondary.opacity(0.10), in: .capsule)
-                }.textCase(nil)
+                .buttonStyle(SessionRowStyle())
+                .accessibilityIdentifier("thread-" + session.title)
+                if session.id != rows.last?.id { Divider().padding(.leading, 55).padding(.trailing, 8) }
             }
         }
+    }
+}
+
+private struct SessionRowStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .background(Color.secondary.opacity(configuration.isPressed ? 0.13 : 0), in: .rect(cornerRadius: 13))
+    }
+}
+
+private struct SessionRow: View {
+    let session: Session
+
+    var body: some View {
+        HStack(spacing: 13) {
+            EngineMark(engine: session.engine)
+            VStack(alignment: .leading, spacing: 5) {
+                HStack(spacing: 8) {
+                    Text(session.title).font(.body.weight(.medium)).lineLimit(1).foregroundStyle(.primary)
+                    Spacer(minLength: 0)
+                    Text(session.date, format: Calendar.current.isDateInToday(session.date)
+                        ? .dateTime.hour().minute() : .dateTime.month(.defaultDigits).day())
+                        .font(.caption.monospacedDigit()).foregroundStyle(.secondary).fixedSize()
+                }
+                HStack(spacing: 5) {
+                    if let project = session.project, !project.isEmpty {
+                        Image(systemName: "folder").font(.caption2)
+                        Text(project).lineLimit(1).truncationMode(.middle)
+                    } else { Text(session.engine) }
+                    Spacer(minLength: 2)
+                    if session.running || session.attention || (session.queue ?? 0) > 0 {
+                        HStack(spacing: 5) {
+                            Circle().frame(width: 6, height: 6)
+                            Text(session.progress).fontWeight(.medium)
+                        }.foregroundStyle(session.attention ? Color.orange : Color.accentColor)
+                    }
+                }
+                .font(.footnote).foregroundStyle(.secondary)
+            }
+        }
+        .padding(.horizontal, 8).padding(.vertical, 13).contentShape(.rect)
+        .accessibilityElement(children: .combine)
     }
 }
 
@@ -183,7 +219,7 @@ private struct DeviceSettings: View {
     var body: some View {
         VStack(spacing: 0) {
             ConnectionWarning()
-            Text("设备").font(.largeTitle.bold()).frame(maxWidth: .infinity, alignment: .leading)
+            Text("设备").font(.title.bold()).frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.horizontal, 20).padding(.vertical, 6)
             Form {
                 Section("当前连接") {

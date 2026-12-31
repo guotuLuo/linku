@@ -69,6 +69,14 @@ struct Wordmark: View {
     }
 }
 
+struct WorkspacePaper: View {
+    @Environment(\.colorScheme) private var scheme
+    var body: some View {
+        if scheme == .dark { Backdrop() }
+        else { Color(uiColor: .systemBackground).ignoresSafeArea() }
+    }
+}
+
 struct Backdrop: View {
     @Environment(\.colorScheme) private var scheme
     var body: some View {
@@ -139,12 +147,13 @@ struct EngineMark: View {
 // Increase the tap area without changing the visual density of navigation bars.
 struct ToolButtonStyle: ButtonStyle {
     var tinted = true
+    var prominent = false
     @Environment(\.isEnabled) private var enabled
     func makeBody(configuration: Configuration) -> some View {
+        let fill = prominent ? Color(red: 0.20, green: 0.36, blue: 0.89) : Color.secondary.opacity(tinted ? 0.11 : 0)
         configuration.label.frame(minWidth: 44, minHeight: 44)
-            .background(Color.accentColor.opacity(configuration.isPressed ? 0.15 : (tinted ? 0.07 : 0)),
-                        in: .rect(cornerRadius: 14))
-            .foregroundStyle(Color.accentColor).contentShape(.rect)
-            .opacity(enabled ? 1 : 0.45)
+            .background(fill, in: .rect(cornerRadius: 14))
+            .foregroundStyle(prominent ? Color.white : Color.primary).contentShape(.rect)
+            .opacity(!enabled ? 0.45 : configuration.isPressed ? 0.65 : 1)
     }
 }

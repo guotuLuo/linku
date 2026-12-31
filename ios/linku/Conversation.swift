@@ -11,6 +11,7 @@ struct Conversation: View {
     @State private var confirmation: Request?
     @State private var stopping = false
     @State private var bottom = true
+    @State private var viewportHeight: CGFloat = 0
     @FocusState private var focus: Bool
 
     private var composing: Bool { screen == .compose }
@@ -45,6 +46,7 @@ struct Conversation: View {
                 ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
             } else { Spacer() }
         }
+        .background(WorkspacePaper())
         .safeAreaInset(edge: .bottom, spacing: 0) { controls }
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
@@ -99,8 +101,8 @@ struct Conversation: View {
                     ForEach(store.overview?.engines ?? [], id: \.self) { e in Text(e).tag(e) }
                 } label: { Label("引擎", systemImage: "terminal") }
             } header: { Text("从哪里开始？").font(.title2.bold()).foregroundStyle(.primary).padding(.bottom, 10) }
-        }.scrollContentBackground(.hidden).background(Backdrop())
-            .simultaneousGesture(TapGesture().onEnded { focus = false })
+        }.scrollContentBackground(.hidden).background(Backdrop().contentShape(.rect).onTapGesture { focus = false })
+            .scrollDismissesKeyboard(.immediately)
     }
 
     private func messages(_ session: Session, _ page: Page) -> some View {
@@ -124,10 +126,12 @@ struct Conversation: View {
                     Color.clear.frame(height: 1).id("bottom")
                         .onAppear { bottom = true }.onDisappear { bottom = false }
                 }
-                .padding(.horizontal, 17).padding(.top, 16)
+                .padding(.horizontal, 18).padding(.top, 16)
+                .frame(minHeight: viewportHeight, alignment: .topLeading)
+                .background { Color.clear.contentShape(.rect).onTapGesture { focus = false } }
             }
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { viewportHeight = $0 }
             .scrollDismissesKeyboard(.interactively)
-            .simultaneousGesture(TapGesture().onEnded { focus = false })
             .onAppear { proxy.scrollTo("bottom", anchor: .bottom) }
             .onChange(of: page.turns.last?.a.utf8.count) { _, _ in
                 if bottom { proxy.scrollTo("bottom", anchor: .bottom) }
@@ -195,13 +199,21 @@ struct Conversation: View {
                         Image(systemName: "arrow.up.circle.fill").font(.system(size: 35))
                             .foregroundStyle(canSend ? Color.accentColor : Color.secondary.opacity(0.38)).frame(width: 44, height: 44)
                     }.accessibilityLabel("发送").disabled(!canSend)
-                }.font(.footnote)
+                }.font(.footnote.weight(.medium))
             }
             .padding(.leading, 10).padding(.trailing, 6).padding(.top, 9).padding(.bottom, 3)
-            .background(.background, in: .rect(cornerRadius: 23))
-            .overlay { RoundedRectangle(cornerRadius: 23).stroke(focus ? Color.accentColor.opacity(0.7) : Color(uiColor: .separator), lineWidth: 0.75) }
-            .shadow(color: Color.black.opacity(0.035), radius: 8, y: 3)
-            .padding(.horizontal, 12).padding(.vertical, 7).background(.bar)
+            .background {
+                RoundedRectangle(cornerRadius: 21, style: .continuous)
+                    .fill(Color(uiColor: .secondarySystemGroupedBackground))
+                    .contentShape(.rect).onTapGesture { focus = true }
+            }
+            .overlay {
+                RoundedRectangle(cornerRadius: 21, style: .continuous)
+                    .stroke(focus ? Color.accentColor.opacity(0.65) : Color.secondary.opacity(0.26), lineWidth: 0.8)
+                    .allowsHitTesting(false)
+            }
+            .shadow(color: Color.black.opacity(0.055), radius: 12, y: 3)
+            .padding(.horizontal, 12).padding(.vertical, 7)
         } else if current != nil {
             Label("仅可查看", systemImage: "lock").font(.footnote).foregroundStyle(.secondary)
                 .frame(maxWidth: .infinity, minHeight: 46).background(.bar)

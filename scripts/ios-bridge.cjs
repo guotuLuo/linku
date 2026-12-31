@@ -154,6 +154,7 @@ async function verify() {
         }
         const name = req.url.slice(1)
         if (req.method === 'GET' && (name === 'dark' || name === 'light')) {
+          console.log('Testing', name, 'appearance')
           execFileSync('xcrun', ['simctl', 'ui', PHONE, 'appearance', name])
           res.end('ok')
           return
