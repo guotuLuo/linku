@@ -9,6 +9,7 @@ import { TaskPanel } from './tasks'
 import { QuestionCard, Plan } from './operations'
 import { preferred } from './profiles'
 import { api } from './api'
+import { shortcut } from './platform'
 import { Handoff, ContextMeter } from './usage'
 import { ArrowRightLeft } from 'lucide-react'
 import { DevPanel, ReviewTurn } from './develop'
@@ -1491,7 +1492,7 @@ export function PrivateChat({
                   } else if (e.key === 'Enter' && !e.shiftKey) {
                     e.preventDefault()
                     if (editing) void finishEdit()
-                    else if (busy) void queue(e.ctrlKey && canSteer)
+                    else if (busy) void queue((e.ctrlKey || e.metaKey) && canSteer)
                     else void send()
                   }
                 }}
@@ -1743,8 +1744,8 @@ export function PrivateChat({
                         className="text"
                         title={
                           last?.write
-                            ? '引导当前任务，沿用本轮编辑权限 (Ctrl+Enter)'
-                            : '引导当前轮次 (Ctrl+Enter)'
+                            ? '引导当前任务，沿用本轮编辑权限 (' + shortcut('Enter') + ')'
+                            : '引导当前轮次 (' + shortcut('Enter') + ')'
                         }
                         onClick={() => queue(true)}
                       >

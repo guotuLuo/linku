@@ -327,3 +327,11 @@ dialog .pick option{background-color:var(--paper)}
 .windowControls button:last-child:active{background:#a62318}
 :root:has(dialog[open]) #root>.windowControls{display:none}
 @media(max-width:960px){:root.native .toolbar{gap:5px;padding-left:6px}:root.native .toolbar .threadPath{max-width:30%}}
+
+/* macOS keeps the traffic lights over the top-left corner of the sidebar. The
+   sidebar brand and the toolbar remain the 48px drag region around them. */
+:root.mac .shell .work{margin:0;border-radius:0;box-shadow:none}
+:root.mac .brand,:root.mac .toolbar{height:48px;min-height:48px}
+:root.mac .brand{padding-left:72px}
+:root.mac .shell.collapsed .toolbar{padding-left:80px}
+:root.mac .toolbar :is(button,input,a,select,[contenteditable=true]),:root.mac .brand :is(button,input,a,select,[contenteditable=true]){app-region:no-drag;-webkit-app-region:no-drag}

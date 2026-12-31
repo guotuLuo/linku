@@ -22,11 +22,13 @@
 
 ## 安装与升级
 
-适用于 Windows x64。应用处于测试阶段，程序未签名，请遵循所在组织对未签名程序的要求。要发起对话，请先安装 Codex、OpenCode 或 DeepSeek Harness（DSH），并在对应工具里配置模型和登录信息。
+适用于 Windows x64 和 macOS（Apple Silicon，macOS 12 及以上）。应用处于测试阶段，Windows 程序未签名，macOS 程序为 ad-hoc 签名且未公证，请遵循所在组织的安全要求。要发起对话，请先安装 Codex、OpenCode 或 DeepSeek Harness（DSH），并在对应工具里配置模型和登录信息。
 
 从 v1.4.0 起，BullBear 更名为 linku。旧版本的安装包仍使用原名。工作区、便携版数据目录和 `BULLBEAR_*` 环境变量保持不变，请勿改名。
 
 **从旧版升级**时，先检查正在运行的任务、草稿和排队消息，退出旧窗口并[备份整个工作区](#工作区与备份)。如果已有 `BullBear-Desktop-Data` 文件夹，请把新版本解压到它旁边。保留旧版本目录，便于回退。
+
+### Windows x64
 
 1. 在[发布页](https://github.com/guotuLuo/linku/releases/latest)下载文件名以 `-win-x64.zip` 结尾的压缩包。GitHub 的 `Source code` 是源码。
 2. 完整解压到自己的可写目录。在含有 `linku.exe` 的文件夹中打开 PowerShell，运行下面的命令。
@@ -40,11 +42,24 @@
 
 安装脚本从 v1.1.7 开始提供。它逐个校验程序文件，按版本安装到 `%LOCALAPPDATA%\Programs\linku\<版本号>`，无需管理员权限。脚本不合并或覆盖会话。便携版也可直接双击解压目录里的 `linku.exe`，部分 Windows 环境会限制该目录下的程序写入项目。
 
+### macOS（Apple Silicon）
+
+1. 在[发布页](https://github.com/guotuLuo/linku/releases/latest)下载文件名以 `-mac-arm64.zip` 结尾的压缩包，完整解压。
+2. 把 `linku.app` 拖到「应用程序」或其他自己的可写目录。
+3. 程序使用 ad-hoc 签名，没有经过 Apple 公证。首次启动在 Finder 中按住 Control 点按 `linku.app`，选择「打开」；之后可以正常双击。如果仍提示无法验证，可在终端执行 `xattr -dr com.apple.quarantine /Applications/linku.app`。升级时也按同样方式打开新版本。
+4. 按 `⌘,` 打开设置，检查版本号、项目和历史会话，再到「引擎与账号」确认检测结果。桌面版数据位于 `~/Library/Application Support/linku`。
+
+macOS 上的快捷键用 `⌘` 代替下文中的 `Ctrl`：`⌘K` 搜索、`⌘N` 新建个人会话、`⌘B` 折叠侧栏、`⌘,` 设置、`⌘Enter` 引导当前轮次。复制、粘贴、撤销、全选和退出由系统菜单提供。
+
+从 Finder 启动时，linku 会在继承的 `PATH` 之后补上 Homebrew、`~/.local/bin`、`~/.npm-global/bin`、`~/.opencode/bin`、npm 全局目录以及 nvm、fnm 的 bin 目录。Codex、OpenCode 和 DSH 装在这些常见位置即可被发现。使用自定义路径时，可在启动环境中先把 `BULLBEAR_CODEX`、`BULLBEAR_OPENCODE` 或 `BULLBEAR_DSH` 设为可执行文件的绝对路径。
+
 ### 启动遇到问题
 
 - **桌面窗口打不开。** 检查解压是否完整、目录是否可写。建议使用 Node.js 22.18 或更新版本和 Microsoft Edge WebView2 运行时。可用 `BULLBEAR_NODE` 指定 `node.exe` 的绝对路径。找不到系统 Node.js 时，程序可使用内置运行时。Electron 初始化遇到 `0x80000003` 或系统工作区不可写时，启动器会尝试用 WebView2 打开。
 - **能打开，但无法编辑项目。** 先检查工作台是否处于「只读」或「计划」模式，再从安装目录启动。也可通过 `linku-Desktop.cmd` 用本机 Node.js 启动。原生会话目录的写入限制见[会话存储](#会话存储)。
 - **临时用浏览器打开。** 双击 `linku-Web.cmd`，保持命令行窗口开启，按回车退出。此入口使用独立数据目录，不自动导入桌面会话，也无法通过系统对话框添加项目或账号目录。请勿转发启动链接。
+- **macOS 提示 App 已损坏或无法验证。** 这通常是下载的未公证测试版被 Gatekeeper 拦截，而不是压缩包损坏。确认来源是本仓库的发布页后，按上面的 macOS 步骤在 Finder 中打开，或移除该 App 的隔离属性。不要把系统安全设置改为「任何来源」。
+- **macOS 找不到引擎。** 先在终端确认 `codex --version`、`opencode --version` 或 `dsh --version` 至少有一个可用，再退出并重开 linku。仍找不到时，把对应 `BULLBEAR_*` 变量设为绝对路径后启动。macOS 不会自动使用 Windows 上的代理注册表设置；需要代理时请给 Codex 配置环境变量或 CLI 自己的代理配置。
 
 ## 工作区与备份
 
@@ -54,10 +69,11 @@
 | --- | --- |
 | Windows 桌面 | `%APPDATA%\BullBear`，状态文件在 `store\workspace.json` |
 | 使用便携工作区的桌面版 | 程序目录旁的 `BullBear-Desktop-Data\<Windows 用户 SID>` |
+| macOS 桌面 | `~/Library/Application Support/linku`，状态文件在 `store/workspace.json` |
 | `linku-Web.cmd` | 程序目录旁的 `BullBear-Web-Data` |
 | `npm run web` | `%USERPROFILE%\.bullbear-web` |
 
-启动前如果设置了 `BULLBEAR_DATA`，优先使用该路径。每份数据目录只运行一个实例。桌面版和浏览器版的目录结构不同，请分别备份。
+macOS 上 `npm run web` 的默认数据目录是 `~/.bullbear-web`。启动前如果设置了 `BULLBEAR_DATA`，优先使用该路径。每份数据目录只运行一个实例。桌面版和浏览器版的目录结构不同，请分别备份。
 
 **换了版本，找不到原会话？** 先退出程序，确认使用了原来的 Windows 账号和启动入口。再检查以下位置。
 

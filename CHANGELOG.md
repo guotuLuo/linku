@@ -2,7 +2,14 @@
 
 [下载最新版](https://github.com/guotuLuo/linku/releases/latest) · [升级与备份](docs/guide.md#安装与升级) · [早期版本](#早期版本)
 
-点击版本号查看对应的 Windows x64 压缩包、校验值和代码差异。
+点击版本号查看对应的 Windows x64 或 macOS 压缩包、校验值和代码差异。
+
+## [v1.5.0](https://github.com/guotuLuo/linku/releases/tag/v1.5.0) · macOS 版
+
+- 新增 macOS（Apple Silicon）桌面版：解压 `linku-1.5.0-mac-arm64.zip`，把 `linku.app` 移到「应用程序」。程序为 ad-hoc 签名，未经过 Apple 公证；首次启动在 Finder 中按住 Control 点按 `linku.app` 后选择「打开」。
+- macOS 使用系统菜单栏和隐藏式标题栏，支持 ⌘C/⌘V 等编辑命令、⌘K 搜索，关闭窗口后可从 Dock 重新打开。快捷键提示和引导（⌘Enter）跟随平台。
+- 从 Finder 启动时会补全 Homebrew、`~/.local/bin`、`~/.opencode/bin`、npm 全局目录以及 nvm/fnm 中的 PATH，并自动找到 Codex、OpenCode 和 DSH。桌面版数据位于 `~/Library/Application Support/linku`。
+- Windows x64 继续提供同一版本号的压缩包，安装、数据目录和便携工作区保持不变。
 
 ## [v1.4.0](https://github.com/guotuLuo/linku/releases/tag/v1.4.0) · BullBear 更名为 linku
 

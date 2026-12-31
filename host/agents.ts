@@ -15,8 +15,56 @@ import { engines, efforts, type Engine, type Effort, type Usage } from '../share
 import type { Executable, Installed, RunOptions, Connection } from './types'
 import type { AgentItem, TokenCounts, HarnessEvent } from './workspace'
 
+// A Finder-launched Electron app gets a bare PATH. Add the usual macOS install
+// locations and version-manager bins after the caller's PATH so the three CLIs
+// and their Node runtime stay discoverable without changing shell configuration.
+export function macPath(env: NodeJS.ProcessEnv = process.env): string {
+  const home = env.HOME || os.homedir()
+  const dirs = [
+    '/opt/homebrew/bin',
+    '/opt/homebrew/sbin',
+    '/usr/local/bin',
+    '/usr/local/sbin',
+    '/opt/local/bin',
+    path.join(home, '.local/bin'),
+    path.join(home, '.npm-global/bin'),
+    path.join(home, '.opencode/bin'),
+    path.join(home, '.volta/bin'),
+    path.join(home, '.bun/bin'),
+    path.join(home, 'Library/pnpm'),
+    path.join(home, '.asdf/shims'),
+    path.join(home, '.local/share/mise/shims'),
+    path.join(home, '.proto/shims'),
+    path.join(home, '.cargo/bin'),
+    path.join(home, '.fnm/aliases/default/bin'),
+  ]
+  for (const root of [
+    path.join(home, '.nvm/versions/node'),
+    path.join(home, 'Library/Application Support/fnm/node-versions'),
+  ]) {
+    try {
+      const versions = fs
+        .readdirSync(root)
+        .filter((version) => /^v?\d/.test(version))
+        .sort((a, b) => b.localeCompare(a, undefined, { numeric: true }))
+      for (const version of versions)
+        dirs.push(path.join(root, version, 'bin'), path.join(root, version, 'installation/bin'))
+    } catch {
+      /* optional version manager */
+    }
+  }
+  const inherited = (env.PATH || '').split(path.delimiter).filter(Boolean)
+  return [...new Set([...inherited, ...dirs])].join(path.delimiter)
+}
+
+export function preparePath(env: NodeJS.ProcessEnv = process.env) {
+  if (process.platform === 'darwin') env.PATH = macPath(env)
+}
+
 function detect(env = process.env): Installed {
   const win = process.platform === 'win32'
+  const mac = process.platform === 'darwin'
+  const home = env.HOME || os.homedir()
   const find = (file: string, envName: string, candidates: string[]) => {
     const names = [
       env[envName],
@@ -31,36 +79,78 @@ function detect(env = process.env): Installed {
       null
     )
   }
-  const npm = path.join(env.APPDATA || os.homedir(), 'npm/node_modules')
+  const modules = win
+    ? [path.join(env.APPDATA || home, 'npm/node_modules')]
+    : [
+        ...(mac ? ['/opt/homebrew/lib/node_modules', '/usr/local/lib/node_modules'] : []),
+        path.join(home, '.npm-global/lib/node_modules'),
+        path.join(home, '.npm/lib/node_modules'),
+      ]
   const codex = find('codex', 'BULLBEAR_CODEX', [
-    path.join(
-      npm,
-      '@openai/codex/node_modules/@openai/codex-win32-x64/vendor/x86_64-pc-windows-msvc/bin/codex.exe'
-    ),
+    ...(win
+      ? [
+          path.join(
+            modules[0],
+            '@openai/codex/node_modules/@openai/codex-win32-x64/vendor/x86_64-pc-windows-msvc/bin/codex.exe'
+          ),
+        ]
+      : modules.map((dir) => path.join(dir, '@openai/codex/bin/codex.js'))),
   ])
-  const opencode = find('opencode', 'BULLBEAR_OPENCODE', [path.join(npm, 'opencode-ai/bin/opencode.exe')])
-  const dsh = find('dsh', 'BULLBEAR_DSH', [])
-  const dshDir = path.join(env.LOCALAPPDATA || os.homedir(), 'Programs/DeepSeek Harness')
-  const desktop = path.join(dshDir, 'DeepSeek Harness.exe')
-  const node = win ? find('node', 'BULLBEAR_NODE', []) : null
+  const opencode = find('opencode', 'BULLBEAR_OPENCODE', [
+    ...modules.map((dir) => path.join(dir, 'opencode-ai/bin/opencode.exe')),
+    ...(mac ? [path.join(home, '.opencode/bin/opencode')] : []),
+  ])
+  const dsh = find('dsh', 'BULLBEAR_DSH', [
+    ...modules.map((dir) => path.join(dir, '@deepseek-ai/dsh/lib/bin.js')),
+  ])
+  const node = find('node', 'BULLBEAR_NODE', [])
   let deep: Executable | null = dsh ? { exe: dsh } : null
-  if (!deep && win && fs.existsSync(desktop) && fs.existsSync(path.join(dshDir, 'resources/app.asar'))) {
-    deep = {
-      exe: desktop,
-      prefix: [
-        '--expose-internals',
-        path.join(dshDir, 'resources/app.asar/dsh/node_modules/@deepseek-ai/dsh-desktop-host/lib/cli.js'),
-      ],
-      env: { ELECTRON_RUN_AS_NODE: '1' },
+  if (!deep && win) {
+    const dshDir = path.join(env.LOCALAPPDATA || home, 'Programs/DeepSeek Harness')
+    const desktop = path.join(dshDir, 'DeepSeek Harness.exe')
+    if (fs.existsSync(desktop) && fs.existsSync(path.join(dshDir, 'resources/app.asar'))) {
+      deep = {
+        exe: desktop,
+        prefix: [
+          '--expose-internals',
+          path.join(
+            dshDir,
+            'resources/app.asar/dsh/node_modules/@deepseek-ai/dsh-desktop-host/lib/cli.js'
+          ),
+        ],
+        env: { ELECTRON_RUN_AS_NODE: '1' },
+      }
+    }
+  }
+  if (!deep && mac) {
+    for (const app of [
+      '/Applications/DeepSeek Harness.app',
+      path.join(home, 'Applications/DeepSeek Harness.app'),
+    ]) {
+      const exe = path.join(app, 'Contents/MacOS/DeepSeek Harness')
+      const cli = [
+        'Contents/Resources/app.asar/dsh/node_modules/@deepseek-ai/dsh-desktop-host/lib/cli.js',
+        'Contents/Resources/app/dsh/node_modules/@deepseek-ai/dsh-desktop-host/lib/cli.js',
+      ]
+        .map((suffix) => path.join(app, suffix))
+        .find((file) => fs.existsSync(file))
+      if (fs.existsSync(exe) && cli) {
+        deep = { exe, prefix: ['--expose-internals', cli], env: { ELECTRON_RUN_AS_NODE: '1' } }
+        break
+      }
     }
   }
   if (!deep && node) {
-    const base = path.join(npm, '@deepseek-ai/dsh')
-    try {
-      const { bin } = JSON.parse(fs.readFileSync(path.join(base, 'package.json'), 'utf8'))
-      const cli = path.join(base, typeof bin === 'string' ? bin : bin.dsh)
-      if (fs.existsSync(cli)) deep = { exe: node, prefix: [cli] }
-    } catch {}
+    for (const base of modules.map((dir) => path.join(dir, '@deepseek-ai/dsh'))) {
+      try {
+        const { bin } = JSON.parse(fs.readFileSync(path.join(base, 'package.json'), 'utf8'))
+        const cli = path.join(base, typeof bin === 'string' ? bin : bin.dsh)
+        if (fs.existsSync(cli)) {
+          deep = { exe: node, prefix: [cli] }
+          break
+        }
+      } catch {}
+    }
   }
   return { Codex: codex ? { exe: codex } : null, OpenCode: opencode ? { exe: opencode } : null, DSH: deep }
 }

@@ -316,7 +316,8 @@ export function Patch({
                       value={note}
                       onChange={(e) => edit(e.target.value)}
                       onKeyDown={(e) => {
-                        if (e.key === 'Enter' && e.ctrlKey) e.currentTarget.form?.requestSubmit()
+                        if (e.key === 'Enter' && (e.ctrlKey || e.metaKey))
+                          e.currentTarget.form?.requestSubmit()
                       }}
                     />
                     <div className="inline">

@@ -136,6 +136,9 @@ dialog:has(.attachmentViewer) > header {
 :root.native dialog:has(.attachmentViewer) > header {
   padding-right: 154px;
 }
+:root.mac dialog:has(.attachmentViewer) > header {
+  padding-left: 74px;
+}
 dialog:has(.attachmentViewer) > header button {
   flex: none;
   -webkit-app-region: no-drag;

@@ -569,3 +569,9 @@ dialog.settingsDialog {
     display: none;
   }
 }
+
+/* macOS hidden title bar: leave room for the traffic lights at the top of the rail. */
+:root.mac .settingsSearch{padding-left:74px}
+@media (max-width:720px){
+  :root.mac .settingsHeader{padding-left:74px}
+}

@@ -1,4 +1,5 @@
 import { WindowControls, syncFrameTheme } from './frame'
+import { isMac, shortcut } from './platform'
 import { TaskDesk, taskList } from './operations'
 import { ListChecks } from 'lucide-react'
 import { mergeFeed, useHistories } from './feed'
@@ -1102,13 +1103,18 @@ function Workspace({
             <span>linku</span>
           </button>
           <div className="expand" />
-          <button className="icon" aria-label="搜索工作台" title="搜索 (Ctrl+K)" onClick={search}>
+          <button
+            className="icon"
+            aria-label="搜索工作台"
+            title={'搜索 (' + shortcut('K') + ')'}
+            onClick={search}
+          >
             <Search />
           </button>
           <button
             className="icon desktopFold"
             aria-label="切换侧栏"
-            title="切换侧栏 (Ctrl+B)"
+            title={'切换侧栏 (' + shortcut('B') + ')'}
             onClick={() => setCollapsed(true)}
           >
             <PanelLeftClose />
@@ -1119,7 +1125,7 @@ function Workspace({
             <button
               className="navitem"
               aria-label="新建个人会话"
-              title="新建个人会话 (Ctrl+N)"
+              title={'新建个人会话 (' + shortcut('N') + ')'}
               onClick={create}
             >
               <SquarePen />
@@ -1270,7 +1276,7 @@ function Workspace({
             {host && (
               <button
                 className="icon"
-                title="设置 (Ctrl+,)"
+                title={'设置 (' + shortcut(',') + ')'}
                 aria-label="设置"
                 onClick={() => {
                   setDrawer(false)
@@ -1292,7 +1298,7 @@ function Workspace({
             <button
               className="icon desktopFold"
               aria-label="切换侧栏"
-              title="切换侧栏 (Ctrl+B)"
+              title={'切换侧栏 (' + shortcut('B') + ')'}
               onClick={() => setCollapsed(false)}
             >
               <PanelLeftOpen />
@@ -1617,8 +1623,10 @@ function App() {
 }
 document.documentElement.dataset.theme =
   localStorage.getItem('theme') || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light')
-if (/Electron\//.test(navigator.userAgent) && navigator.platform.startsWith('Win'))
-  document.documentElement.classList.add('native')
+if (/Electron\//.test(navigator.userAgent)) {
+  if (navigator.platform.startsWith('Win')) document.documentElement.classList.add('native')
+  else if (isMac) document.documentElement.classList.add('mac')
+}
 if (location.protocol === 'https:' && 'serviceWorker' in navigator)
   navigator.serviceWorker.register('/sw.js').catch(() => {})
 const root = document.getElementById('root')

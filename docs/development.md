@@ -1,6 +1,6 @@
 # 从源码运行 linku
 
-在 Windows x64 上用 Node.js 24 和 npm 开发。仓库使用 SHA-256 对象格式，需要另一个工作副本时请直接从远端克隆。
+在 Windows x64 或 macOS（Apple Silicon，macOS 12 及以上）上用 Node.js 22.18 或更新版本和 npm 开发。仓库使用 SHA-256 对象格式，需要另一个工作副本时请直接从远端克隆。
 
 ```powershell
 npm ci
@@ -14,6 +14,12 @@ npm start
 $env:BULLBEAR_DATA = Join-Path $env:TEMP ("linku-" + [guid]::NewGuid())
 ```
 
+macOS 上用同样的 `npm ci`、`npm test` 和 `npm start`，隔离数据目录可以这样指定：
+
+```sh
+BULLBEAR_DATA="$(mktemp -d)" npm start
+```
+
 为兼容旧部署，环境变量沿用 `BULLBEAR_*` 前缀。
 
 ## 代码入口
@@ -24,8 +30,11 @@ $env:BULLBEAR_DATA = Join-Path $env:TEMP ("linku-" + [guid]::NewGuid())
 | `shared/contracts.ts` | 前后端共用的通信类型 |
 | `host/server.ts`、`host/types.ts` | 本机服务和主机私有类型 |
 | `host/desktop.ts`、`host/windows.ts`、`host/web.ts` | Electron、WebView2、浏览器入口 |
+| `host/mac-menu.ts` | macOS 应用菜单（编辑、窗口和退出命令） |
+| `src/platform.ts` | 界面的平台判断与快捷键文案 |
 | `scripts/windows/` | Windows 启动器、系统文件夹选择器和安装脚本 |
 | `scripts/package.mjs` | Windows 打包，使用[离线指南](guide.md)作为安装包内的 `README.md` |
+| `scripts/package-mac.mjs` | macOS `linku.app` 与压缩包打包 |
 
 `npm run typecheck` 检查主机、浏览器和 Service Worker。`npm run build` 同时执行类型检查，输出到 `build/`。`npm test` 先构建，再运行 `tests/*.test.cjs`。
 
@@ -68,15 +77,27 @@ npm run dist
 
 需要真实配置的选项请单独使用。`--exe --dsh-desktop` 读取本机 DSH 模型列表，`--exe --account` 查询当前 Codex 账号的方案和额度。`--exe --normal-exe --live-codex` 会在临时工作区向当前 Codex 账号实际发送一次「你是谁」，消耗模型额度并将截图保存在 `tmp/`。默认验证不执行这一步。
 
+## macOS 打包
+
+只能在 macOS 上为当前机器架构打包，目前发布 Apple Silicon 版本。脚本从 `app-icon.svg` 生成带圆角透明留白的 `linku.icns`，把主进程和网页资源打成 `app.asar`，写入 asar 头部的完整性哈希，再用 ad-hoc 签名并校验签名。
+
+```sh
+BULLBEAR_VERSIONED=1 npm run dist:mac
+```
+
+输出 `release/linku-<版本号>-mac-arm64/linku.app` 和同名的 `.zip`（含 `linku.app`、指南和许可文件）。脚本还会打印 ZIP 的 SHA-256。没有 Apple Developer ID，因此不能公证；首次启动需在 Finder 中按住 Control 点按再「打开」。本机验证可直接运行 `.app/Contents/MacOS/linku`；如果终端运行在受限的沙箱中，需要加 `--no-sandbox` 才能启动 Chromium。
+
+macOS 从 Finder 启动时只有精简的 `PATH`。`host/agents.ts` 的 `macPath()` 会在继承的 `PATH` 之后补上 Homebrew、`~/.local/bin`、`~/.opencode/bin`、npm 全局目录及 nvm/fnm 的 bin，`host/desktop.ts` 在启动服务前调用 `preparePath()`。改引擎探测时请保留显式的 `BULLBEAR_CODEX`、`BULLBEAR_OPENCODE`、`BULLBEAR_DSH` 覆盖，并运行 `tests/mac.test.cjs`。
+
 ## 维护发布说明
 
 1. 同步 `package.json`、锁文件和相关说明。在[版本记录](../CHANGELOG.md)最上方沿用现有二级标题格式，写一段读者能直接验证的变化。需要注意的兼容性或升级限制写在该版本正文里。仓库首页的下载链接跟随 GitHub 最新发布。
-2. 测试、打包并验证升级后历史。给通过验证的提交打 `vX.Y.Z` 标签。将压缩包命名为 `linku-X.Y.Z-win-x64.zip`。
-3. 在仓库根目录执行下面的命令。脚本从版本记录读取标题、正文和上一个版本，计算本地 ZIP 的 SHA-256，输出 GitHub Release 的 `name` 和 `body`。它只在本机生成文案，不上传文件。
+2. 测试、打包并验证升级后历史。给通过验证的提交打 `vX.Y.Z` 标签。Windows 压缩包命名为 `linku-X.Y.Z-win-x64.zip`，macOS Apple Silicon 压缩包命名为 `linku-X.Y.Z-mac-arm64.zip`。
+3. 在仓库根目录执行下面的命令。脚本从版本记录读取标题、正文和上一个版本，计算本地 ZIP 的 SHA-256，输出 GitHub Release 的 `name` 和 `body`。它只在本机生成文案，不上传文件。第二个参数省略时只生成 Windows 段落。
 
    ```powershell
    $version = (Get-Content -Raw package.json | ConvertFrom-Json).version
-   $notes = node scripts/release-notes.mjs "release/linku-$version-win-x64.zip" | ConvertFrom-Json
+   $notes = node scripts/release-notes.mjs "release/linku-$version-win-x64.zip" "release/linku-$version-mac-arm64.zip" | ConvertFrom-Json
    $notes.name
    $notes.body
    ```

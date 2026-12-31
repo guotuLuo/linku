@@ -40,3 +40,17 @@ test('拒绝缺少或重复的版本、错误的标签链接和无效校验值',
   assert.throws(() => releaseNotes(notes.replace('/tag/v2', '/tag/v3'), 'v2.0.0', digest))
   assert.throws(() => releaseNotes(notes, 'v2.0.0', ''))
 })
+
+test('macOS 校验值存在时增加 macOS 下载链接和安装说明', async () => {
+  const {releaseNotes} = await import('../scripts/release-notes.mjs')
+  const mac = 'cd'.repeat(32)
+  const {body} = releaseNotes(notes, 'v2.0.0', digest, mac)
+  assert.ok(body.includes(repo + '/releases/download/v2.0.0/linku-2.0.0-mac-arm64.zip'))
+  assert.ok(body.includes(mac))
+  assert.ok(body.includes('按住 Control'))
+})
+
+test('拒绝无效的 macOS 校验值', async () => {
+  const {releaseNotes} = await import('../scripts/release-notes.mjs')
+  assert.throws(() => releaseNotes(notes, 'v2.0.0', digest, 'abc'))
+})
