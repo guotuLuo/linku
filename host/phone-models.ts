@@ -10,6 +10,25 @@ import {
 import type { PhoneModels, PhoneRequest } from '../shared/phone'
 import { modelName } from './catalog'
 
+// The phone can request one authorized directory at a time. Credentials,
+// profile IDs, paths and endpoints never travel with the picker.
+export function phoneDirectories(rows: ModelRow[], bound?: string, configs?: string[]) {
+  return rows
+    .filter(
+      (row) =>
+        row.directory === 'api' &&
+        (!bound || row.id === bound) &&
+        (!configs || configs.includes('Codex:' + row.id))
+    )
+    .map((row) => ({
+      row,
+      key: createHash('sha256')
+        .update(JSON.stringify(['directory', 'Codex', row.id]))
+        .digest('base64url'),
+      label: row.label.slice(0, 110),
+    }))
+}
+
 // A phone can select a displayed catalog entry, never supply raw model IDs,
 // account paths or command-line flags. Rebuild this mapping at send time.
 export function phoneModels(

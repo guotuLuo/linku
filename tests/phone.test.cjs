@@ -597,6 +597,52 @@ test('model selector validates the advertised catalog, keeps account binding and
   assert.equal(sent.length, 2)
 })
 
+test('phone loads only the requested Codex profile, retries directory failures and never leaks provider details', async (t) => {
+  const calls = []
+  const entries = ['default', 'other-local-id'].map((id, i) => ({
+    id,
+    directory: 'api',
+    label: i ? 'Other' : 'Home',
+    base: 'base',
+    models: [{ id: 'base' }],
+    home: '/local-path',
+    plan: 'private-plan',
+  }))
+  const makeCatalog = () => ({
+    list: async () => entries,
+    refresh: async (id) => {
+      calls.push(id)
+      if (calls.length === 1) throw Error('secret-path-from-provider')
+      const row = entries.find((x) => x.id === id)
+      row.models = [{ id: id === 'default' ? 'main' : 'second' }]
+      row.checkedAt = Date.now()
+      return row
+    },
+    select: async (name, id = 'default', model = '') => ({ id, model, label: name }),
+  })
+  const { call, grant, phone } = await toolbox(t, async () => 'ok', { makeCatalog })
+  await grant({ start: true, reply: true, models: true })
+  const query = { engine: 'Codex' }
+  const fallback = (await call('models', query)).models
+  assert.equal(fallback.unavailable, true)
+  assert.ok(fallback.options.some((o) => o.model === 'base'))
+  assert.doesNotMatch(JSON.stringify(fallback), /other-local-id|local-path|private-plan|secret-path/)
+  assert.equal(fallback.sources.length, 1)
+  const source = fallback.sources[0].key
+  assert.equal((await call('models', { ...query, source: 'other-local-id' })).status, 409)
+  const refresh = (await call('models', query)).models
+  assert.ok(!refresh.unavailable && refresh.options.some((o) => o.model === 'main'))
+  const other = (await call('models', { ...query, source })).models
+  assert.ok(!other.sources && other.options.some((o) => o.model === 'second'))
+  const choice = other.options.find((o) => o.model === 'main').key
+  const { id } = await call('send', { ...query, choice, question: 'start' })
+  const at = (await phone.sync(id)).records[0].at
+  assert.equal((await phone.call({ op: 'models', id, at, source })).status, 409)
+  await grant({ start: true })
+  assert.equal((await call('models', { ...query, source })).status, 403)
+  assert.deepEqual(calls, ['default', 'default', 'other-local-id'])
+})
+
 // No TCP close frame arrives when the relay host loses power. Exercise the
 // watchdog without requiring a real outage or waiting minutes on every build.
 test('phone reconnects on silent network loss, handshake errors and a released slot; explicit stop wins', (t) => {

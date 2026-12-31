@@ -1,6 +1,6 @@
 import { phoneLink, type Vault } from './phone'
 import { phoneWorkspace, phoneDiff } from './phone-workspace'
-import { phoneModels } from './phone-models'
+import { phoneDirectories, phoneModels } from './phone-models'
 import { phoneView } from './phone-view'
 import type { PhoneRequest } from '../shared/phone'
 import { enterprise } from './enterprise'
@@ -581,21 +581,40 @@ async function start({
       ) {
         requireThat(rights.models && enabled(engine) && installed[engine])
         requireThat(!projectId || state.projects.some((p) => p.id === projectId && !p.retired))
-        let list = await models.list(engine)
-        // The phone can ask for its bound account's models. It cannot provide
-        // a provider URL, a secret, or a different CODEX_HOME.
-        if (req.op === 'models' && engine === 'Codex') {
-          const id = selection.configId || 'default'
-          const row = list.find((r) => r.id === id)
-          if (row?.directory === 'api' && (!policy.configs || policy.configs.includes('Codex:' + id))) {
-            const result = await models.refresh(id, true).catch(() => null)
-            if (result) list = list.map((r) => r === row ? result : r)
+        const locked = projectId ? state.presets?.find((p) => p.projectId === projectId && p.locked) : undefined
+        const activeCatalog = models
+        let list = await activeCatalog.list(engine)
+        let unavailable = false
+        let sources: { key: string; label: string }[] = []
+        const id = selection.configId || 'default'
+        if (
+          req.op === 'models' &&
+          engine === 'Codex' &&
+          (!locked || (locked.engine === engine && locked.configId === id))
+        ) {
+          const bound = thread || locked ? id : undefined
+          const profiles = phoneDirectories(list, bound, policy.configs)
+          const target = profiles.find((p) =>
+            req.source === undefined ? p.row.id === id : p.key === req.source
+          )
+          requireThat(req.source === undefined || target, '配置已变化，请重新打开模型列表', 409)
+          if (target) {
+            const result = await activeCatalog.refresh(target.row.id, true).catch(() => null)
+            if (result) list = list.map((r) => (r === target.row ? result : r))
+            else unavailable = true
           }
+          sources = profiles
+            .filter((p) => p !== target && (!p.row.checkedAt || Date.now() - p.row.checkedAt >= 300000))
+            .map(({ key, label }) => ({ key, label }))
         }
         recheck()
-        const locked = projectId ? state.presets?.find((p) => p.projectId === projectId && p.locked) : undefined
+        requireThat(models === activeCatalog, '配置已变化，请刷新', 409)
         const menu = phoneModels(engine, list, thread, locked || preset, org.permits)
-        if (req.op === 'models') return { models: menu.result }
+        if (req.op === 'models') {
+          if (sources.length) menu.result.sources = sources
+          if (unavailable) menu.result.unavailable = true
+          return { models: menu.result }
+        }
         selection = menu.select(req)
       }
       const result = await route(

@@ -110,7 +110,7 @@ struct Request: Encodable {
     var question, engine, projectId, requestId: String?
     var edit, allow: Bool?
     var answers: [String]?
-    var choice, effort, serviceTier, scope: String?
+    var source, choice, effort, serviceTier, scope: String?
     var path, transfer, data, action, command: String?
     var offset, total: Int?
 
@@ -122,6 +122,11 @@ struct Request: Encodable {
 }
 
 struct ModelMenu: Decodable {
+    struct Source: Decodable {
+        let key, label: String
+    }
+    let sources: [Source]?
+    let unavailable: Bool?
     struct Option: Decodable, Identifiable {
         let key, label, model: String
         let base, inherited, tier: String?

@@ -29,6 +29,14 @@ async function verify() {
   const tools = { diff: true, models: true, files: true, upload: true, terminal: true }
   let host, fixture
   const executions = []
+  const local = {
+    id: 'default',
+    label: '本机 Codex',
+    directory: 'api',
+    base: 'codex-local',
+    models: [{ id: 'codex-local', efforts: ['low', 'medium', 'high'], defaultEffort: 'medium' }],
+  }
+  let failOnce = simulator
   let requestApproval
   const ready = new Promise((resolve) => {
     requestApproval = resolve
@@ -38,17 +46,24 @@ async function verify() {
       dir: path.join(dir, 'workspace'),
       environment: {},
       makeCatalog: () => ({
-        list: async () => [
-          {
-            id: 'default',
-            label: '本机 Codex',
-            base: 'codex-local',
-            models: [
-              { id: 'codex-local', efforts: ['low', 'medium', 'high'], defaultEffort: 'medium' },
-              { id: 'codex-pro', efforts: ['medium', 'high', 'xhigh'], fast: true, defaultEffort: 'high' },
-            ],
-          },
-        ],
+        list: async () => [local],
+        refresh: async (id) => {
+          assert.equal(id, local.id)
+          if (failOnce) {
+            failOnce = false
+            throw Error('offline during first lookup')
+          }
+          if (!local.checkedAt) {
+            local.models.push({
+              id: 'codex-pro',
+              efforts: ['medium', 'high', 'xhigh'],
+              fast: true,
+              defaultEffort: 'high',
+            })
+            local.checkedAt = Date.now()
+          }
+          return local
+        },
         select: async (engine, id = 'default', model = '', serviceTier) => ({
           id,
           label: engine,

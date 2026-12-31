@@ -42,6 +42,7 @@ final class PhoneUI: XCTestCase {
         _ = try await fixture("night")
         _ = try await fixture("light")
         tap(app.buttons["model-picker"])
+        tap(app.buttons["retry-catalog"])
         tap(app.buttons["model-codex-pro"])
         XCTAssertTrue(app.staticTexts["快速模式"].firstMatch.waitForExistence(timeout: 8))
         try await Task.sleep(for: .milliseconds(600))

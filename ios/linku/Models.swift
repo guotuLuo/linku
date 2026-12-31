@@ -67,6 +67,8 @@ private struct ModelChooser: View {
     @State private var tier = ""
     @State private var error: String?
     @State private var attempt = 0
+    @State private var source: String?
+    @State private var loading = false
     private var option: ModelMenu.Option? { menu?.options.first { $0.key == key } }
     private var visible: [ModelMenu.Option] {
         let search = filter.trimmingCharacters(in: .whitespaces)
@@ -80,7 +82,7 @@ private struct ModelChooser: View {
             Group {
                 if let error { ProjectError(message: error) { attempt += 1 } }
                 else if let menu {
-                    if menu.options.isEmpty {
+                    if menu.options.isEmpty && menu.unavailable != true && (menu.sources ?? []).isEmpty {
                         ContentUnavailableView("没有可用模型", systemImage: "cpu",
                                                description: Text("请检查电脑上的引擎配置和项目策略。"))
                     } else { list }
@@ -96,7 +98,7 @@ private struct ModelChooser: View {
                             effort: option.efforts == nil ? nil : effort,
                             tier: option.fast == true && !tier.isEmpty ? tier : nil)
                         dismiss()
-                    }.disabled(option == nil).accessibilityIdentifier("apply-model")
+                    }.disabled(option == nil || loading || error != nil).accessibilityIdentifier("apply-model")
                 }
             }
         }
@@ -106,6 +108,29 @@ private struct ModelChooser: View {
 
     private var list: some View {
         List {
+            if loading {
+                Section { ProgressView("正在读取模型…") }
+            } else if menu?.unavailable == true {
+                Section {
+                    Button {
+                        attempt += 1
+                    } label: {
+                        Label("未能读取最新模型，点此重试", systemImage: "arrow.clockwise")
+                    }.accessibilityIdentifier("retry-catalog")
+                }
+            }
+            if let sources = menu?.sources, !sources.isEmpty {
+                Section {
+                    ForEach(sources, id: \.key) { item in
+                        Button {
+                            source = item.key
+                            attempt += 1
+                        } label: {
+                            Label(item.label, systemImage: "arrow.down.circle")
+                        }.disabled(loading).accessibilityIdentifier("load-catalog-" + item.label)
+                    }
+                } header: { Text("读取其他配置的模型") }
+            }
             if let option, let levels = option.efforts {
                 Section {
                     Picker("推理等级", selection: $effort) {
@@ -158,15 +183,24 @@ private struct ModelChooser: View {
 
     private func load() async {
         error = nil
+        loading = true
+        defer { if !Task.isCancelled { loading = false } }
         var request = Request(.models, session: session)
+        request.source = source
         if session == nil {
             request.engine = engine
             request.projectId = project.isEmpty ? nil : project
         }
         do {
             guard let menu = try await store.remote(request).models else { throw LinkError("未收到模型列表") }
+            try Task.checkCancellation()
             self.menu = menu
-            if let item = menu.options.first(where: { $0.key == (selection?.option.key ?? menu.current) }) {
+            // Reading another directory must not reset the current choice.
+            if let item = option {
+                if item.efforts?.contains(effort) != true { effort = "default" }
+                if item.fast != true { tier = "" }
+            } else if let item = menu.options.first(where: { $0.key == (selection?.option.key ?? menu.current) })
+                        ?? menu.options.first(where: { $0.key == menu.current }) {
                 choose(item)
             }
         } catch { if !Task.isCancelled { self.error = error.localizedDescription } }

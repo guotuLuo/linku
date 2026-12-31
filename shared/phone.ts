@@ -55,6 +55,8 @@ export interface PhoneView {
   thread?: { id: string; turns: PhoneTurn[]; more: boolean }
 }
 export interface PhoneModels {
+  sources?: { key: string; label: string }[]
+  unavailable?: boolean
   options: {
     key: string
     label: string
@@ -106,6 +108,7 @@ export interface PhoneRequest {
     | 'download'
     | 'upload'
     | 'terminal'
+  source?: string
   choice?: string
   effort?: Effort
   serviceTier?: ServiceTier
