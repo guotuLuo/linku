@@ -1,0 +1,35 @@
+name: Windows release build
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows-x64:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm test
+      - run: npm run dist
+        env:
+          BULLBEAR_VERSIONED: '1'
+      - name: Pack release archive
+        shell: pwsh
+        run: |
+          $version = (Get-Content -Raw package.json | ConvertFrom-Json).version
+          $zip = "release/linku-$version-win-x64.zip"
+          Compress-Archive -Path "release/linku-$version-win-x64" -DestinationPath $zip -Force
+          (Get-FileHash $zip -Algorithm SHA256).Hash.ToLowerInvariant()
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linku-win-x64
+          path: release/linku-*-win-x64.zip
+          if-no-files-found: error
