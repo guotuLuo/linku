@@ -1,7 +1,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { createHash } from 'node:crypto'
-import type { ChangeSet, Project } from '../shared/contracts'
+import type { ChangeSet, Project, RemoteRights } from '../shared/contracts'
 import { uuid, type PhoneRequest, type PhoneResult } from '../shared/phone'
 import { checkedFolder, privateEntry, projectContent, redact, visiblePart } from './workspace'
 import { terminals } from './review'
@@ -115,9 +115,14 @@ export function phoneWorkspace(store: string) {
     shells.delete(key)
     return shell.terminal.stop(shell.project.id)
   }
-  function drop(id: string) {
-    discard(id)
-    for (const key of shells.keys()) if (key.startsWith(id + ':')) stop(key)
+  function reconcile(id: string, rights?: RemoteRights) {
+    const pending = uploads.get(id)
+    if (pending && (!rights?.upload || !rights.files || !rights.projects?.includes(pending.project)))
+      discard(id)
+    for (const [key, shell] of shells) {
+      if (key.startsWith(id + ':') && (!rights?.terminal || !rights.projects?.includes(shell.project.id)))
+        stop(key)
+    }
   }
   async function terminal(device: string, project: Project, r: PhoneRequest, expires: number): Promise<PhoneResult> {
     const key = device + ':' + project.id
@@ -319,7 +324,8 @@ export function phoneWorkspace(store: string) {
   return {
     files,
     terminal,
-    drop,
+    drop: (id: string) => reconcile(id),
+    reconcile,
     active: (project: string) => [...shells.values()].some((s) => s.terminal.active(project)),
     close() {
       for (const id of uploads.keys()) discard(id)

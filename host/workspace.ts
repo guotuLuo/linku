@@ -223,6 +223,7 @@ async function changes(dir: string): Promise<ChangeSet> {
         stat &&
         (!stat.isFile() ||
           stat.isSymbolicLink() ||
+          stat.nlink !== 1 ||
           stat.size > 524288 ||
           path.relative(location, await fs.promises.realpath(location)) !== '')
       ) {

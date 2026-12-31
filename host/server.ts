@@ -1263,7 +1263,6 @@ async function start({
         '请选择可用项目',
         422
       )
-      if (dev.relay) mobileProjects.drop(dev.id)
       dev.rights = {
         ...(dev.relay
           ? {
@@ -1283,6 +1282,7 @@ async function start({
         approve: b.approve === true,
         stop: b.stop === true,
       }
+      if (dev.relay) mobileProjects.reconcile(dev.id, dev.rights)
       commit()
       return {}
     }
