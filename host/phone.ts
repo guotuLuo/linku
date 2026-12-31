@@ -25,11 +25,7 @@ interface Options {
   changed: () => void
   device: (id: string) => StoredDevice | undefined
   accept: (device: StoredDevice) => void
-  handle: (
-    device: StoredDevice,
-    body: PhoneRequest,
-    check: () => void
-  ) => Promise<PhoneResult>
+  handle: (device: StoredDevice, body: PhoneRequest, check: () => void) => Promise<PhoneResult>
   disconnected?: () => void
 }
 function config(origin: unknown, token: unknown, enabled = true): Config {
@@ -63,6 +59,7 @@ export function phoneLink({ dir, vault, changed, device, accept, handle, disconn
   let phase: PhoneStatus['phase'] = 'off',
     attempts = 0,
     epoch = randomUUID()
+  let wake: (() => void) | undefined
   let invite: { id: string; name: string; expires: number; key: string } | undefined
   const used = new Map<string, number>()
   const status = (): PhoneStatus => ({ phase, origin: settings?.origin ?? '' })
@@ -87,9 +84,10 @@ export function phoneLink({ dir, vault, changed, device, accept, handle, disconn
     cancel()
     clearTimeout(reconnect)
     clearInterval(tick)
+    wake = undefined
     const previous = socket
     socket = undefined
-    previous?.close()
+    if (previous && previous.readyState < 2) previous.close()
   }
   async function processBox(id: string, box: string, ws: WebSocket) {
     const pending = invite?.id === id ? invite : undefined
@@ -156,50 +154,56 @@ export function phoneLink({ dir, vault, changed, device, accept, handle, disconn
     return sealPhone(key, id, 'desktop', response)
   }
   function connect() {
-    if (!settings?.enabled) return
+    if (!settings?.enabled || socket) return
+    clearTimeout(reconnect)
     const { origin, token } = settings
     update('connecting')
-    const ws = new WebSocket(origin.replace(/^http/, 'ws') + '/v1/desktop')
+    function retry(code?: number) {
+      if (code === 4003) {
+        update('refused')
+        return
+      }
+      const occupied = code === 4009
+      update(occupied ? 'occupied' : 'offline')
+      const delay = occupied ? 30000 : Math.min(12000, 1000 * 2 ** Math.min(attempts++, 4))
+      reconnect = setTimeout(connect, delay + Math.random() * 500)
+      reconnect.unref()
+    }
+    let ws: WebSocket
+    try {
+      ws = new WebSocket(origin.replace(/^http/, 'ws') + '/v1/desktop')
+    } catch {
+      retry()
+      return
+    }
     socket = ws
     let alive = Date.now(),
       active = 0
-    tick = setInterval(() => {
-      if (Date.now() - alive > 45000) {
-        ws.close()
-        return
-      }
+    // A machine reboot can silently drop TCP. Waiting for the close handshake
+    // here can stall forever. Retire the socket first so late events are inert.
+    function retire(code?: number) {
+      if (socket !== ws) return
+      socket = undefined
+      wake = undefined
+      clearInterval(tick)
+      disconnected?.()
+      retry(code)
+      if (ws.readyState < 2) ws.close()
+    }
+    function probe() {
+      if (socket !== ws) return
+      const age = Date.now() - alive
+      if (age < 0 || age >= (phase === 'online' ? 21000 : 14000)) return retire()
       if (ws.readyState === 1 && phase === 'online') ws.send('{"ping":true}')
-    }, 15000)
+    }
+    wake = probe
+    tick = setInterval(probe, 7000)
     tick.unref()
     ws.onopen = () => {
       if (socket === ws) ws.send(JSON.stringify({ token }))
     }
-    ws.onerror = () => {
-      if (ws.readyState === 1) ws.close()
-    }
-    ws.onclose = ({ code }) => {
-      if (socket !== ws) return
-      socket = undefined
-      disconnected?.()
-      clearInterval(tick)
-      if (code === 4009 && attempts < 3) {
-        update('offline')
-        attempts++
-        reconnect = setTimeout(connect, 17000)
-        reconnect.unref()
-        return
-      }
-      if (code === 4003 || code === 4009) {
-        update(code === 4003 ? 'refused' : 'occupied')
-        return
-      }
-      update('offline')
-      reconnect = setTimeout(
-        connect,
-        Math.min(30000, 1000 * 2 ** Math.min(attempts++, 5)) + Math.random() * 500
-      )
-      reconnect.unref()
-    }
+    ws.onerror = () => retire()
+    ws.onclose = ({ code }) => retire(code)
     ws.onmessage = async (event) => {
       if (socket !== ws || typeof event.data !== 'string' || event.data.length > 85000) return
       let msg
@@ -277,6 +281,11 @@ export function phoneLink({ dir, vault, changed, device, accept, handle, disconn
         key = newPhoneKey()
       invite = { id, name, expires, key }
       return { id, code: ['linku1', settings.origin, id, key].join('|'), expires }
+    },
+    resume() {
+      if (!settings?.enabled || phase === 'refused') return
+      if (wake) wake()
+      else connect()
     },
     close: detach,
   }

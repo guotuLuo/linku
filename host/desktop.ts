@@ -1,4 +1,4 @@
-import { app, BrowserWindow, Menu, dialog, session, safeStorage } from 'electron'
+import { app, BrowserWindow, Menu, dialog, session, safeStorage, powerMonitor } from 'electron'
 import path from 'node:path'
 import { start } from './server'
 import { preparePath } from './agents'
@@ -104,6 +104,7 @@ else {
         chooseDirectory,
         vault: safeStorage.isEncryptionAvailable() ? safeStorage : undefined,
       })
+      powerMonitor.on('resume', () => server?.resumePhone())
       const desktop = session.fromPartition(partition)
       const blobPrefix = 'blob:' + server.origin + '/'
       desktop.setPermissionRequestHandler((_c, permission, reply) =>

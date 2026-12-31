@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Check, ChevronDown, Copy, QrCode, Smartphone, Unplug } from 'lucide-react'
+import { Check, ChevronDown, Copy, QrCode, Smartphone, Unplug, RefreshCw } from 'lucide-react'
 import QRCode from 'qrcode'
 import type { PhoneStatus } from '../shared/phone'
 import { errorMessage, type Save, type Snapshot } from '../shared/contracts'
@@ -25,7 +25,7 @@ export function PhonePanel({ data, save, status }: { data: Snapshot; save: Save;
     [pairedId, acknowledge] = useState(''),
     [invite, set] = useState<{ qr: string; id: string; code: string; expires: number } | null>(null)
   const online = status.phase === 'online'
-  const running = ['online', 'offline', 'connecting'].includes(status.phase)
+  const running = ['online', 'offline', 'connecting', 'occupied'].includes(status.phase)
   const consumed = !!invite && data.devices.some((d) => d.id === invite.id)
   const paired = consumed || data.devices.some((d) => d.id === pairedId)
   useEffect(() => {
@@ -94,6 +94,17 @@ export function PhonePanel({ data, save, status }: { data: Snapshot; save: Save;
             </div>
           </div>
           <div className="phoneConnect">
+            {(status.phase === 'offline' || status.phase === 'occupied') && (
+              <button
+                className="icon"
+                disabled={busy}
+                aria-label="立即重连"
+                title="立即重连"
+                onClick={() => connect('start')}
+              >
+                <RefreshCw size={15} />
+              </button>
+            )}
             {status.origin && (
               <button className="outline" disabled={busy} onClick={() => connect(running ? 'stop' : 'start')}>
                 {running ? (

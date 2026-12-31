@@ -583,3 +583,94 @@ test('model selector validates the advertised catalog, keeps account binding and
   assert.equal((await phone.call({ ...reply, at: (await phone.sync(id)).records[0].at })).status, 403)
   assert.equal(sent.length, 2)
 })
+
+// No TCP close frame arrives when the relay host loses power. Exercise the
+// watchdog without requiring a real outage or waiting minutes on every build.
+test('phone reconnects on silent network loss, handshake errors and a released slot; explicit stop wins', (t) => {
+  const { phoneLink } = require('../build/host/phone')
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'linku-timeouts-'))
+  const Native = globalThis.WebSocket
+  const sockets = []
+  let dropped = 0
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout', 'setInterval'], now: Date.now() })
+  class TestSocket {
+    readyState = 0
+    sent = []
+    constructor() {
+      sockets.push(this)
+    }
+    send(value) {
+      this.sent.push(JSON.parse(value))
+    }
+    online() {
+      this.readyState = 1
+      this.onopen()
+      this.onmessage({ data: '{"ready":true}' })
+    }
+    close() {
+      this.readyState = 2
+    } // Deliberately never complete a TCP close.
+    closed(code) {
+      this.readyState = 3
+      this.onclose({ code })
+    }
+  }
+  globalThis.WebSocket = TestSocket
+  const link = phoneLink({
+    dir,
+    vault,
+    changed() {},
+    disconnected() {
+      dropped++
+    },
+  })
+  t.after(() => {
+    link.close()
+    globalThis.WebSocket = Native
+    t.mock.timers.reset()
+    fs.rmSync(dir, { recursive: true, force: true })
+  })
+  const tick = (ms) => t.mock.timers.tick(ms)
+  link.control('configure', 'https://relay.example', newPhoneKey())
+  const original = sockets[0]
+  original.online()
+  assert.equal(link.status().phase, 'online')
+  tick(7000)
+  assert.deepEqual(original.sent.at(-1), { ping: true })
+  tick(14000)
+  assert.equal(original.readyState, 2)
+  assert.equal(link.status().phase, 'offline')
+  tick(1501)
+  assert.equal(sockets.length, 2)
+  original.closed(4003)
+  assert.equal(link.status().phase, 'connecting')
+  tick(14000)
+  assert.equal(link.status().phase, 'offline')
+  link.resume()
+  assert.equal(sockets.length, 3)
+  sockets.at(-1).onerror()
+  assert.equal(link.status().phase, 'offline')
+  tick(4501)
+  for (let i = 0; i < 5; i++) {
+    const last = sockets.at(-1)
+    last.closed(4009)
+    assert.equal(link.status().phase, 'occupied')
+    tick(30501)
+    assert.notEqual(last, sockets.at(-1))
+  }
+  sockets.at(-1).online()
+  assert.equal(link.status().phase, 'online')
+  assert.ok(dropped >= 3)
+  sockets.at(-1).closed(4003)
+  const attempts = sockets.length
+  link.resume()
+  tick(100000)
+  assert.equal(sockets.length, attempts)
+  link.control('start')
+  sockets.at(-1).onerror()
+  link.control('stop')
+  tick(100000)
+  link.resume()
+  assert.equal(sockets.length, attempts + 1)
+  assert.equal(link.status().phase, 'off')
+})

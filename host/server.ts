@@ -3257,6 +3257,9 @@ async function start({
   return {
     origin,
     url: origin + '/#key=' + ownerKey,
+    resumePhone() {
+      if (!closing) phones?.resume()
+    },
     close() {
       closing = true
       views.select([])
