@@ -77,8 +77,16 @@ final class PhoneUI: XCTestCase {
         XCTAssertTrue(app.buttons["保存到文件"].firstMatch.waitForExistence(timeout: 12))
         _ = try await fixture("preview")
         tap(app.buttons["保存到文件"].firstMatch)
-        let cancel = app.buttons.matching(NSPredicate(format: "label == '取消' OR label == 'Cancel'")).firstMatch
-        tap(cancel)
+        try await Task.sleep(for: .seconds(3))
+        _ = try await fixture("export")
+        let action = app.buttons.matching(NSPredicate(format: "label IN %@", ["存储", "保存", "Save", "完成", "Done"])).firstMatch
+        guard action.waitForExistence(timeout: 14), action.isHittable else {
+            let labels = app.buttons.allElementsBoundByIndex.filter(\.isHittable).map(\.label)
+            XCTFail("Expected document picker save action. Visible controls \(labels)")
+            return
+        }
+        action.tap()
+        XCTAssertTrue(app.staticTexts["已保存到「文件」"].waitForExistence(timeout: 18), "File export did not finish")
         tap(app.buttons["返回"].firstMatch)
         tap(app.segmentedControls.buttons["终端"])
         let input = app.descendants(matching: .any)["shell-command"].firstMatch

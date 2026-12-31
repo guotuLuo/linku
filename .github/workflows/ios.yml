@@ -71,5 +71,6 @@ jobs:
             ${{ runner.temp }}/night.png
             ${{ runner.temp }}/nightdiff.png
             ${{ runner.temp }}/preview.png
+            ${{ runner.temp }}/export.png
           retention-days: 3
           if-no-files-found: error

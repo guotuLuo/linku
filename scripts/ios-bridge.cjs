@@ -138,6 +138,7 @@ async function verify() {
         'night',
         'nightdiff',
         'preview',
+        'export',
       ])
       let delivered = false
       fixture = http.createServer((req, res) => {
