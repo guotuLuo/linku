@@ -76,16 +76,21 @@ final class PhoneUI: XCTestCase {
         tap(app.buttons["file-README.md"])
         XCTAssertTrue(app.buttons["保存到文件"].firstMatch.waitForExistence(timeout: 12))
         _ = try await fixture("preview")
+        // iOS 26 can host the Files picker in a separate view service whose
+        // buttons are not present in the application's accessibility tree.
+        // Its confirmation sits in the same navigation row as the preview.
+        let rowY = app.buttons["返回"].firstMatch.frame.midY - app.frame.minY
+        let confirmPoint = app.coordinate(withNormalizedOffset: .zero)
+            .withOffset(CGVector(dx: app.frame.width - 48, dy: rowY))
         tap(app.buttons["保存到文件"].firstMatch)
         try await Task.sleep(for: .seconds(3))
         _ = try await fixture("export")
         let action = app.buttons.matching(NSPredicate(format: "label IN %@", ["存储", "保存", "Save", "完成", "Done"])).firstMatch
-        guard action.waitForExistence(timeout: 14), action.isHittable else {
-            let labels = app.buttons.allElementsBoundByIndex.filter(\.isHittable).map(\.label)
-            XCTFail("Expected document picker save action. Visible controls \(labels)")
-            return
+        if action.waitForExistence(timeout: 3), action.isHittable {
+            action.tap()
+        } else {
+            confirmPoint.tap()
         }
-        action.tap()
         XCTAssertTrue(app.staticTexts["已保存到「文件」"].waitForExistence(timeout: 18), "File export did not finish")
         tap(app.buttons["返回"].firstMatch)
         tap(app.segmentedControls.buttons["终端"])
