@@ -11,7 +11,7 @@ test('macOS PATH keeps inherited entries first and adds Homebrew and version man
   t.after(() => fs.rmSync(home, {recursive: true, force: true}))
   for (const version of ['v9.0.0', 'v22.9.0', 'v22.10.0'])
     fs.mkdirSync(path.join(home, '.nvm/versions/node', version, 'bin'), {recursive: true})
-  const value = macPath({PATH: '/first/bin:/opt/homebrew/bin', HOME: home})
+  const value = macPath({PATH: ['/first/bin', '/opt/homebrew/bin'].join(path.delimiter), HOME: home})
   const dirs = value.split(path.delimiter)
   assert.equal(dirs[0], '/first/bin')
   assert.ok(dirs.includes('/opt/homebrew/bin'))
