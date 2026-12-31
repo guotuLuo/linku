@@ -201,7 +201,7 @@ export async function inspect(
       }
     })
     send(1, 'initialize', {
-      clientInfo: { name: 'bullbear', version: '1' },
+      clientInfo: { name: 'linku', version: '1' },
       capabilities: { experimentalApi: true },
     })
   })

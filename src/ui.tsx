@@ -431,8 +431,8 @@ export function SignIn({ error, connect }: { error: string; connect: (code: stri
   return (
     <main className="center">
       <div className="login">
-        <img src="/icon-192.png" width="72" height="72" alt="BullBear 应用图标" />
-        <h1>BullBear</h1>
+        <img src="/icon-192.png" width="72" height="72" alt="linku 应用图标" />
+        <h1>linku</h1>
         {sso && (
           <button
             className="primary"

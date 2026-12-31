@@ -1098,8 +1098,8 @@ function Workspace({
             }
             title="回到工作台"
           >
-            <img src="/icon-192.png" alt="BullBear 应用图标" />
-            <span>BullBear</span>
+            <img src="/icon-192.png" alt="linku 应用图标" />
+            <span>linku</span>
           </button>
           <div className="expand" />
           <button className="icon" aria-label="搜索工作台" title="搜索 (Ctrl+K)" onClick={search}>

@@ -702,7 +702,7 @@ function projectTurn(
       }
     })
     call(1, 'initialize', {
-      clientInfo: { name: 'bullbear', title: 'BullBear', version },
+      clientInfo: { name: 'linku', title: 'linku', version },
       ...(runtime || reader || session ? { capabilities: { experimentalApi: true } } : {}),
     })
   })

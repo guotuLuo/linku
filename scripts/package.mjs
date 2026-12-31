@@ -9,7 +9,7 @@ import {launcher} from './windows/build.mjs'
 const require=createRequire(import.meta.url)
 const electron=require('electron')
 const pkg=require('../package.json')
-const dest=resolve(process.env.BULLBEAR_VERSIONED==='1'?'release/BullBear-'+pkg.version+'-win-x64':'release/BullBear-win-x64')
+const dest=resolve(process.env.BULLBEAR_VERSIONED==='1'?'release/linku-'+pkg.version+'-win-x64':'release/linku-win-x64')
 const runtime=join(dest,'runtime')
 const stage=resolve('.stage/ts-'+pkg.version)
 if (process.platform!=='win32'||process.arch!=='x64') throw Error('Build on Windows x64')
@@ -27,14 +27,14 @@ await fs.writeFile(join(stage,'package.json'),JSON.stringify({
   name:pkg.name, productName:pkg.productName, main:'desktop.cjs', version:pkg.version
 }))
 await fs.cp(dirname(electron),runtime,{recursive:true,filter:file=>!file.endsWith('default_app.asar')})
-const exe=join(dest,'BullBear.exe')
-const desktop=join(runtime,'BullBear.Host.exe')
+const exe=join(dest,'linku.exe')
+const desktop=join(runtime,'linku.Host.exe')
 await fs.copyFile(join(runtime,'electron.exe'),desktop)
 await fs.unlink(join(runtime,'electron.exe'))
 const metadata={
-  icon:resolve('build/host/web/BullBear.ico'),
+  icon:resolve('build/host/web/linku.ico'),
   'file-version':pkg.version,'product-version':pkg.version,
-  'version-string':{ProductName:'BullBear',FileDescription:pkg.description,OriginalFilename:'BullBear.exe',CompanyName:'BullBear',InternalName:'BullBear'}
+  'version-string':{ProductName:'linku',FileDescription:pkg.description,OriginalFilename:'linku.exe',CompanyName:'linku',InternalName:'linku'}
 }
 await rcedit(desktop,metadata)
 await createPackage(stage,join(runtime,'resources/app.asar'))
@@ -46,8 +46,8 @@ for (const name of ['web','node_modules/jsonc-parser','windows.cjs']) {
 // Keep the full offline instructions in the file the Windows installer already copies.
 await fs.copyFile('docs/guide.md',join(dest,'README.md'))
 for (const doc of ['ENTERPRISE.md','policy.example.json']) await fs.copyFile(doc,join(dest,doc))
-await fs.copyFile('scripts/windows/install.ps1',join(dest,'Install-BullBear.ps1'))
-for(const name of ['BullBear-Web.cmd','BullBear-Desktop.cmd']){
+await fs.copyFile('scripts/windows/install.ps1',join(dest,'Install-linku.ps1'))
+for(const name of ['linku-Web.cmd','linku-Desktop.cmd']){
   const launcher=await fs.readFile(join('scripts',name),'utf8')
   await fs.writeFile(join(dest,name),launcher.replace(/\r?\n/g,'\r\n'))
 }

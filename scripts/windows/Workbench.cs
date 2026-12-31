@@ -30,7 +30,7 @@ internal sealed partial class Workbench : Form
         node = installedNode;
         profile = data;
         activate = signal;
-        Text = "BullBear";
+        Text = "linku";
         Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
         StartPosition = FormStartPosition.CenterScreen;
         MinimumSize = new Size(780, 580);
@@ -122,14 +122,14 @@ internal sealed partial class Workbench : Form
             browser.NavigationCompleted += (s, e) => {
                 if (!e.IsSuccess) { if (!loaded) Fail("工作台页面加载失败。", null); return; }
                 loaded = true;
-                Text = "BullBear";
+                Text = "linku";
                 view.Focus();
             };
             browser.WindowCloseRequested += (s, e) => Close();
             browser.ProcessFailed += (s, e) => {
                 if (e.ProcessFailedKind == CoreWebView2ProcessFailedKind.BrowserProcessExited ||
                     e.ProcessFailedKind == CoreWebView2ProcessFailedKind.RenderProcessExited)
-                    Fail("工作台窗口已退出，请重新打开 BullBear。", null);
+                    Fail("工作台窗口已退出，请重新打开 linku。", null);
             };
             // Use the OS frame until the local page has mounted its own window controls.
             await PrepareWindowFrame(browser, url);
@@ -155,7 +155,7 @@ internal sealed partial class Workbench : Form
                 if (!closing) writer.WriteLine(String.IsNullOrEmpty(selected) ? ""
                     : Convert.ToBase64String(Encoding.UTF8.GetBytes(selected)));
             }
-            Fail("本机服务已停止，请重新打开 BullBear。", null);
+            Fail("本机服务已停止，请重新打开 linku。", null);
         } catch (Exception ex) { Fail("本机服务连接中断。", ex); }
     }
 

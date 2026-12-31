@@ -148,7 +148,7 @@ async function start({
   // The desktop host supplies the OS known folder. No renderer-provided paths.
   const recentFolders: RecentFolder[] = []
   if (desktopDir && path.isAbsolute(desktopDir) && policy.writes !== false) {
-    const names = ['BullBear', 'BullBear 文件']
+    const names = ['linku', 'linku 文件']
     const folder = names.find((name) => {
       const root = path.join(desktopDir, name)
       return (
@@ -168,7 +168,7 @@ async function start({
   function writableFolder(folder: RecentFolder) {
     try {
       if (folder.id === 'default') {
-        // Windows can resolve Desktop/BullBear to the existing bullbear source checkout.
+        // Windows can resolve Desktop/linku to an existing linku source checkout.
         if (fs.existsSync(path.join(folder.dir, '.git'))) throw Error()
         fs.mkdirSync(folder.dir, { recursive: true })
       }
@@ -2859,7 +2859,7 @@ async function start({
         respond({ error: error.message }, error.status)
       else {
         console.error(
-          'BullBear request failed',
+          'linku request failed',
           error instanceof Error ? ('code' in error ? error.code : error.name) : 'Unknown'
         )
         respond({ error: '工作台暂时不可用' }, 500)

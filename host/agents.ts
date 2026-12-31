@@ -191,7 +191,7 @@ function run(
         runtime = prepareCodex(env, config, session)
         if (session?.linkOnly && session.existing?.storage === 'local') {
           if (!project || runtime)
-            throw Error('当前无法写入本机 Codex，请退出后用「BullBear 工作台」快捷方式打开。')
+            throw Error('当前无法写入本机 Codex，请退出后用「linku 工作台」快捷方式打开。')
           try {
             copyRollout(session.store, config.home!, session.existing.scope, session.existing.id, project)
           } catch {

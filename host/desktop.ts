@@ -4,8 +4,9 @@ import { start } from './server'
 import type { ChooseDirectory } from './types'
 let main: BrowserWindow | undefined, server: Awaited<ReturnType<typeof start>> | undefined
 const testDir = process.env.BULLBEAR_DATA
-if (testDir) app.setPath('userData', path.resolve(testDir))
-app.setAppUserModelId('BullBear.Workbench')
+// Keep the same profile and instance lock as the pre-linku desktop client.
+app.setPath('userData', testDir ? path.resolve(testDir) : path.join(app.getPath('appData'), 'BullBear'))
+app.setAppUserModelId('linku.Workbench')
 if (!app.requestSingleInstanceLock()) app.quit()
 else {
   app.on('second-instance', () => {
@@ -40,7 +41,7 @@ else {
       session.defaultSession.setPermissionCheckHandler(() => false)
       Menu.setApplicationMenu(null)
       main = new BrowserWindow({
-        title: 'BullBear',
+        title: 'linku',
         width: 1240,
         height: 824,
         minWidth: 780,
@@ -52,7 +53,7 @@ else {
               titleBarOverlay: { color: '#00000000', symbolColor: '#808087', height: 48 },
             }
           : {}),
-        icon: path.join(__dirname, 'web/BullBear.ico'),
+        icon: path.join(__dirname, 'web/linku.ico'),
         show: false,
         webPreferences: {
           nodeIntegration: false,
@@ -75,7 +76,7 @@ else {
       await main.loadURL(server.url)
     })
     .catch((err) => {
-      if (process.env.BULLBEAR_TEST_HIDDEN !== '1') dialog.showErrorBox('BullBear 启动失败', err.message)
+      if (process.env.BULLBEAR_TEST_HIDDEN !== '1') dialog.showErrorBox('linku 启动失败', err.message)
       console.error(err.message)
       app.quit()
     })

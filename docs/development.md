@@ -1,4 +1,4 @@
-# 从源码运行 BullBear
+# 从源码运行 linku
 
 在 Windows x64 上用 Node.js 24 和 npm 开发。仓库使用 SHA-256 对象格式，需要另一个工作副本时请直接从远端克隆。
 
@@ -11,8 +11,10 @@ npm start
 `npm start` 启动 Electron。只调试网页时可以用 `npm run web`，打开控制台打印的本机管理链接。链接含访问凭据，请勿分享。要与日常工作区隔离，可以在启动前为当前 PowerShell 窗口指定一个新目录。
 
 ```powershell
-$env:BULLBEAR_DATA = Join-Path $env:TEMP ("bullbear-" + [guid]::NewGuid())
+$env:BULLBEAR_DATA = Join-Path $env:TEMP ("linku-" + [guid]::NewGuid())
 ```
+
+为兼容旧部署，环境变量沿用 `BULLBEAR_*` 前缀。
 
 ## 代码入口
 
@@ -50,7 +52,7 @@ $env:BULLBEAR_VERSIONED = '1'
 npm run dist
 ```
 
-输出目录为 `release/BullBear-<版本号>-win-x64`。只压缩该目录。不要把同级的工作区、快捷方式、`portable-root.txt`、测试截图或个人配置放进发布包。安装或升级前先看[工作区与备份](guide.md#工作区与备份)。
+输出目录为 `release/linku-<版本号>-win-x64`。只压缩该目录。不要把同级的工作区、快捷方式、`portable-root.txt`、测试截图或个人配置放进发布包。安装或升级前先看[工作区与备份](guide.md#工作区与备份)。
 
 打包后在同一个 PowerShell 窗口中运行以下命令。保留 `BULLBEAR_VERSIONED=1`，验证脚本才会使用刚生成的版本目录。
 
@@ -69,12 +71,12 @@ npm run dist
 ## 维护发布说明
 
 1. 同步 `package.json`、锁文件和相关说明。在[版本记录](../CHANGELOG.md)最上方沿用现有二级标题格式，写一段读者能直接验证的变化。需要注意的兼容性或升级限制写在该版本正文里。仓库首页的下载链接跟随 GitHub 最新发布。
-2. 测试、打包并验证升级后历史。给通过验证的提交打 `vX.Y.Z` 标签。将压缩包命名为 `BullBear-X.Y.Z-win-x64.zip`。
+2. 测试、打包并验证升级后历史。给通过验证的提交打 `vX.Y.Z` 标签。将压缩包命名为 `linku-X.Y.Z-win-x64.zip`。
 3. 在仓库根目录执行下面的命令。脚本从版本记录读取标题、正文和上一个版本，计算本地 ZIP 的 SHA-256，输出 GitHub Release 的 `name` 和 `body`。它只在本机生成文案，不上传文件。
 
    ```powershell
    $version = (Get-Content -Raw package.json | ConvertFrom-Json).version
-   $notes = node scripts/release-notes.mjs "release/BullBear-$version-win-x64.zip" | ConvertFrom-Json
+   $notes = node scripts/release-notes.mjs "release/linku-$version-win-x64.zip" | ConvertFrom-Json
    $notes.name
    $notes.body
    ```

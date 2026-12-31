@@ -250,7 +250,7 @@ export async function gitAction(p: Project, action: unknown, value: string) {
   if (action === 'worktree') {
     const base = (await git(cwd, ['branch', '--show-current'])).trim()
     if (!base) throw Error('请先切换到本地分支')
-    const branch = 'bullbear/' + crypto.randomUUID().slice(0, 10)
+    const branch = 'linku/' + crypto.randomUUID().slice(0, 10)
     const target = path.join(path.dirname(cwd), path.basename(cwd) + '-' + branch.split('/')[1])
     if (fs.existsSync(target)) throw Error('工作树目录已存在')
     await git(cwd, ['worktree', 'add', '-b', branch, '--', target, 'HEAD'])
@@ -294,7 +294,7 @@ export async function gitAction(p: Project, action: unknown, value: string) {
 // Only trees created here, at their original sibling path. Never force, squash or discard a branch.
 export async function finishTree(p: Project, parent: Project, remove: boolean) {
   const ref = p.tree
-  if (!ref || ref.parent !== parent.id || !/^bullbear\/[0-9a-f-]{10}$/.test(ref.branch))
+  if (!ref || ref.parent !== parent.id || !/^(?:bullbear|linku)\/[0-9a-f-]{10}$/.test(ref.branch))
     throw Error('工作树来源不匹配')
   const cwd = checkedFolder(parent.dir),
     tree = checkedFolder(p.dir)

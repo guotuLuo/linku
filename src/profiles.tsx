@@ -220,7 +220,7 @@ function ProfileEditor({
           <details className="capList" open>
             <summary>
               MCP · {cap.servers.length}
-              <small>{engine === 'DSH' ? '由本机 DSH 管理' : '仅在 BullBear 中生效'}</small>
+              <small>{engine === 'DSH' ? '由本机 DSH 管理' : '仅在 linku 中生效'}</small>
             </summary>
             <section>
               {cap.servers.map((s) => {

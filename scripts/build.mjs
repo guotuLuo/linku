@@ -16,7 +16,7 @@ ico.writeUInt16LE(sizes.length,4)
 const chunks = [ico]
 let offset = ico.length
 for (const px of [...sizes,180,192,512]) {
-  const png = await sharp('app-icon.png').resize(px, px, {fit:'contain'}).ensureAlpha().png().toBuffer()
+  const png = await sharp('app-icon.svg', {density:192}).resize(px, px, {fit:'contain'}).ensureAlpha().png().toBuffer()
   if ([32,180,192,256,512].includes(px)) await writeFile(web+'/icon-'+px+'.png',png)
   if (!sizes.includes(px)) continue
   const i = 6+sizes.indexOf(px)*16
@@ -28,11 +28,11 @@ for (const px of [...sizes,180,192,512]) {
   chunks.push(png)
   offset+=png.length
 }
-await writeFile(web+'/BullBear.ico',Buffer.concat(chunks))
+await writeFile(web+'/linku.ico',Buffer.concat(chunks))
 await build({
   entryPoints:['src/app.tsx'], outfile:web+'/app.js', target:'es2022',
   bundle:true, minify:true, jsx:'automatic', legalComments:'eof',external:['/*.woff2'],loader:{'.png':'dataurl'},
-  define:{'process.env.NODE_ENV':'"production"',__BULLBEAR_VERSION__:JSON.stringify(createRequire(import.meta.url)('../package.json').version)}
+  define:{'process.env.NODE_ENV':'"production"',__LINKU_VERSION__:JSON.stringify(createRequire(import.meta.url)('../package.json').version)}
 })
 await build({entryPoints:['src/sw.ts'],outfile:web+'/sw.js',target:'es2022',bundle:true,minify:true})
 // Keep optional, local-only parsers and syntax grammars off the launch path.
@@ -40,4 +40,4 @@ await copyFile('node_modules/pdfjs-dist/build/pdf.worker.min.mjs',web+'/pdf-work
 await Promise.all(['reader','syntax'].map(name=>build({
   entryPoints:['src/'+name+'.ts'],outfile:web+'/'+name+'.js',format:'esm',target:'es2022',bundle:true,minify:true,legalComments:'eof'
 })))
-console.log('BullBear · web ready')
+console.log('linku · web ready')

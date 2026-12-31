@@ -413,7 +413,7 @@ function inspectAccount(spec: Executable | null, cfg: LocalModel): Promise<Subsc
       if (models && account) end()
     })
     send(1, 'initialize', {
-      clientInfo: { name: 'bullbear', title: 'BullBear', version },
+      clientInfo: { name: 'linku', title: 'linku', version },
       ...(runtime ? { capabilities: { experimentalApi: true } } : {}),
     })
   })

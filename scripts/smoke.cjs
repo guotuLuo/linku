@@ -1065,7 +1065,7 @@ async function windowsApp(exe){
   const desktop=process.argv.includes('--node-desktop')
   const directNode=process.argv.includes('--node-entry')
   const command=directNode?process.execPath:desktop?(process.env.ComSpec||'cmd.exe'):exe
-  const args=directNode?[path.join(path.dirname(exe),'runtime','windows.cjs'),'--desktop']:desktop?['/d','/c','BullBear-Desktop.cmd']:[]
+  const args=directNode?[path.join(path.dirname(exe),'runtime','windows.cjs'),'--desktop']:desktop?['/d','/c','linku-Desktop.cmd']:[]
   const proc=spawn(command,args,options)
   const exited=new Promise((resolve,reject)=>{
     proc.once('exit',resolve)
@@ -1358,7 +1358,7 @@ async function recentFiles(page,engine){
   const location=page.locator('.recentAccess .folderFoot')
   const menu=page.locator('.recentAccess .scopePicker')
   const desktop=path.join(root,'test-desktop')
-  const dest=path.join(desktop,'BullBear')
+  const dest=path.join(desktop,'linku')
   const state=()=>JSON.parse(fs.readFileSync(path.join(root,'store','workspace.json'),'utf8')).threads.find(t=>t.engine===engine&&!t.projectId)
   let turns=0,native
   async function select(name,label){
@@ -1395,7 +1395,7 @@ async function recentFiles(page,engine){
       await page.locator('.agentMenu button').filter({hasText:'DSH'}).click()
       await page.locator('.modelToggle span').filter({hasText:'lab-base'}).waitFor({timeout:14000})
     }
-    await location.filter({hasText:'可编辑 · BullBear'}).waitFor()
+    await location.filter({hasText:'可编辑 · linku'}).waitFor()
     await location.click()
     await menu.waitFor()
     await shot('recent-files-'+engine)
@@ -1403,7 +1403,7 @@ async function recentFiles(page,engine){
     if(engine==='Codex'){
       await select('只读','只读')
       await send('只读检查')
-      await select('BullBear','可编辑 · BullBear')
+      await select('linku','可编辑 · linku')
     }
     await send('保存到测试目录')
     const file=path.join(dest,'sample.txt')
@@ -1417,7 +1417,7 @@ async function recentFiles(page,engine){
     await send('只读检查')
     assert.ok(!fs.existsSync(path.join(dest,'denied.txt')))
     if(engine==='DSH'){
-      await select('BullBear','可编辑 · BullBear')
+      await select('linku','可编辑 · linku')
       await send('检查目录范围')
       assert.equal(fs.existsSync(path.join(desktop,'outside.txt')),false)
       await select('桌面','可编辑 · 桌面')
@@ -1450,7 +1450,7 @@ async function codexLoopback(exe){
     const tools=body.tools?.map(t=>t.name)||[]
     if(process.argv.includes('--writer')){
       const input=JSON.stringify(body.input)
-      observed.push({previous:input.includes('原会话测试标记')&&input.includes('BullBear Codex reply 1'),branch:input.includes('BullBear Codex reply 2')})
+      observed.push({previous:input.includes('原会话测试标记')&&input.includes('linku Codex reply 1'),branch:input.includes('linku Codex reply 2')})
     }else if(process.argv.includes('--attachments')){
       const parts=body.input.flatMap(i=>Array.isArray(i.content)?i.content:[])
       observed.push({long:parts.some(p=>p.text?.includes(attachmentSample)&&p.text.includes('checkOrder')&&p.text.includes('updated')),
@@ -1459,11 +1459,11 @@ async function codexLoopback(exe){
       guided:steerTest&&JSON.stringify(body.input).includes(instruction)})
     res.writeHead(200,{'Content-Type':'text/event-stream'})
     const send=(type,fields)=>res.write('event: '+type+'\ndata: '+JSON.stringify({type,...fields})+'\n\n')
-    const text='BullBear Codex reply '+(calls<=3?calls:calls===5?4:5)
+    const text='linku Codex reply '+(calls<=3?calls:calls===5?4:5)
     const tool=recent?([2,4].includes(calls)?'apply_patch':null):steerTest?null:calls===4?'list_project_files':calls===6?'read_project_file':null
     if(recent&&calls===2)assert.ok(JSON.stringify(body.input).includes('本轮已允许文件编辑'))
     const item=tool==='apply_patch'?{type:'custom_tool_call',name:tool,id:'ct_'+calls,call_id:'call_'+calls,status:'completed',
-      input:'*** Begin Patch\n*** Add File: '+(calls===2?'sample.txt':path.join(root,'test-desktop','BullBear','denied.txt'))+'\n+fixture\n*** End Patch\n'}
+      input:'*** Begin Patch\n*** Add File: '+(calls===2?'sample.txt':path.join(root,'test-desktop','linku','denied.txt'))+'\n+fixture\n*** End Patch\n'}
       :tool?{type:'function_call',name:tool,id:'fc_'+calls,call_id:'call_'+calls,
       arguments:JSON.stringify({path:calls===4?'.':'测试 文件.txt'}),status:'completed'}
       :{type:'message',id:'msg_'+calls,role:'assistant',content:[{type:'output_text',text,annotations:[]}],status:'completed'}
@@ -1534,7 +1534,7 @@ async function codexLoopback(exe){
         const input=page.getByLabel('输入问题')
         await input.fill('本地续接示例')
         await click('发送')
-        await page.locator('.prose').filter({hasText:'BullBear Codex reply 1'}).waitFor({timeout:20000})
+        await page.locator('.prose').filter({hasText:'linku Codex reply 1'}).waitFor({timeout:20000})
         await click('上下文与能力')
         await click('压缩上下文')
         const response=page.waitForResponse(r=>r.url().endsWith('/api/compact'),{timeout:40000})
@@ -1563,7 +1563,7 @@ async function codexLoopback(exe){
             await page.locator('dialog').waitFor({state:'hidden'})
             const ext={'Markdown':'md','PDF':'pdf','PNG 长图':'png'}[kind]
             const bytes=fs.readFileSync(path.join(root,'fixture.'+ext))
-            if(ext==='md')assert.match(bytes.toString(),/BullBear Codex reply 1/)
+            if(ext==='md')assert.match(bytes.toString(),/linku Codex reply 1/)
             else assert.ok(ext==='pdf'?bytes.toString('ascii',0,4)==='%PDF':bytes.readUInt32BE()===0x89504e47)
           }
           console.log('Packaged export: native Save As files verified')
@@ -1645,7 +1645,7 @@ async function codexLoopback(exe){
         await click('发送')
         const turn=page.locator('.exchange').nth(i>=3?i-3:i)
         await turn.locator('.responseTools,.failedTurn').waitFor({timeout:45000})
-        assert.equal((await turn.locator('.prose,.failedTurn').innerText()).trim(),'BullBear Codex reply '+(i+1))
+        assert.equal((await turn.locator('.prose,.failedTurn').innerText()).trim(),'linku Codex reply '+(i+1))
         if(i===0){
           await page.locator('.recentThreads .thread.selected').dblclick()
           await page.locator('.threadRename').fill('改名后继续')
@@ -1665,7 +1665,7 @@ async function codexLoopback(exe){
       }
       const chat=JSON.parse(fs.readFileSync(path.join(root,'store','workspace.json'),'utf8')).threads.find(t=>t.title==='改名后继续')
       assert.equal(chat.projectId,undefined)
-      assert.equal(chat.recentFolder.dir,path.join(root,'test-desktop','BullBear'))
+      assert.equal(chat.recentFolder.dir,path.join(root,'test-desktop','linku'))
       assert.ok(chat.pairs.every(p=>p.write===true))
       assert.deepEqual(JSON.parse(observed[4].output).entries,['测试 文件.txt'])
       assert.equal(JSON.parse(observed[6].output).text,'fixture read verified')
@@ -1859,11 +1859,11 @@ async function dshLoopback(exe){
     process.env.DSH_HOME=home
     if(process.argv.includes('--recent-files')){
       assert.ok(withImages)
-      const desktop=path.join(root,'test-desktop'),file=path.join(desktop,'BullBear','sample.txt')
+      const desktop=path.join(root,'test-desktop'),file=path.join(desktop,'linku','sample.txt')
       for(const key of Object.keys(actions))delete actions[key]
       actions[1]=['write',{file_path:file,content:'fixture\n'}]
       actions[3]=['edit',{file_path:file,old_string:'fixture',new_string:'changed'}]
-      actions[5]=['write',{file_path:path.join(desktop,'BullBear','denied.txt'),content:'denied'}]
+      actions[5]=['write',{file_path:path.join(desktop,'linku','denied.txt'),content:'denied'}]
       actions[7]=['write',{file_path:path.join(desktop,'outside.txt'),content:'denied'}]
       actions[9]=['write',{file_path:path.join(desktop,'second.txt'),content:'second'}]
       const app=await windowsApp(exe)
@@ -2176,7 +2176,7 @@ async function testDesktop(target,loopback=false,repository=path.join(root,'demo
   if(!live){
     fs.mkdirSync(repository)
     execFileSync('git',['init','--quiet'],{cwd:repository,windowsHide:true})
-    fs.writeFileSync(path.join(repository,'hello.txt'),'Hello BullBear')
+    fs.writeFileSync(path.join(repository,'hello.txt'),'Hello linku')
     if(target){
       const data=require('../build/host/data.js').seed()
       data.projects.push({id:'test',name:'demo-repository',dir:repository})
@@ -2396,12 +2396,12 @@ async function testDesktop(target,loopback=false,repository=path.join(root,'demo
       }
       await shown('实现功能')
       await page.locator('.projectFiles .fileEntry').getByText('hello.txt').click()
-      await shown('Hello BullBear')
+      await shown('Hello linku')
       await click('引用')
       assert.equal(await page.getByLabel('输入问题').inputValue(),'@hello.txt ')
       await click('代码变更')
       await shown('hello.txt')
-      await shown('Hello BullBear')
+      await shown('Hello linku')
       await click('关闭代码变更')
       if(loopback){
         assert.equal(await page.locator('.enginePick').innerText(),'DSH')
@@ -2417,7 +2417,7 @@ async function testDesktop(target,loopback=false,repository=path.join(root,'demo
         await page.locator('.toolSummary').click()
         await shown('更改文件')
         await click('项目文件')
-        await page.locator('.sourcePreview').getByText('Hello BullBear').waitFor()
+        await page.locator('.sourcePreview').getByText('Hello linku').waitFor()
         await click('上一级')
         await page.locator('.projectFiles .fileEntry').getByText('check.ts').click()
         await page.locator('.sourcePreview').getByText('export const active = true').waitFor()
@@ -2574,7 +2574,7 @@ async function verifyCaption(app,page){
   console.log('Integrated window: draggable header, controls, maximize/restore twice, minimize/reactivate and modal layout OK')
 }
 async function testPortable(exe){
-  const proc=spawn(process.env.ComSpec||'cmd.exe',['/d','/c','BullBear-Web.cmd'],{
+  const proc=spawn(process.env.ComSpec||'cmd.exe',['/d','/c','linku-Web.cmd'],{
     cwd:path.dirname(exe),windowsHide:true,env:{...process.env,BULLBEAR_TEST_HIDDEN:'1',
       BULLBEAR_DATA:root,BULLBEAR_PORT:'0',BULLBEAR_PUBLIC_URL:''}
   })
@@ -2630,7 +2630,7 @@ async function testPortable(exe){
 }
 function portableLauncher(version){
   const suffix=process.env.BULLBEAR_VERSIONED==='1'?version+'-':''
-  return path.resolve('release/BullBear-'+suffix+'win-x64/BullBear.exe')
+  return path.resolve('release/linku-'+suffix+'win-x64/linku.exe')
 }
 async function addDshImage(page){
   await page.locator('.inputPanel input[type=file]').setInputFiles('build/host/web/icon-180.png')
@@ -3126,7 +3126,7 @@ async function main(){
   try{
     const version=require('../package.json').version
     const exe=process.argv.includes('--installed')?
-      path.join(process.env.LOCALAPPDATA,'Programs','BullBear',version,'BullBear.exe'):
+      path.join(process.env.LOCALAPPDATA,'Programs','linku',version,'linku.exe'):
       portableLauncher(version)
     if(process.argv.includes('--navigation'))await navigationUI(process.argv.includes('--exe')?exe:null)
     else if(process.argv.includes('--web-exe'))await testPortable(exe)

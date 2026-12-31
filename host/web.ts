@@ -45,7 +45,7 @@ start({
         if (error) printLink()
       }
     )
-    console.log('BullBear 已启动，按回车退出。')
+    console.log('linku 已启动，按回车退出。')
   })
   .catch((error: unknown) => {
     const code = error instanceof Error && 'code' in error ? error.code : undefined

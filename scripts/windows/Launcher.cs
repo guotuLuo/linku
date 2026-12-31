@@ -12,7 +12,7 @@ using Microsoft.Win32;
 internal static class Launcher
 {
     internal static readonly string Root = AppDomain.CurrentDomain.BaseDirectory;
-    internal static readonly string Host = Path.Combine(Root, "runtime", "BullBear.Host.exe");
+    internal static readonly string Host = Path.Combine(Root, "runtime", "linku.Host.exe");
     internal static readonly bool Hidden = Environment.GetEnvironmentVariable("BULLBEAR_TEST_HIDDEN") == "1";
 
     // Only use an installed runtime or an explicit absolute path. Do not search the
@@ -68,7 +68,7 @@ internal static class Launcher
         // The installed and portable launchers must resolve the same profile BEFORE
         // taking the instance lock. Keep live data out of the versioned binaries.
         string installed = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "Programs", "BullBear");
+            "Programs", "linku");
         string marker = Path.Combine(installed, "portable-root.txt");
         if (String.Equals(Path.GetDirectoryName(Root.TrimEnd('\\')), installed,
                 StringComparison.OrdinalIgnoreCase) && File.Exists(marker)) {
@@ -133,9 +133,9 @@ internal static class Launcher
         try {
             bool nodeWindow = args.Length == 1 && args[0] == "--node-window";
             if (nodeWindow && (!Console.IsInputRedirected || !Console.IsOutputRedirected))
-                throw new InvalidOperationException("请从 BullBear-Desktop.cmd 打开工作台。");
+                throw new InvalidOperationException("请从 linku-Desktop.cmd 打开工作台。");
             if (!File.Exists(Host) || !File.Exists(Path.Combine(Root, "runtime", "resources", "app.asar")))
-                throw new InvalidOperationException("程序文件不完整。请解压整个压缩包后再打开 BullBear.exe。");
+                throw new InvalidOperationException("程序文件不完整。请解压整个压缩包后再打开 linku.exe。");
             bool portable;
             string profile = Profile(out portable);
             string node = nodeWindow ? null : InstalledNode();
@@ -176,6 +176,6 @@ internal static class Launcher
     {
         string code = ex == null ? "" : "\r\n0x" + ex.HResult.ToString("X8");
         if (Hidden) Console.Error.WriteLine(message + code);
-        else MessageBox.Show(message + code, "BullBear 启动失败", MessageBoxButtons.OK, MessageBoxIcon.Error);
+        else MessageBox.Show(message + code, "linku 启动失败", MessageBoxButtons.OK, MessageBoxIcon.Error);
     }
 }

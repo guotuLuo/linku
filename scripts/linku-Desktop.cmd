@@ -1,6 +1,6 @@
 @echo off
 setlocal
-title BullBear
+title linku
 chcp 65001 >nul
 set "ELECTRON_RUN_AS_NODE="
 set "BB_NODE="
@@ -13,7 +13,7 @@ if errorlevel 1 goto missing
 if defined BULLBEAR_TEST_HIDDEN (
   "%BB_NODE%" "%~dp0runtime\windows.cjs" --desktop
 ) else (
-  start "BullBear" /min "%BB_NODE%" "%~dp0runtime\windows.cjs" --desktop
+  start "linku" /min "%BB_NODE%" "%~dp0runtime\windows.cjs" --desktop
 )
 exit /b %errorlevel%
 :missing

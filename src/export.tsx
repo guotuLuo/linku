@@ -9,8 +9,8 @@ type LocalView = {
   removeEventListener: (event: 'message', fn: (message: MessageEvent) => void) => void
 }
 async function save(file: Blob, name: string) {
-  const host = window as Window & { __bullBearFrame?: boolean; chrome?: { webview?: LocalView } }
-  const view = host.__bullBearFrame && host.chrome?.webview
+  const host = window as Window & { __linkuFrame?: boolean; chrome?: { webview?: LocalView } }
+  const view = host.__linkuFrame && host.chrome?.webview
   if (view) {
     if (file.size > 32 * 1024 * 1024) throw Error('导出文件过大，请选择 Markdown')
     const data = await new Promise<string>((resolve, reject) => {
@@ -157,7 +157,7 @@ async function render(thread: Thread, kind: string) {
     if (kind === 'png') return encode(canvas, 'image/png')
     ctx.font = '20px sans-serif'
     ctx.fillStyle = '#777'
-    ctx.fillText('BullBear     /     ' + (1 + pages.length), 78, 1650)
+    ctx.fillText('linku     /     ' + (1 + pages.length), 78, 1650)
     pages.push(await encode(canvas, 'image/jpeg'))
   }
   return pdf(pages)
@@ -184,7 +184,7 @@ export function ExportThread({ thread, close }: { thread: Thread; close: () => v
                   const result = await render(thread, kind)
                   await save(
                     result,
-                    (thread.title.replace(/[\\/:*?"<>|\x00-\x1f]/g, '-').slice(0, 80) || 'BullBear') +
+                    (thread.title.replace(/[\\/:*?"<>|\x00-\x1f]/g, '-').slice(0, 80) || 'linku') +
                       '.' +
                       kind
                   )

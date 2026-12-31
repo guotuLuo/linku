@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 128 128">
+  <title>黑底白环与右上方的蓝色四分之一圆弧</title>
+  <rect width="128" height="128" fill="#000"/>
+  <g fill="none" stroke-width="10">
+    <circle cx="60" cy="68" r="34" stroke="#fff"/>
+    <path d="M60 18 A50 50 0 0 1 110 68" stroke="#287BFF"/>
+  </g>
+</svg>

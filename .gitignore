@@ -12,6 +12,9 @@
 /BullBear-*.zip
 /BullBear-*.7z
 /BullBear-*.tar.zst
+/linku-*.zip
+/linku-*.7z
+/linku-*.tar.zst
 *.log
 
 /build/

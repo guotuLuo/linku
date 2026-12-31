@@ -67,7 +67,7 @@ export function linkDsh(store: string, prior: NativeSession, dir: string, config
   try {
     copyHarnessSession(store, home, scope, prior.id, dir, threadId)
   } catch {
-    throw Error('无法关联本机 DSH，请检查原有会话并从「BullBear 工作台」快捷方式启动。')
+    throw Error('无法关联本机 DSH，请检查原有会话并从「linku 工作台」快捷方式启动。')
   }
 }
 

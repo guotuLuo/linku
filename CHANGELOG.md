@@ -1,22 +1,29 @@
 # 版本记录
 
-[下载最新版](https://github.com/guotuLuo/BullBear/releases/latest) · [升级与备份](docs/guide.md#安装与升级) · [早期版本](#早期版本)
+[下载最新版](https://github.com/guotuLuo/linku/releases/latest) · [升级与备份](docs/guide.md#安装与升级) · [早期版本](#早期版本)
 
 点击版本号查看对应的 Windows x64 压缩包、校验值和代码差异。
 
-## [v1.3.2](https://github.com/guotuLuo/BullBear/releases/tag/v1.3.2) · 在「最近」里直接写文件
+## [v1.4.0](https://github.com/guotuLuo/linku/releases/tag/v1.4.0) · BullBear 更名为 linku
+
+- 桌面版、网页版和快捷方式换用黑底白环、右上蓝弧的新图标。Windows 启动程序改为 `linku.exe`。
+- 升级时先退出旧窗口，在解压目录运行 `.\Install-linku.ps1 -UpdateShortcut`，从「linku 工作台」打开。原来的会话、项目、账号配置和工作区路径继续使用。
+- 「最近」里的新对话默认写入桌面上的 `linku` 文件夹。已选的文件夹和已有文件保持原位。
+- 保留 `BullBear-Desktop-Data`、`BullBear-Web-Data`、`portable-root.txt` 和 `BULLBEAR_*` 环境变量，无需移动或改名。
+
+## [v1.3.2](https://github.com/guotuLuo/linku/releases/tag/v1.3.2) · 在「最近」里直接写文件
 
 - 桌面版的 Codex、DSH 和 OpenCode 新旧会话都可以直接创建和修改文件。默认写到桌面下的 `BullBear`，遇到同名 Git 仓库或已打开的项目时使用 `BullBear 文件`。
 - 点输入框下方的「可编辑」可切到桌面、其他文件夹或只读。保留原会话和上下文，无需新建项目。排队中的消息沿用原目录。
 - 保留项目原有的授权方式。Codex 需要额外确认时会显示单次文件改动。手机、团队入口及临时浏览器入口不增加写权限。
 
-## [v1.3.1](https://github.com/guotuLuo/BullBear/releases/tag/v1.3.1) · 修复 Codex 查看后无法续聊
+## [v1.3.1](https://github.com/guotuLuo/linku/releases/tag/v1.3.1) · 修复 Codex 查看后无法续聊
 
 - 在 Codex 中查看会话后，如果其他客户端仍占用写入权，BullBear 会先自动尝试重连原会话。只重试连接，不重复发送问题。
 - 持续占用时，可以选择「等待原会话」，也可以点「分支续聊」从上次成功的回复创建独立的 Codex 分支。问题和附件会带入输入框，确认后发送，原会话和草稿保留。
 - 兼容旧版本没有保存原生轮次编号的记录。无法核对分支位置时保留原记录，不自动改用其他会话。
 
-## [v1.3.0](https://github.com/guotuLuo/BullBear/releases/tag/v1.3.0) · 任务中心、原生交互与并行审阅
+## [v1.3.0](https://github.com/guotuLuo/linku/releases/tag/v1.3.0) · 任务中心、原生交互与并行审阅
 
 - 侧栏有任务时显示入口，按 Ctrl+J 集中处理问题、审批、引导、暂停的队列和待验收结果。手机支持单独授权回答交互问题。
 - 桌面端先加载会话摘要，打开时获取正文，实时进度按变化更新。长会话滚回底部时释放较早的渲染内容。
@@ -25,7 +32,7 @@
 - 同目录有编辑任务时可排队、改为只读或从 HEAD 建工作树。支持快进合并与已合并工作树清理。
 - 审阅支持会话汇总、左右对比、跨文件批注。用 @ 加引擎名发起只读审阅，预览后自行发送，反馈可带回原会话。
 
-## [v1.2.4](https://github.com/guotuLuo/BullBear/releases/tag/v1.2.4) · 更快地切换会话
+## [v1.2.4](https://github.com/guotuLuo/linku/releases/tag/v1.2.4) · 更快地切换会话
 
 单击侧栏会话立即打开，省去等候双击的 250 毫秒。双击仍能改名，改完回到刚才的会话，草稿也在。
 
@@ -33,24 +40,24 @@
 
 同一工作区内切换会话时可复用模型列表。需要重新读取配置时，点模型菜单里的刷新按钮。
 
-## [v1.2.3](https://github.com/guotuLuo/BullBear/releases/tag/v1.2.3) · 收紧新会话布局
+## [v1.2.3](https://github.com/guotuLuo/linku/releases/tag/v1.2.3) · 收紧新会话布局
 
 桌面端新会话的空输入框从 840 × 116 缩到 720 × 94 像素，输入多行文字仍会自动增高。标题和快捷操作也小了一些。
 
 窄窗口里优先缩短模型名，让发送按钮留在同一行。已经开始的对话保留原来的阅读宽度和输入框尺寸。
 
-## [v1.2.2](https://github.com/guotuLuo/BullBear/releases/tag/v1.2.2) · 在输入框查看编辑权限
+## [v1.2.2](https://github.com/guotuLuo/linku/releases/tag/v1.2.2) · 在输入框查看编辑权限
 
 「编码」旁会显示「每次询问」或「本会话可编辑」。点它就能修改后续消息的授权，不会发送草稿。
 
 - 默认每次询问。会话授权仅对当前项目、会话和引擎配置有效，重启、切回只读或计划模式后失效。
 - 正在运行的任务沿用原权限。排队消息会标出待授权项，模式不同的指令不能插入本轮。引擎单独发起的工具审批仍需确认。
 
-## [v1.2.1](https://github.com/guotuLuo/BullBear/releases/tag/v1.2.1) · 对齐输入选项菜单
+## [v1.2.1](https://github.com/guotuLuo/linku/releases/tag/v1.2.1) · 对齐输入选项菜单
 
 「＋」菜单里的图标、操作名称和勾选标记各占一列。切换开关时文字不再移位，窄窗口也能显示完整的引擎名。
 
-## [v1.2.0](https://github.com/guotuLuo/BullBear/releases/tag/v1.2.0) · 原生续聊与分块审阅
+## [v1.2.0](https://github.com/guotuLuo/linku/releases/tag/v1.2.0) · 原生续聊与分块审阅
 
 重新打开项目，Codex、OpenCode 和 DSH 可以接着各自的原生会话工作。点输入框旁的圆环查看上下文占用。空闲时可请求 Codex 压缩上下文。
 
@@ -59,28 +66,28 @@
 - **找到原来的提问。** 用 `Ctrl+F` 查当前会话，`Ctrl+K` 跨会话搜索。可修改旧问题、切换版本、引用选中文字，或输入 `/` 选提示词。
 - **导入与导出。** 在本机选取 PDF、DOCX、XLSX 的文字。对话可以导出为 Markdown、PDF 或 PNG 长图。
 
-## [v1.1.15](https://github.com/guotuLuo/BullBear/releases/tag/v1.1.15) · 移除新会话插画
+## [v1.1.15](https://github.com/guotuLuo/linku/releases/tag/v1.1.15) · 移除新会话插画
 
 普通会话和项目会话都移除了输入框上方的牛熊插画、预留空白和设置开关。之前开启过插画的工作区也会使用新布局。应用图标保留。
 
-## [v1.1.14](https://github.com/guotuLuo/BullBear/releases/tag/v1.1.14) · 在 DSH 会话中发送图片
+## [v1.1.14](https://github.com/guotuLuo/linku/releases/tag/v1.1.14) · 在 DSH 会话中发送图片
 
 普通会话和项目里都能把图片和文字一起发给 DSH，也能排队、编辑和重试。需要支持 ACP 图片输入的 DeepSeek Harness 和声明了图片能力的模型。
 
 纯文字仍走 headless。将本地项目会话关联到 DSH 时，图片会随原生记录一起复制。
 
-## [v1.1.13](https://github.com/guotuLuo/BullBear/releases/tag/v1.1.13) · 恢复深色侧栏
+## [v1.1.13](https://github.com/guotuLuo/linku/releases/tag/v1.1.13) · 恢复深色侧栏
 
 深色主题换回紫黑渐变侧栏，选中的会话和辅助文字更容易分辨。对话与代码区仍用纯色，浅色主题保持原样。
 
-## [v1.1.12](https://github.com/guotuLuo/BullBear/releases/tag/v1.1.12) · 单行会话列表与 Windows 字体
+## [v1.1.12](https://github.com/guotuLuo/linku/releases/tag/v1.1.12) · 单行会话列表与 Windows 字体
 
 侧栏里每条会话只占一行。悬停或用键盘聚焦可查看时间，运行、待确认和失败状态仍然可见。头像和名称回到左下角，外观和设置放在右侧。
 
 - 新会话使用纯色背景，默认隐藏插画，保留已有的插画偏好。
 - Windows 优先使用系统字体，窗口随显示器 DPI 缩放。保存栏宽等设置时，遇到文件短暂占用会自动重试。
 
-## [v1.1.11](https://github.com/guotuLuo/BullBear/releases/tag/v1.1.11) · 重新布局工作台
+## [v1.1.11](https://github.com/guotuLuo/linku/releases/tag/v1.1.11) · 重新布局工作台
 
 「新建会话」和「打开文件夹」移到侧栏顶部。项目和最近会话分别显示数量，标题下方列出引擎和模型。
 
@@ -88,7 +95,7 @@
 
 修复了滚动到较早的会话后，右键菜单刚打开就消失的问题。
 
-## [v1.1.10](https://github.com/guotuLuo/BullBear/releases/tag/v1.1.10) · 长文本转附件与图片预览
+## [v1.1.10](https://github.com/guotuLuo/linku/releases/tag/v1.1.10) · 长文本转附件与图片预览
 
 往输入框粘贴长日志时，原来的问题会留在正文里。粘贴至少 2,000 个字符、至少 40 行，或使正文超出上限时，整段内容会转成 TXT 或 Markdown 附件。
 
@@ -96,33 +103,33 @@
 - 点击图片可放大、平移或切换。每条消息最多 4 张，单张最多 4 MB，合计最多 8 MB。此版本仅支持用 Codex 或 OpenCode 的图片模型发送。
 - 附件随草稿、队列和历史保存在本机。请备份明文目录 `store/attachments`。旧版只记录张数的图片无法补回。
 
-## [v1.1.9](https://github.com/guotuLuo/BullBear/releases/tag/v1.1.9) · 调整队列顺序与实时引导
+## [v1.1.9](https://github.com/guotuLuo/linku/releases/tag/v1.1.9) · 调整队列顺序与实时引导
 
 拖动手柄调整排队顺序，或用上下键移动。点铅笔在主输入框编辑，按 Enter 保存到原位置，Esc 取消。轮到正在编辑的消息时，队列会等你确认。
 
 支持实时引导的 Codex 任务可以直接接收补充指令。点「引导」或按 `Ctrl+Enter`，收到引擎确认后才会移除排队项。DSH 和 OpenCode 可把消息移到队首，下一轮优先执行。
 
-## [v1.1.8](https://github.com/guotuLuo/BullBear/releases/tag/v1.1.8) · 记住左右栏宽度
+## [v1.1.8](https://github.com/guotuLuo/linku/releases/tag/v1.1.8) · 记住左右栏宽度
 
 拖动项目栏或文件栏的边线调整宽度，两边分别保存。文件预览、代码变更和会话详情共用右栏宽度。
 
 双击分隔线恢复自动宽度。也可以用 Tab 聚焦分隔线，按左右键移动，按住 Shift 微调，Enter 复位。
 
-## [v1.1.7](https://github.com/guotuLuo/BullBear/releases/tag/v1.1.7) · 按用户安装到 Windows
+## [v1.1.7](https://github.com/guotuLuo/linku/releases/tag/v1.1.7) · 按用户安装到 Windows
 
 新增安装脚本，解决部分 Windows 环境下从解压目录启动后无法写入项目的问题。脚本按版本安装程序，沿用原来的项目和会话。
 
 从便携版升级时，请把新版解压到原版本旁边，保留同级的 `BullBear-Desktop-Data`。安装后从「BullBear 工作台」快捷方式启动。
 
-## [v1.1.6](https://github.com/guotuLuo/BullBear/releases/tag/v1.1.6) · 原生项目会话
+## [v1.1.6](https://github.com/guotuLuo/linku/releases/tag/v1.1.6) · 原生项目会话
 
-此版本保留供回退。在部分 Windows 环境中，直接从解压目录运行可能无法写入项目。日常使用建议[下载最新版](https://github.com/guotuLuo/BullBear/releases/latest)。
+此版本保留供回退。在部分 Windows 环境中，直接从解压目录运行可能无法写入项目。日常使用建议[下载最新版](https://github.com/guotuLuo/linku/releases/latest)。
 
 新建项目会话时，Codex 和 DSH 会按文件夹路径关联到各自的原生项目。追问和重启后仍使用同一个会话 ID。
 
 ## 早期版本
 
-[v1.1.6 的附件](https://github.com/guotuLuo/BullBear/releases/tag/v1.1.6)中另有 `BullBear-0.1.0-to-1.1.5-legacy.7z`，收录 28 个 Windows 包和 23 个留存源码包。可用 7-Zip 按文件名选择性解压。
+[v1.1.6 的附件](https://github.com/guotuLuo/linku/releases/tag/v1.1.6)中另有 `BullBear-0.1.0-to-1.1.5-legacy.7z`，收录 28 个 Windows 包和 23 个留存源码包。可用 7-Zip 按文件名选择性解压。
 
 | 版本 | 主要变化 |
 | --- | --- |

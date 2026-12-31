@@ -1,4 +1,6 @@
-# BullBear 1.3.2 企业接入与验收
+# linku 1.4.0 企业接入与验收
+
+linku 沿用原有的 `BULLBEAR_*` 环境变量、`X-BullBear-Identity` 请求头和默认用户组。现有网关无需因更名而调整。
 
 手机端回答 Agent 的交互问题需要逐设备授权，旧版授权不自动增加此权限。禁用远程审批时，同时禁用远程回答交互问题。项目锁定仅约束工作台选择的引擎、配置与模型，不检查供应商后台路由。部署方仍需通过网络和引擎策略限制外发。
 
@@ -15,14 +17,14 @@
 由同机反向代理将可信 HTTPS 独立域名的根路径指向 127.0.0.1 的固定端口。保留 Origin 和 Authorization，禁止缓存授权内容，关闭请求头和正文日志。代理拒绝外部访问本机管理入口，外层身份验证由公司网关执行。不要把启动地址中的本机 key 交给远程用户。
 
 ```powershell
-$env:BULLBEAR_DATA = 'D:\BullBearTest\data'
+$env:BULLBEAR_DATA = 'D:\linkuTest\data'
 $env:BULLBEAR_PORT = '48731'
 $env:BULLBEAR_PUBLIC_URL = 'https://agents.example.internal'
 $env:BULLBEAR_POLICY_FILE = (Resolve-Path .\policy.example.json).Path
 $env:BULLBEAR_SSO_ISSUER = 'https://identity.example.internal'
 $env:BULLBEAR_SSO_AUDIENCE = 'bullbear-test'
-$env:BULLBEAR_SSO_JWKS = 'D:\BullBearTest\identity-public.jwks.json'
-.\BullBear.exe
+$env:BULLBEAR_SSO_JWKS = 'D:\linkuTest\identity-public.jwks.json'
+.\linku.exe
 ```
 
 也可将 JWKS 设为可信 HTTPS 公钥集地址。本机文件只能包含验证公钥。三项 SSO 配置要同时存在。工作台不接收公司账号密码。

@@ -89,7 +89,7 @@ export function prepareCodex(
   if (prior && prior.scope !== scope) throw Error('Codex 账号目录或配置已改变，请切回原配置或新建会话。')
   if (session?.linkOnly) {
     if (!prior || !writableHome(home))
-      throw Error('无法写入本机 Codex，请退出后用「BullBear 工作台」快捷方式打开。')
+      throw Error('无法写入本机 Codex，请退出后用「linku 工作台」快捷方式打开。')
     return
   }
   if (prior?.storage !== 'local') {

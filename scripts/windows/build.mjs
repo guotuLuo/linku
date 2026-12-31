@@ -24,7 +24,7 @@ export async function launcher(dest,metadata) {
   for(const file of files)await fs.copyFile(join(cache,file),
     join(dest,file==='LICENSE.txt'?'LICENSE-WebView2.txt':file.split('/').pop()))
 
-  const exe=join(dest,'BullBear.exe')
+  const exe=join(dest,'linku.exe')
   const csc=join(process.env.SystemRoot,'Microsoft.NET/Framework64/v4.0.30319/csc.exe')
   run(csc,['/nologo','/target:winexe','/platform:x64','/optimize+','/codepage:65001','/out:'+exe,
     '/win32manifest:'+resolve('scripts/windows/launcher.manifest'),'/win32icon:'+metadata.icon,

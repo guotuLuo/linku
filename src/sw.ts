@@ -9,7 +9,7 @@ self.addEventListener('fetch', (e) => {
       fetch(e.request).catch(
         () =>
           new Response(
-            '<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><h2>BullBear</h2><p>工作台暂时离线，请检查网络和桌面端。</p><a href="/">重新连接</a>',
+            '<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><h2>linku</h2><p>工作台暂时离线，请检查网络和桌面端。</p><a href="/">重新连接</a>',
             { headers: { 'Content-Type': 'text/html;charset=utf-8' } }
           )
       )
@@ -23,7 +23,7 @@ self.addEventListener('push', (event) => {
     error: '任务已中止',
   }
   event.waitUntil(
-    self.registration.showNotification('BullBear', {
+    self.registration.showNotification('linku', {
       body: messages[event.data?.text() || ''] || '工作台有更新',
       icon: '/icon-192.png',
     })

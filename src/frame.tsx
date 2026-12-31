@@ -8,8 +8,8 @@ type Caption = {
   removeEventListener: (name: 'message', receive: (e: MessageEvent) => void) => void
 }
 
-const host = window as Window & { __bullBearFrame?: boolean; chrome?: { webview?: Caption } }
-const caption = host.__bullBearFrame ? host.chrome?.webview : undefined
+const host = window as Window & { __linkuFrame?: boolean; chrome?: { webview?: Caption } }
+const caption = host.__linkuFrame ? host.chrome?.webview : undefined
 const root = document.documentElement
 
 export function syncFrameTheme() {

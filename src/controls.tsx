@@ -296,7 +296,7 @@ export function EngineContext({
         </details>
         {pending && <small>正在等待 Codex 压缩完成…</small>}
         {confirm && !pending && (
-          <small>向 Codex 请求原生压缩，可能消耗额度。BullBear 中的原始消息会保留。</small>
+          <small>向 Codex 请求原生压缩，可能消耗额度。linku 中的原始消息会保留。</small>
         )}
       </section>
       <footer>

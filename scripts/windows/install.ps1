@@ -7,18 +7,19 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 $sourceDir = (Resolve-Path -LiteralPath $Source).Path.TrimEnd('\')
-$sourceExe = Join-Path $sourceDir 'BullBear.exe'
+$sourceExe = Join-Path $sourceDir 'linku.exe'
 $version = (Get-Item -LiteralPath $sourceExe).VersionInfo.ProductVersion
 if ($version -notmatch '^\d+\.\d+\.\d+$' -or !(Test-Path -LiteralPath (Join-Path $sourceDir 'runtime\windows.cjs') -PathType Leaf)) {
-    throw 'Select an unpacked BullBear Windows release.'
+    throw 'Select an unpacked linku Windows release.'
 }
-$base = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'Programs\BullBear'
+$base = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'Programs\linku'
 $dest = Join-Path $base $version
-$exe = Join-Path $dest 'BullBear.exe'
+$exe = Join-Path $dest 'linku.exe'
 $parent = Split-Path -LiteralPath $sourceDir
 $portable = Join-Path $parent 'BullBear-Desktop-Data'
 $sid = [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value
 $marker = Join-Path $base 'portable-root.txt'
+$legacyMarker = Join-Path (Split-Path -LiteralPath $base) 'BullBear\portable-root.txt'
 $existing = Test-Path -LiteralPath (Join-Path $portable "$sid\store\workspace.json") -PathType Leaf
 
 function Assert-PlainDirectory([string]$Directory) {
@@ -31,18 +32,35 @@ function Assert-PlainDirectory([string]$Directory) {
 [void][IO.Directory]::CreateDirectory($base)
 Assert-PlainDirectory $base
 Assert-PlainDirectory $sourceDir
+# Upgrading from BullBear can start in any directory. Reuse only the path,
+# never copy an active profile or overwrite an existing installation's marker.
+$pointer = if (Test-Path -LiteralPath $marker) { $marker } else { $legacyMarker }
+if (Test-Path -LiteralPath $pointer) {
+    Assert-PlainDirectory (Split-Path -LiteralPath $pointer)
+    $item = Get-Item -LiteralPath $pointer -Force
+    if ($item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $item.Length -gt 32768) {
+        throw 'Invalid workspace pointer.'
+    }
+    $saved = [IO.File]::ReadAllText($pointer).Trim()
+    if ($saved -notmatch '^[A-Za-z]:\\' -or [IO.Path]::GetFileName($saved) -ne 'BullBear-Desktop-Data' -or
+        !(Test-Path -LiteralPath (Join-Path $saved "$sid\store\workspace.json") -PathType Leaf)) {
+        throw 'Restore the original BullBear-Desktop-Data folder before upgrading.'
+    }
+    if ($existing -and $saved -ne $portable) {
+        throw 'The portable workspace differs from the existing installation. Both were left unchanged.'
+    }
+    $portable = $saved
+    $existing = $true
+}
 if ($existing) {
     Assert-PlainDirectory $portable
     Assert-PlainDirectory (Join-Path $portable $sid)
-    if ((Test-Path -LiteralPath $marker) -and [IO.File]::ReadAllText($marker).Trim() -ne $portable) {
-        throw 'Existing installation uses a different workspace. Its profile was left unchanged.'
-    }
 }
 
 # Only install program files. The application, its workspace file and the runtime
 # must never be mixed with the customer data next to a portable release.
 $files = @(Get-ChildItem -LiteralPath $sourceDir -File -Force | Where-Object {
-    $_.Name -match '^(BullBear\.exe|BullBear-(Desktop|Web)\.cmd|WebView2Loader\.dll|Microsoft\.Web\.WebView2\.(Core|WinForms)\.dll|LICENSE-[\w.-]+\.txt|README\.md|ENTERPRISE\.md|policy\.example\.json|Install-BullBear\.ps1)$'
+    $_.Name -match '^(linku\.exe|linku-(Desktop|Web)\.cmd|WebView2Loader\.dll|Microsoft\.Web\.WebView2\.(Core|WinForms)\.dll|LICENSE-[\w.-]+\.txt|README\.md|ENTERPRISE\.md|policy\.example\.json|Install-linku\.ps1)$'
 })
 $runtime = Join-Path $sourceDir 'runtime'
 Assert-PlainDirectory $runtime
@@ -86,13 +104,13 @@ if ($existing -and !(Test-Path -LiteralPath $marker)) {
 }
 if ($UpdateShortcut) {
     $ws = New-Object -ComObject WScript.Shell
-    $shortcut = $ws.CreateShortcut((Join-Path $parent 'BullBear 工作台.lnk'))
+    $shortcut = $ws.CreateShortcut((Join-Path $parent 'linku 工作台.lnk'))
     $shortcut.TargetPath = $exe
     $shortcut.WorkingDirectory = $dest
     $shortcut.Arguments = ''
     $shortcut.IconLocation = $exe + ',0'
     $shortcut.WindowStyle = 1
-    $shortcut.Description = 'BullBear 工作台 ' + $version
+    $shortcut.Description = 'linku 工作台 ' + $version
     $shortcut.Save()
 }
 Write-Output "Verified $($files.Count) installed files. Existing portable data: $existing"

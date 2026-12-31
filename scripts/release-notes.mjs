@@ -3,8 +3,10 @@ import { createReadStream } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 import { basename } from 'node:path'
 
-const repo = 'https://github.com/guotuLuo/BullBear'
-const fileName = tag => `BullBear-${tag.slice(1)}-win-x64.zip`
+const repo = 'https://github.com/guotuLuo/linku'
+// Published archives retain their original names and installers.
+const product = tag => /^v1\.[0-3]\./.test(tag) ? 'BullBear' : 'linku'
+const fileName = tag => `${product(tag)}-${tag.slice(1)}-win-x64.zip`
 
 // The first release with the per-user installer was v1.1.7.
 export function releaseNotes(changelog, tag, sha256) {
@@ -29,7 +31,7 @@ export function releaseNotes(changelog, tag, sha256) {
     current.text,
     `**[下载 Windows x64](${repo}/releases/download/${tag}/${file})** · [安装与升级](${repo}/blob/develop/docs/guide.md#安装与升级) · [对比 ${previous}](${repo}/compare/${previous}...${tag})`,
     '<details>\n<summary>安装与 SHA-256 校验</summary>',
-    '程序未签名。升级前请退出旧窗口，备份工作区并保留原数据目录。完整解压后，在程序目录打开 PowerShell，运行 \`.\\Install-BullBear.ps1 -UpdateShortcut\`。',
+    '程序未签名。升级前请退出旧窗口，备份工作区并保留原数据目录。完整解压后，在程序目录打开 PowerShell，运行 \`.\\Install-' + product(tag) + '.ps1 -UpdateShortcut\`。',
     `\`${file}\`\n\n\`${sha256}\``,
     '</details>',
   ].join('\n\n')

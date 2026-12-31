@@ -33,7 +33,7 @@ import { Blocks } from 'lucide-react'
 import { Accounts } from './providers'
 import { Admin } from './admin'
 
-declare const __BULLBEAR_VERSION__: string
+declare const __LINKU_VERSION__: string
 
 const pages = [
   {
@@ -233,7 +233,7 @@ export function Settings({ data, prefs, save, close, openThread, usageView }: Se
           </nav>
           <div className="settingsBrand">
             <img alt="" src="/icon-192.png" />
-            BullBear<small>v{__BULLBEAR_VERSION__}</small>
+            linku<small>v{__LINKU_VERSION__}</small>
           </div>
         </aside>
         <div className="settingsHeader">

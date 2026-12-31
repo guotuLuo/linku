@@ -92,7 +92,7 @@ internal sealed partial class Workbench
         string origin = start.GetLeftPart(UriPartial.Authority);
         await browser.AddScriptToExecuteOnDocumentCreatedAsync(
             "if (window === top && location.origin === '" + origin + "' && location.pathname === '/') " +
-            "Object.defineProperty(window, '__bullBearFrame', {value:true});");
+            "Object.defineProperty(window, '__linkuFrame', {value:true});");
         if (closing) return;
         browser.Settings.IsWebMessageEnabled = true;
         browser.WebMessageReceived += (sender, e) => {

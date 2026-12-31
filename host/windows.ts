@@ -10,7 +10,7 @@ import type { ChooseDirectory } from './types'
 delete process.env.ELECTRON_RUN_AS_NODE
 const external = process.argv.includes('--desktop')
 const windowProcess = external
-  ? spawn(path.resolve(__dirname, '..', 'BullBear.exe'), ['--node-window'], {
+  ? spawn(path.resolve(__dirname, '..', 'linku.exe'), ['--node-window'], {
       stdio: ['pipe', 'pipe', 'inherit'],
       windowsHide: process.env.BULLBEAR_TEST_HIDDEN === '1',
     })
@@ -74,7 +74,7 @@ input.on('line', (line) => {
 input.once('close', close)
 output.once('error', close)
 windowProcess?.once('error', () => {
-  console.error('无法打开 BullBear.exe，请重新完整解压程序。')
+  console.error('无法打开 linku.exe，请重新完整解压程序。')
   process.exitCode = 1
   close()
 })
