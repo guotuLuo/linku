@@ -99,7 +99,11 @@ export async function sealPhone(
   data: PhoneRequest | PhoneResponse
 ) {
   const iv = crypto.getRandomValues(new Uint8Array(12))
-  const message = encoder.encode(JSON.stringify(data))
+  // A title or long reply can be sliced in the middle of an emoji. Swift rejects
+  // JSON containing a lone UTF-16 surrogate, even in an otherwise valid page.
+  const message = encoder.encode(
+    JSON.stringify(data, (_, v) => (typeof v === 'string' ? v.replace(/[\uD800-\uDFFF]/gu, '\uFFFD') : v))
+  )
   const body = await crypto.subtle.encrypt(
     { name: 'AES-GCM', iv, additionalData: context(id, direction) },
     key,

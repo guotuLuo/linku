@@ -22,12 +22,19 @@ export function PhonePanel({ data, save, status }: { data: Snapshot; save: Save;
     [error, fail] = useState(''),
     [copied, copy] = useState(false),
     [busy, wait] = useState(false),
+    [pairedId, acknowledge] = useState(''),
     [invite, set] = useState<{ qr: string; id: string; code: string; expires: number } | null>(null)
   const online = status.phase === 'online'
   const running = ['online', 'offline', 'connecting'].includes(status.phase)
-  const paired = invite && data.devices.some((d) => d.id === invite.id)
+  const consumed = !!invite && data.devices.some((d) => d.id === invite.id)
+  const paired = consumed || data.devices.some((d) => d.id === pairedId)
   useEffect(() => {
-    if (!invite || paired) return
+    if (!invite) return
+    if (consumed) {
+      acknowledge(invite.id)
+      set(null)
+      return
+    }
     const t = setTimeout(
       () => {
         set(null)
@@ -36,7 +43,7 @@ export function PhonePanel({ data, save, status }: { data: Snapshot; save: Save;
       Math.max(0, invite.expires - Date.now())
     )
     return () => clearTimeout(t)
-  }, [invite, paired])
+  }, [invite, consumed])
   async function perform(run: () => Promise<void>) {
     wait(true)
     fail('')
@@ -56,6 +63,7 @@ export function PhonePanel({ data, save, status }: { data: Snapshot; save: Save;
       )
       update('')
       configure(false)
+      acknowledge('')
       set(null)
     })
   }
@@ -63,6 +71,7 @@ export function PhonePanel({ data, save, status }: { data: Snapshot; save: Save;
     return perform(async () => {
       const result = await api('phone-invite', { name })
       copy(false)
+      acknowledge('')
       set({
         ...result,
         qr: await QRCode.toDataURL(result.code, { width: 236, margin: 3, errorCorrectionLevel: 'M' }),
@@ -146,7 +155,7 @@ export function PhonePanel({ data, save, status }: { data: Snapshot; save: Save;
               <div className="phoneSuccess">
                 <Check size={17} />
                 配对成功，在下方选择可访问的会话。
-                <button className="text" onClick={() => set(null)}>
+                <button className="text" onClick={() => acknowledge('')}>
                   再添加
                 </button>
               </div>

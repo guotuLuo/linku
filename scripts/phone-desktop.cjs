@@ -78,15 +78,21 @@ async function main() {
     assert.equal(fs.readFileSync(path.join(store, 'phone.bin')).includes(token), false)
     await btn('连接').click()
     await btn('配对手机').waitFor()
-    const reply = page.waitForResponse((r) => r.url().endsWith('/api/phone-invite'))
-    await btn('配对手机').click()
-    const invite = await (await reply).json()
-    await page.locator('.phoneCode img').waitFor()
-    await shot('desktop-invite')
-    const [version, url, id, pass] = invite.code.split('|')
-    assert.equal(version, 'linku1')
-    assert.equal(url, origin)
     const key = newPhoneKey()
+    let id
+    async function pair() {
+      const reply = page.waitForResponse((r) => r.url().endsWith('/api/phone-invite'))
+      await btn('配对手机').click()
+      const invite = await (await reply).json()
+      await page.locator('.phoneCode img').waitFor()
+      await shot('desktop-invite')
+      const [version, url, device, pass] = invite.code.split('|')
+      assert.equal(version, 'linku1')
+      assert.equal(url, origin)
+      id = device
+      assert.equal((await send({ op: 'pair', key }, pass)).id, id)
+      await page.locator('.phoneSuccess').waitFor()
+    }
     async function send(body, code = key) {
       const secret = await phoneKey(code)
       const request = randomUUID()
@@ -101,8 +107,13 @@ async function main() {
       assert.equal(data.request, request)
       return data
     }
-    assert.equal((await send({ op: 'pair', key }, pass)).id, id)
-    await page.locator('.phoneSuccess').waitFor()
+    await pair()
+    await btn('撤销').click()
+    await page.getByText('还没有配对设备').waitFor()
+    await btn('配对手机').waitFor()
+    assert.equal(await page.locator('.phoneCode img').count(), 0)
+    await assert.rejects(send({ op: 'sync' }), /401/)
+    await pair()
     assert.deepEqual((await send({ op: 'sync' })).view.records, [])
     await page.getByText('会话与权限', { exact: false }).first().click()
     await page.getByLabel('新建会话', { exact: true }).check()

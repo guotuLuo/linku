@@ -113,6 +113,21 @@ async function setup(t, run = async () => '手机测试完成', extra = {}) {
     },
   }
 }
+test('truncated text stays decodable on iOS and preserves complete emoji', async (t) => {
+  const { own, configure, invite } = await setup(t, async () => '😄' + 'a'.repeat(59997) + '🚀')
+  await configure()
+  const { id } = await own('private', { engine: 'Codex', question: 'a'.repeat(25) + '😎' })
+  const phone = await invite()
+  await phone.pair()
+  await own('remote-rights', { id: phone.id, ids: [id] })
+  const view = await phone.sync(id)
+  assert.equal(view.records[0].title.isWellFormed(), true)
+  const turn = view.thread.turns[0]
+  assert.equal(turn.q.endsWith('😎'), true)
+  assert.equal(turn.a.startsWith('😄'), true)
+  assert.equal(turn.a.isWellFormed(), true)
+  assert.equal(turn.truncated, true)
+})
 test('relay is opt-in, authenticated, isolated from HTTP, and pairs a single phone once', async (t) => {
   const { own, configure, origin, token, invite, post } = await setup(t)
   assert.equal((await own('state')).phone.phase, 'off')
