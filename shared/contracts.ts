@@ -453,6 +453,7 @@ export interface Snapshot {
   projects: Project[]
   lastProjectId?: string
   canBrowse: boolean
+  canUsePowerShell?: boolean
   canEditProjects?: boolean
   recentFolders?: RecentFolder[]
   recentDraft?: RecentFolder | null

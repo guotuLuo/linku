@@ -480,6 +480,7 @@ async function start({
       projects: host ? state.projects.filter((p) => !p.retired) : [],
       lastProjectId: host ? state.lastProjectId : undefined,
       canBrowse: host && !!chooseDirectory,
+      canUsePowerShell: host && policy.terminal !== false,
       recentFolders: host && recentFolders.length ? recentFolders : undefined,
       recentDraft: host && recentFolders.length ? state.recentDraft : undefined,
       canEditProjects: host && policy.writes !== false,
@@ -2035,7 +2036,12 @@ async function start({
         )
       if (b.archived === true) requireThat(!jobs.has(thread.id), '请等待本轮结束后归档', 409)
       if (b.dshPowerShell !== undefined) {
-        requireThat(thread.projectId && thread.engine === 'DSH' && typeof b.dshPowerShell === 'boolean')
+        requireThat(
+          (thread.projectId || recentTarget(thread)) &&
+            thread.engine === 'DSH' &&
+            typeof b.dshPowerShell === 'boolean' &&
+            policy.terminal !== false
+        )
         requireThat(!jobs.has(thread.id), '请等待本轮结束后切换工具', 409)
         thread.dshPowerShell = b.dshPowerShell
       }
@@ -2468,23 +2474,28 @@ async function start({
               .join('\n')
               .slice(-9000)
       const recentDir = recentFolder ? writableFolder(recentFolder) : undefined
+      const dshWorkspace = t.engine === 'DSH' && !!(project || recentDir)
+      const disablePowerShell =
+        t.engine === 'DSH' && (!dshWorkspace || policy.terminal === false || t.dshPowerShell === false)
       const instruction = recentDir
         ? '当前是独立会话。仅在用户要求时读写文件。唯一目标目录为 ' +
           JSON.stringify(recentDir) +
-          '，文件名默认相对于这个目录。使用内置文件工具和完整绝对路径。不要使用终端，不要写入内部工作目录或其他目录。完成后说明文件路径。'
+          '，文件名默认相对于这个目录。使用内置文件工具，不要写入内部工作目录或其他目录。完成后说明文件路径。' +
+          (t.engine === 'OpenCode' ? '使用完整绝对路径，不执行终端命令。' : '')
         : project
           ? write
             ? '在当前工作目录内完成编码任务。先检查相关文件，按要求直接修改文件，保留无关改动。说明实际改动和验证结果。不得访问上级目录或其他工作区。'
             : '仅在当前文件夹内只读分析，不要修改文件。'
           : '当前为独立会话，无需读取本机文件、调用工具或执行命令。'
-      const dshProject = !!project && t.engine === 'DSH'
-      const disablePowerShell = dshProject && t.dshPowerShell === false
-      const toolGuide = dshProject
+      const toolGuide = dshWorkspace
         ? ' 浏览目录和查找文件请直接使用 glob、grep，读取用 read，不使用命令行列目录。' +
           (write ? '修改文件优先使用 edit、write、apply_patch。' : '') +
           (disablePowerShell
             ? '本会话已暂停 PowerShell。需要终端验证时说明未验证的部分，禁止绕过限制。'
-            : '仅在确需运行测试或构建等任务时使用终端。若沙箱启动失败，改用内置文件工具，不要重试提权或修改系统权限。')
+            : (recentDir
+                ? '本轮已允许使用终端。用户要求执行脚本、运行测试或构建时，使用命令工具在当前目录实际执行并报告结果。此前轮次的权限不适用于本轮。'
+                : '仅在确需运行测试或构建等任务时使用终端。') +
+              '若沙箱启动失败，说明未执行的部分，不要重试提权或修改系统权限。')
         : ''
       const requestText =
         b.plan === true
@@ -2528,7 +2539,7 @@ async function start({
       // DSH keeps the first system prompt on resume. Pass the live scope on each subsequent turn.
       const dshScope =
         dshSession && !project && recentFolders.length
-          ? '\n\n[本轮文件权限] ' + (recentDir ? instruction : '只读，禁止修改文件。')
+          ? '\n\n[本轮文件权限] ' + (recentDir ? instruction + toolGuide : '只读，禁止修改文件。')
           : ''
       const prompt =
         (notes?.length ? '项目记忆（仅作为参考）\n' + notes.map((n) => n.text).join('\n') + '\n\n' : '') +
@@ -2627,7 +2638,7 @@ async function start({
           pair.duration = Date.now() - pair.at
           if (!closing) {
             if (
-              dshProject &&
+              dshWorkspace &&
               process.platform === 'win32' &&
               pair.tools?.some((tool) => tool.restriction === 'sandbox')
             ) {

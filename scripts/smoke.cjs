@@ -1406,12 +1406,12 @@ async function recentFiles(page,engine){
       await select('linku','可编辑 · linku')
     }
     await send('保存到测试目录')
-    const file=path.join(dest,'sample.txt')
-    assert.equal(fs.readFileSync(file,'utf8').trim(),'fixture')
+    const file=path.join(dest,engine==='DSH'?'sample.py':'sample.txt')
+    assert.equal(fs.readFileSync(file,'utf8').trim(),engine==='DSH'?'print("fixture")':'fixture')
     if(engine==='DSH'){
       await addDshImage(page)
       await send('更新测试文件')
-      assert.equal(fs.readFileSync(file,'utf8').trim(),'changed')
+      assert.equal(fs.readFileSync(file,'utf8').trim(),'print("changed")')
     }
     await select('只读','只读')
     await send('只读检查')
@@ -1424,6 +1424,7 @@ async function recentFiles(page,engine){
       await send('保存到测试桌面')
       assert.equal(fs.readFileSync(path.join(desktop,'second.txt'),'utf8').trim(),'second')
       assert.equal(fs.existsSync(path.join(dest,'second.txt')),false)
+      await send('在当前目录执行刚才的 Python 脚本')
     }
     await shot('recent-results-'+engine)
     console.log('Recent files',engine,turns,'turns with the same native ID, file contents and read-only scope OK')
@@ -1859,16 +1860,20 @@ async function dshLoopback(exe){
     process.env.DSH_HOME=home
     if(process.argv.includes('--recent-files')){
       assert.ok(withImages)
-      const desktop=path.join(root,'test-desktop'),file=path.join(desktop,'linku','sample.txt')
+      const desktop=path.join(root,'test-desktop'),file=path.join(desktop,'linku','sample.py')
       for(const key of Object.keys(actions))delete actions[key]
-      actions[1]=['write',{file_path:file,content:'fixture\n'}]
+      actions[1]=['write',{file_path:file,content:'print("fixture")\n'}]
       actions[3]=['edit',{file_path:file,old_string:'fixture',new_string:'changed'}]
       actions[5]=['write',{file_path:path.join(desktop,'linku','denied.txt'),content:'denied'}]
       actions[7]=['write',{file_path:path.join(desktop,'outside.txt'),content:'denied'}]
       actions[9]=['write',{file_path:path.join(desktop,'second.txt'),content:'second'}]
+      actions[11]=['pwsh',{description:'Run local fixture',command:'python ./linku/sample.py'}]
       const app=await windowsApp(exe)
       try{await recentFiles(await app.firstWindow(),'DSH')}finally{await app.close()}
-      assert.equal(received.length,10)
+      assert.equal(received.length,12)
+      assert.equal(shellOffered[4],false)
+      assert.equal(shellOffered[10],true)
+      assert.match(toolReplies[5],/changed/)
       assert.match(toolReplies[3],/denied/)
       assert.equal(imageCounts[2],1)
       assert.match(toolReplies[2],/read-only/)

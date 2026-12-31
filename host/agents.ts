@@ -212,7 +212,6 @@ function invocation(
         ...patches,
         '--permission-mode',
         (project || recentDir) && write ? 'workspace-write' : 'read-only',
-        ...(recentDir && write ? ['--add-dir', recentDir] : []),
         ...(dshSession?.existing ? ['--session-id', dshSession.existing.id] : []),
         '--json',
         '-',
@@ -364,13 +363,13 @@ function run(
         const runtime = dshRuntime(dir, {
           config,
           imageTurn,
-          recentDir,
-          disablePowerShell: disablePowerShell || !!recentDir,
+          disablePowerShell,
           session: dshSession,
           projectDir: project?.dir || (dshSession?.chatOnly ? cwd : undefined),
         })
         persistence = runtime.persistence
         env.DSH_HOME = runtime.home
+        if (dshSession?.chatOnly) env.LINKU_TURN_DIRECTORY = recentDir || cwd
         if (recentDir) {
           // DSH grants its OS temp directory alongside workspace-write. Give this turn its own.
           const temp = path.join(dir, 'scratch')
@@ -381,8 +380,8 @@ function run(
           env.DSH_PERMISSION_MODE = (project || recentDir) && write ? 'workspace-write' : 'read-only'
         patch = runtime.patches
         if (!dshSession?.chatOnly) {
-          cwd = path.join(dir, 'work')
-          fs.mkdirSync(cwd)
+          cwd = recentDir || path.join(dir, 'work')
+          if (!recentDir) fs.mkdirSync(cwd)
         }
       } catch (e) {
         cleanup()

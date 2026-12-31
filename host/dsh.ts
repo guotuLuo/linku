@@ -117,6 +117,22 @@ export function apply(ctx) {
 }
 `
 
+// Keep the original DSH session store and header cwd. A Windows --add-dir grant only
+// covers DSH file tools. The PowerShell sandbox uses the session working directory.
+const recentWorkspace = `
+import { realpathSync } from 'node:fs'
+export const name = 'linku-workspace'
+export const inject = ['workingDirectory']
+export function apply(ctx) {
+  ctx.on('agent/created', async ({agent, signal}) => {
+    if (agent.session.header.origin === 'subagent') return
+    const root = process.env.LINKU_TURN_DIRECTORY || process.cwd()
+    const actual = await ctx.workingDirectory.set(agent, root, signal)
+    if (realpathSync.native(actual) !== realpathSync.native(root)) throw Error('Unexpected DSH working directory')
+  })
+}
+`
+
 // Even --dump-config rewrites profiles/headless/cordis.yml. Give the launcher its own
 // writable home and let it apply the original user layers in their normal order.
 export function dshRuntime(
@@ -127,7 +143,6 @@ export function dshRuntime(
     disablePowerShell?: boolean
     session?: HarnessSession
     projectDir?: string
-    recentDir?: string
   }
 ) {
   const home = dshHome()
@@ -142,8 +157,10 @@ export function dshRuntime(
   ].filter((file) => fs.existsSync(file))
   if (options) {
     const extra: object[] = dshPatch(options.config) || []
-    if (options.recentDir) {
-      extra.push({ id: 'sandbox-policy', config: { additionalWritableRoots: [options.recentDir] } })
+    if (options.session?.chatOnly) {
+      const plugin = path.join(dir, 'workspace.mjs')
+      fs.writeFileSync(plugin, recentWorkspace, { mode: 0o600, flag: 'wx' })
+      extra.push({ insert: [{ id: 'linku-workspace', name: pathToFileURL(plugin).href }] })
     }
     if (options.imageTurn) {
       const { provider, model, base } = options.config

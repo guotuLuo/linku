@@ -540,7 +540,11 @@ export function PrivateChat({
   const recent = recentFolders && (selectedFolder === undefined ? recentFolders[0] : selectedFolder)
   const recentFolder = recentFolders ? (recent?.id ?? 'read') : undefined
   const customFolder = recent && !recentFolders?.some((folder) => folder.id === recent.id) ? recent : null
-  const dshWindows = !!project && engine === 'DSH' && navigator.platform.startsWith('Win')
+  const dshWindows =
+    data.canUsePowerShell !== false &&
+    !!(project || recent) &&
+    engine === 'DSH' &&
+    navigator.platform.startsWith('Win')
   const shellPaused = dshWindows && thread?.dshPowerShell === false
   const toggleShell = () => {
     if (thread && !busy && !sending)
