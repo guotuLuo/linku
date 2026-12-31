@@ -157,6 +157,14 @@
     flex: 1;
   }
 }
+.divided .railShade,
+.divided .railShade:hover:not(:disabled) {
+  display: flex;
+  position: absolute;
+  inset: 0;
+  background: #0002;
+  z-index: 4;
+}
 .divided .chatBody :is(.detailRail, .changesRail) {
   position: absolute;
   inset: 0 0 0 auto;

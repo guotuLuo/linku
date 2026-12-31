@@ -122,6 +122,11 @@ async function verify(root) {
       )
       const brand = await page.locator('.brandHome img').boundingBox()
       if (process.platform === 'darwin') assert.ok(brand.x >= 66, 'Keep traffic lights unobscured')
+      assert.equal(brand.width, brand.height, 'App icon must remain square')
+      assert.ok(await page.locator('.brand').evaluate((bar) => {
+        const label = bar.querySelector('.brandHome span')
+        return label.scrollWidth <= label.clientWidth && bar.scrollWidth <= bar.clientWidth
+      }), 'Show a full wordmark or just the icon')
     }
     await button('设置').waitFor()
     await theme('light')
@@ -157,6 +162,13 @@ async function verify(root) {
     await page.waitForTimeout(300)
     await check()
     await shot('compact')
+    const overlay = page.locator('.railShade')
+    await overlay.waitFor()
+    await page.keyboard.press('Escape')
+    await overlay.waitFor({ state: 'hidden' })
+    await button('项目文件').click()
+    await overlay.click({ position: { x: 4, y: 80 } })
+    await overlay.waitFor({ state: 'hidden' })
     assert.deepEqual(errors, [])
     console.log('Native desktop appearance passed', process.platform, process.arch, info)
   } finally {

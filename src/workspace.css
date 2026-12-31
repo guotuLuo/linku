@@ -35,14 +35,29 @@
   padding-inline: 4px;
   min-width: 0;
 }
-.brandHome span {
-  text-overflow: ellipsis;
-  overflow: hidden;
-}
 .brand img {
+  flex: none;
   width: 25px;
   height: 25px;
   border-radius: 8px;
+}
+/* The traffic lights take up the leading edge on macOS. Measure the
+   remaining space (also when dragging the sidebar), not the window. */
+:root.mac .brand {
+  container: mac-title / inline-size;
+}
+@container mac-title (max-width: 160px) {
+  .brandHome span {
+    display: none;
+  }
+}
+@container mac-title (max-width: 115px) {
+  .brandHome {
+    padding-inline: 1px;
+  }
+  .brand .icon {
+    width: 29px;
+  }
 }
 .brand .icon {
   color: var(--muted);

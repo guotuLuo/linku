@@ -759,7 +759,7 @@ function Workspace({
     const target =
       page === 'private' && (initial?.projectId || data.threads.find((t) => t.id === id)?.projectId)
     if (target && target === project?.id) {
-      if (details === true) showDetails(false)
+      if (details === true || window.matchMedia('(max-width: 1000px)').matches) showDetails(false)
     } else {
       setFilePath('')
       showDetails(target && window.matchMedia('(min-width: 1001px)').matches ? 'files' : false)
@@ -954,6 +954,23 @@ function Workspace({
     const shortcut = (e: KeyboardEvent) => {
       if (e.defaultPrevented || e.isComposing || e.keyCode === 229 || document.querySelector('dialog[open]'))
         return
+      if (e.key === 'Escape' && !e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey) {
+        const area = e.target instanceof Element && e.target.closest('.chatBody')
+        const curtain = document.querySelector<HTMLButtonElement>('.curtain')
+        const shade = curtain?.offsetWidth
+          ? curtain
+          : (area || document).querySelector<HTMLButtonElement>('.railShade')
+        if (shade?.offsetWidth) {
+          e.preventDefault()
+          const body = shade.closest('.chatBody')
+          const back = body?.closest('.secondary')
+            ? body.querySelector<HTMLElement>('textarea')
+            : document.querySelector<HTMLElement>('.toolbar button[aria-pressed=true]')
+          shade.click()
+          back?.focus({ preventScroll: true })
+        }
+        return
+      }
       if (
         e.altKey &&
         !e.ctrlKey &&
