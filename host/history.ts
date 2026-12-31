@@ -7,12 +7,12 @@ import type { Engine, NativeHistory, Turn } from '../shared/contracts'
 import { codexHome } from './catalog'
 import { directoryKey } from './native-project'
 
-const keyOf = (engine: Engine, id: string) =>
+export const keyOf = (engine: Engine, id: string) =>
   crypto
     .createHash('sha256')
     .update(engine + '\n' + id)
     .digest('hex')
-export function readHistory(engine: Engine, folder?: string, key?: string) {
+export function readHistory(engine: Engine, folder?: string, key?: string, root?: string) {
   const result: { rows: NativeHistory[]; pairs?: Turn[] } = { rows: [] }
   function add(id: string, dir: string, title: string, time: number, pairs: Turn[]) {
     if (
@@ -54,13 +54,14 @@ export function readHistory(engine: Engine, folder?: string, key?: string) {
         for (const m of messages.all(s.id))
           append(pairs, String(m.role), String(m.body || ''), Number(m.stamp))
         add(String(s.id), String(s.directory), String(s.title), Number(s.time_updated), pairs)
+        if (key && result.pairs) break
       }
     } finally {
       db.close()
     }
   } else {
     const base = path.join(
-      engine === 'Codex' ? codexHome() : process.env.DSH_HOME || path.join(home, '.dsh'),
+      engine === 'Codex' ? root || codexHome() : process.env.DSH_HOME || path.join(home, '.dsh'),
       'sessions'
     )
     const files: { file: string; time: number; size: number }[] = []
@@ -116,6 +117,7 @@ export function readHistory(engine: Engine, folder?: string, key?: string) {
           }
         }
         add(id, dir, title, time, pairs)
+        if (key && result.pairs) break
       } catch {
         continue
       }

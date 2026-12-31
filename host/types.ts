@@ -36,6 +36,7 @@ export interface StoredDevice extends Device {
   user: string
 }
 export interface Workspace {
+  presets?: import('../shared/contracts').Preset[]
   snippets?: import('../shared/contracts').Snippet[]
   version: 1
   preferences?: Preferences
@@ -66,6 +67,8 @@ export interface LocalModel extends ModelRow {
   scope?: string
 }
 export interface Config {
+  disabled?: string[]
+  skills?: { name: string; path: string }[]
   id: string
   label: string
   model: string
@@ -89,6 +92,9 @@ export interface SessionOptions {
   store: string
   existing?: CodexSession
   linkOnly?: boolean
+  fork?: { lastTurnId?: string }
+  plan?: boolean
+  resetPlan?: boolean
   compact?: boolean
   title: string
   bind: (session: CodexSession) => void
@@ -105,6 +111,10 @@ export interface RunOptions {
   dshSession?: HarnessSession
   openSession?: Pick<HarnessSession, 'store' | 'existing' | 'bind'>
   images?: string[]
+  askUser?: (
+    questions: import('../shared/contracts').PromptQuestion[],
+    signal: AbortSignal
+  ) => Promise<string[]>
   registerSteer?: (send: (message: string) => Promise<void>) => void
   session?: SessionOptions
   config?: Partial<Config>

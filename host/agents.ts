@@ -155,6 +155,7 @@ function run(
     project,
     write = false,
     approve,
+    askUser,
     session,
     dshSession,
     openSession,
@@ -214,6 +215,7 @@ function run(
         effort,
         progress,
         approve,
+        askUser,
         env,
         network: network.name,
       })
@@ -231,6 +233,9 @@ function run(
           bash: 'deny',
           task: 'deny',
         },
+        ...(config.disabled?.length
+          ? { mcp: Object.fromEntries(config.disabled.map((name) => [name, { enabled: false }])) }
+          : {}),
         share: 'disabled',
       })
     let patch

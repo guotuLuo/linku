@@ -10,6 +10,7 @@ import { projectTools, readProjectTool, unavailable } from './codex-files'
 import { version } from '../package.json'
 import type { AgentItem } from './workspace'
 import type { Executable, ProjectOptions } from './types'
+import type { PromptQuestion, PlanStep } from '../shared/contracts'
 type RpcError = { message?: string }
 interface Counts {
   inputTokens: number
@@ -23,7 +24,7 @@ interface Notification {
   method?: string
   error?: RpcError
   result?: ProjectReply & {
-    thread?: { id: string; ephemeral?: boolean }
+    thread?: { id: string; ephemeral?: boolean; turns?: { id: string }[] }
     model?: string
     turn?: { id: string }
   }
@@ -31,6 +32,9 @@ interface Notification {
     threadId?: string
     turnId?: string
     itemId?: string
+    questions?: (PromptQuestion & { isSecret?: boolean })[]
+    requestId?: number | string
+    plan?: PlanStep[]
     namespace?: string | null
     tool?: string
     arguments?: unknown
@@ -73,6 +77,7 @@ function projectTurn(
     session,
     images,
     registerSteer,
+    askUser,
   }: ProjectOptions
 ): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -83,6 +88,7 @@ function projectTurn(
     let beforeTurn: Counts | undefined
     const args = [
       ...(config.profile && !runtime ? ['--profile', config.profile] : []),
+      ...(config.disabled || []).flatMap((name) => ['-c', 'mcp_servers.' + name + '.enabled=false']),
       'app-server',
       '--disable',
       'plugins',
@@ -113,6 +119,7 @@ function projectTurn(
       })
     let steerId = 20
     const steering = new Map<number, (ok: boolean) => void>()
+    const prompts = new Map<number | string, AbortController>()
     const patches = new Map<string, NonNullable<AgentItem['changes']>>()
     const send = (obj: object) => {
       if (!closed && child.stdin.writable) child.stdin.write(JSON.stringify(obj) + '\n')
@@ -121,6 +128,7 @@ function projectTurn(
     const finish = (error: string | null, text = '') => {
       if (closed) return
       closed = true
+      for (const ctl of prompts.values()) ctl.abort()
       projectReply?.(undefined)
       for (const finishSteer of steering.values()) finishSteer(false)
       clearTimeout(timer)
@@ -174,6 +182,56 @@ function projectTurn(
         }
         const result = await readProjectTool(project.dir, p.tool, p.arguments, p.callId, progress)
         send({ id: m.id, result })
+        return
+      }
+      if (m.method === 'item/tool/requestUserInput') {
+        const qs = p.questions
+        const reply = (answers: object) => send({ id: m.id, result: { answers } })
+        if (
+          !threadId ||
+          !turnId ||
+          p.threadId !== threadId ||
+          p.turnId !== turnId ||
+          !askUser ||
+          !Array.isArray(qs) ||
+          !qs.length ||
+          qs.length > 8 ||
+          qs.some(
+            (q) =>
+              !q ||
+              q.isSecret ||
+              !q.id ||
+              typeof q.id !== 'string' ||
+              typeof q.question !== 'string' ||
+              q.question.length > 3000 ||
+              (q.options != null &&
+                (!Array.isArray(q.options) ||
+                  q.options.length > 32 ||
+                  q.options.some((o) => typeof o?.label !== 'string')))
+          ) ||
+          new Set(qs.map((q) => q.id)).size !== qs.length
+        )
+          return reply({})
+        const ctl = new AbortController()
+        prompts.set(m.id!, ctl)
+        try {
+          const values = await askUser(
+            qs.map((q) => ({
+              id: q.id,
+              question: q.question,
+              header: String(q.header || ''),
+              isOther: q.isOther,
+              options: q.options?.map((o) => ({ label: o.label, description: String(o.description || '') })),
+            })),
+            ctl.signal
+          )
+          if (!ctl.signal.aborted)
+            reply(
+              Object.fromEntries(qs.flatMap((q, i) => (values[i] ? [[q.id, { answers: [values[i]] }]] : [])))
+            )
+        } finally {
+          prompts.delete(m.id!)
+        }
         return
       }
       const file = m.method === 'item/fileChange/requestApproval'
@@ -285,9 +343,15 @@ function projectTurn(
           projectId = await codexProject(project, request).catch(() => undefined)
           if (closed) return
         }
-        call(2, prior ? 'thread/resume' : 'thread/start', {
+        call(2, session?.fork ? 'thread/fork' : prior ? 'thread/resume' : 'thread/start', {
           cwd: project.dir,
-          ...(prior ? { threadId: prior.id, excludeTurns: true } : { ephemeral: !session, projectId }),
+          ...(prior
+            ? {
+                threadId: prior.id,
+                excludeTurns: !session?.fork,
+                ...(session?.fork ? { ...session.fork, ephemeral: false } : {}),
+              }
+            : { ephemeral: !session, projectId }),
           ...(reader && !prior ? { dynamicTools: projectTools } : {}),
           sandbox: write && !chatOnly ? 'workspace-write' : 'read-only',
           approvalPolicy: 'on-request',
@@ -314,6 +378,25 @@ function projectTurn(
         })
       } else if (msg.id === 2) {
         threadId = r?.thread?.id
+        if (session?.fork && prior) {
+          if (
+            !threadId ||
+            threadId === prior.id ||
+            r?.thread?.ephemeral ||
+            (session.fork.lastTurnId && r?.thread?.turns?.at(-1)?.id !== session.fork.lastTurnId)
+          ) {
+            finish('Codex 未确认分支位置，请使用文字分支。')
+            return
+          }
+          try {
+            session.bind({ ...prior, id: threadId })
+            call(4, 'thread/name/set', { threadId, name: session.title })
+            finish(null)
+          } catch {
+            finish('无法保存原生分支')
+          }
+          return
+        }
         if (!threadId || (prior && threadId !== prior.id) || (session && r?.thread?.ephemeral)) {
           finish('Codex 没有返回预期的会话，已停止发送。')
           return
@@ -352,10 +435,24 @@ function projectTurn(
           return
         }
         progress({ phase: 'thinking', actualModel: r?.model })
+        const selectedModel = r?.model || config.model
         call(3, 'turn/start', {
           threadId,
+          ...((session?.plan || session?.resetPlan) && selectedModel
+            ? {
+                collaborationMode: {
+                  mode: session.plan ? 'plan' : 'default',
+                  settings: {
+                    model: selectedModel,
+                    reasoning_effort: effort === 'default' ? null : effort,
+                    developer_instructions: null,
+                  },
+                },
+              }
+            : {}),
           input: [
             { type: 'text', text: input, text_elements: [] },
+            ...(config.skills || []).map((x) => ({ type: 'skill', ...x })),
             ...(images || []).map((url) => ({ type: 'image', url })),
           ],
           ...(config.serviceTier ? { serviceTierForTurn: config.serviceTier } : {}),
@@ -364,6 +461,7 @@ function projectTurn(
       } else if (msg.id === 3) {
         if (session?.compact) return
         turnId = r?.turn?.id
+        if (turnId) progress({ nativeTurn: turnId })
         if (turnId && threadId)
           registerSteer?.(
             (message) =>
@@ -400,6 +498,16 @@ function projectTurn(
         }
       }
       if (p.threadId && p.threadId !== threadId) return
+      if (msg.method === 'serverRequest/resolved' && p.requestId != null) prompts.get(p.requestId)?.abort()
+      if (msg.method === 'turn/plan/updated' && turnId && p.turnId === turnId && Array.isArray(p.plan))
+        progress({
+          steps: p.plan
+            .filter(
+              (s) => typeof s.step === 'string' && ['pending', 'inProgress', 'completed'].includes(s.status)
+            )
+            .slice(0, 100)
+            .map((s) => ({ step: s.step.slice(0, 1000), status: s.status })),
+        })
       if (msg.method === 'thread/tokenUsage/updated' && turnId && (!p.turnId || turnId === p.turnId)) {
         const x = p.tokenUsage?.total
         const last = p.tokenUsage?.last
@@ -440,6 +548,8 @@ function projectTurn(
         const x = p.item || {},
           running = msg.method === 'item/started'
         if (x.type === 'fileChange' && x.id) patches.set(x.id, x.changes || [])
+        if (x.type === 'plan' && !running && x.text) answer = x.text
+        if (x.type === 'contextCompaction' && !running) progress({ compacting: false })
         if (x.type === 'agentMessage') {
           if (running) partial = ''
           else if (x.text) {
@@ -472,7 +582,7 @@ function projectTurn(
     })
     call(1, 'initialize', {
       clientInfo: { name: 'bullbear', title: 'BullBear', version },
-      ...(runtime || reader || session?.linkOnly ? { capabilities: { experimentalApi: true } } : {}),
+      ...(runtime || reader || session ? { capabilities: { experimentalApi: true } } : {}),
     })
   })
 }

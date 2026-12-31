@@ -1208,6 +1208,24 @@ test('granting an active project queue starts no duplicate task and drains in or
   assert.equal(end.queue.length, 0)
   assert.equal(end.paused, undefined)
 })
+test('immediate replies still drain every automatic follow-up exactly once', async (t) => {
+  const calls = []
+  let release
+  const hold = new Promise((resolve) => {
+    release = resolve
+  })
+  const { own } = await fixture(t, async (_, engine, input) => {
+    calls.push(input.split('用户：').at(-1))
+    if (calls.length === 1) await hold
+    return 'ok'
+  })
+  const { id } = await own('private', { engine: 'DSH', question: 'first' })
+  for (const text of ['second', 'third', 'fourth']) await own('queue', { id, action: 'add', text })
+  release()
+  await until(async () => !(await getThread(own, id)).queue.length, 1800)
+  assert.deepEqual(calls, ['first', 'second', 'third', 'fourth'])
+})
+
 test('a failed turn pauses its queue until a successful retry, restart requires explicit resumption', async (t) => {
   const calls = []
   const { own, restart } = await fixture(
@@ -1368,4 +1386,314 @@ test('linking a Codex record keeps the original, rejects a different project and
   fs.writeFileSync(dest, 'existing')
   assert.throws(copy)
   assert.equal(fs.readFileSync(dest, 'utf8'), 'existing')
+})
+
+test('task feed stays thin and isolated, carries live deltas and reboots safely', async (t) => {
+  let step, done
+  const { own, pair, restart } = await fixture(
+    t,
+    (_s, _e, _i, _a, o) =>
+      new Promise((resolve) => {
+        step = o.progress
+        done = resolve
+      })
+  )
+  const phone = await pair('mobile', 'Tablet')
+  const a = await own('watch')
+  const { id } = await own('private', plain)
+  const b = await own('watch', { seq: a.seq, epoch: a.epoch })
+  assert.ok(b.base.running.includes(id))
+  const changed = own('watch', { seq: b.seq, epoch: b.epoch, wait: true })
+  await delay(30)
+  step({ partial: 'live', steps: [{ step: 'smoke', status: 'inProgress' }] })
+  const c = await changed
+  assert.equal(c.base, undefined)
+  assert.equal(c.activity[id].partial, 'live')
+  assert.equal(c.tails[0].turn.steps[0].step, 'smoke')
+  done('historic-large-body'.repeat(1000))
+  await until(async () => !(await own('state')).running.length)
+  const fresh = await own('watch')
+  assert.equal(JSON.stringify(fresh).includes('historic-large-body'), false)
+  assert.ok((await own('turns', { ids: [id] })).threads[0].pairs[0].a.length > 10000)
+  const turn = (await getThread(own, id)).pairs.at(-1)
+  await own('acknowledge', { id, at: turn.at })
+  assert.equal((await getThread(own, id)).seenAt, turn.at)
+  for (const api of ['watch', 'turns', 'acknowledge', 'capabilities', 'preset', 'sync'])
+    await assert.rejects(phone(api, { id }), /403/)
+  await restart()
+  const loaded = await own('watch', { epoch: fresh.epoch, seq: fresh.seq })
+  assert.notEqual(loaded.epoch, fresh.epoch)
+  assert.ok(loaded.base)
+})
+
+test('native questions are one-use, distinct from tool grants and scoped on mobile', async (t) => {
+  const { own, pair } = await fixture(t, async (_, name, text, signal, opt) => {
+    opt.progress({ steps: [{ step: '验证', status: 'inProgress' }] })
+    const picks = await opt.askUser(
+      [
+        {
+          id: 'storage',
+          header: '存储',
+          question: '保存到哪里',
+          options: [{ label: '本地', description: '不上传' }],
+        },
+      ],
+      signal
+    )
+    return picks.join() || 'skip'
+  })
+  const phone = await pair('mobile', '手机')
+  const { id } = await own('private', plain)
+  const q = (await own('state')).activity[id].input
+  const at = (await getThread(own, id)).pairs[0].at
+  const answer = { id, requestId: q.requestId, answers: ['本地'], at }
+  await own('remote-rights', { id: (await own('state')).devices[0].id, ids: [id], approve: true })
+  assert.equal((await phone('state')).remote.tasks[0].input, undefined)
+  await assert.rejects(phone('answer', answer), /403/)
+  await own('remote-rights', { id: (await own('state')).devices[0].id, ids: [id], answer: true })
+  assert.equal((await phone('state')).remote.tasks[0].input.questions[0].question, '保存到哪里')
+  await assert.rejects(phone('answer', { ...answer, at: 0 }), /409/)
+  await assert.rejects(phone('answer', { ...answer, answers: ['不允许'] }), /422/)
+  await phone('answer', answer)
+  await assert.rejects(own('answer', answer), /409/)
+  assert.equal((await getThread(own, id)).pairs[0].a, '本地')
+})
+
+test('project waiting list drains in order, honors revocation and never replays on startup', async (t) => {
+  const folder = tmp(t),
+    calls = [],
+    finish = []
+  const { own, restart } = await fixture(
+    t,
+    (_, engine, text, signal, options) =>
+      new Promise((resolve) => {
+        calls.push([text, options.write])
+        finish.push(resolve)
+      }),
+    { chooseDirectory: async () => folder }
+  )
+  const { id: projectId } = await own('add-project')
+  const write = { ...plain, projectId, write: true, confirmWrite: projectId }
+  await own('private', write)
+  await assert.rejects(own('private', write), /409/)
+  const { id } = await own('private', { ...write, defer: true, question: 'second' })
+  const third = await own('private', { ...write, defer: true, question: 'third' })
+  assert.equal(calls.length, 1)
+  await own('revoke-edit', { id: third.id })
+  finish.shift()('first result')
+  await until(() => finish.length)
+  assert.deepEqual(calls[1], ['second', true])
+  finish.shift()('second result')
+  await until(async () => (await getThread(own, third.id)).paused === 'permission')
+  assert.equal((await getThread(own, id)).pairs.length, 1)
+  await restart()
+  const blocked = await getThread(own, third.id)
+  assert.equal(blocked.paused, 'restart')
+  assert.equal(calls.length, 2)
+  await own('queue', { id: third.id, item: blocked.queue[0].id, action: 'resume', write: false })
+  assert.deepEqual(calls[2], ['third', false])
+  finish.shift()('ok')
+  await until(async () => !(await own('state')).running.length)
+})
+
+test('project presets bind engine and model, discover tools without exposing credentials, keep reviewers read only', async (t) => {
+  const folder = tmp(t),
+    calls = []
+  const skill = path.join(folder, '.agents', 'skills', 'local-test')
+  fs.mkdirSync(skill, { recursive: true })
+  fs.writeFileSync(path.join(skill, 'SKILL.md'), 'private-skill-body')
+  fs.writeFileSync(
+    path.join(folder, 'opencode.json'),
+    JSON.stringify({ mcp: { fixture: { url: 'private-server-url', token: 'do-not-show' } } })
+  )
+  const { own } = await fixture(
+    t,
+    async (_, name, text, _signal, opts) => {
+      calls.push(opts)
+      return 'ok'
+    },
+    {
+      chooseDirectory: async () => folder,
+      installed: { OpenCode: { exe: 'opencode' }, Codex: { exe: 'codex' } },
+      makeCatalog: () => ({
+        select: async (engine, id = 'default', model = '') => ({ id, model, label: engine }),
+      }),
+    }
+  )
+  const { id: projectId } = await own('add-project')
+  const selection = { engine: 'OpenCode', projectId, configId: 'default', model: 'model1' }
+  const caps = await own('capabilities', selection)
+  assert.ok(caps.skills.find((s) => s.name === 'local-test'))
+  assert.ok(caps.servers.find((s) => s.name === 'fixture'))
+  assert.doesNotMatch(JSON.stringify(caps), /do-not-show|private-server-url|private-skill-body/)
+  const preset = { ...selection, hidden: [], disabled: ['fixture'], locked: true }
+  await own('preset', preset)
+  await assert.rejects(own('private', { ...selection, engine: 'Codex', question: 'blocked' }), /403/)
+  await assert.rejects(own('private', { ...selection, model: 'model2', question: 'blocked' }), /403/)
+  const { id } = await own('private', { ...selection, question: 'hello' })
+  assert.deepEqual(calls[0].config.disabled, ['fixture'])
+  const at = (await getThread(own, id)).pairs[0].at
+  await own('preset', { ...preset, remove: true })
+  const review = await own('handoff', {
+    ...selection,
+    id,
+    engine: 'Codex',
+    reviewAt: at,
+    confirm: true,
+    text: '审阅',
+  })
+  assert.equal(calls.length, 1)
+  const next = { ...selection, engine: 'Codex', id: review.id, question: '$local-test check' }
+  await assert.rejects(own('private', { ...next, write: true, confirmWrite: projectId }), /403/)
+  await own('private', next)
+  assert.equal(calls[1].config.skills[0].name, 'local-test')
+})
+
+test('worktree creation, safe fast-forward, guarded cleanup and session diff', async (t) => {
+  const root = tmp(t),
+    folder = path.join(root, 'demo')
+  fs.mkdirSync(folder)
+  const git = (cwd, ...args) => execFileSync('git', args, { cwd, windowsHide: true, stdio: 'pipe' })
+  git(folder, 'init', '-b', 'main')
+  git(folder, 'config', 'user.email', 'test@example.invalid')
+  git(folder, 'config', 'user.name', 'test')
+  git(folder, 'config', 'commit.gpgsign', 'false')
+  fs.writeFileSync(path.join(folder, 'file.txt'), 'original\n')
+  git(folder, 'add', 'file.txt')
+  git(folder, 'commit', '-m', 'start')
+  const { own } = await fixture(
+    t,
+    async (_, name, input, signal, o) => {
+      fs.writeFileSync(path.join(o.project.dir, 'file.txt'), input.match(/revision\d+$/)[0] + '\n')
+      return 'done'
+    },
+    { chooseDirectory: async () => folder }
+  )
+  const { id: source } = await own('add-project')
+  const { id: tree } = await own('git', { projectId: source, action: 'worktree', confirm: source })
+  const dir = (await own('state')).projects.find((p) => p.id === tree).dir
+  const write = { ...plain, projectId: tree, confirmWrite: tree, write: true }
+  const { id } = await own('private', { ...write, question: 'revision1' })
+  await until(async () => !(await own('state')).running.length)
+  await own('private', { ...write, id, question: 'revision2' })
+  await until(async () => !(await own('state')).running.length)
+  const changes = await own('review', { id, index: 1, scope: 'session' })
+  assert.deepEqual(
+    changes.files[0].lines.slice(-2).map((line) => line.trimEnd()),
+    ['-original', '+revision2']
+  )
+  const command = (action) => own('git', { action, projectId: tree, confirm: tree })
+  await assert.rejects(command('clean-tree'), /422/)
+  git(dir, 'add', 'file.txt')
+  git(dir, 'commit', '-m', 'result')
+  await assert.rejects(command('clean-tree'), /未合并/)
+  await command('merge-tree')
+  assert.equal(fs.readFileSync(path.join(folder, 'file.txt'), 'utf8').trim(), 'revision2')
+  const result = await command('clean-tree')
+  assert.equal(result.id, source)
+  assert.equal(fs.existsSync(dir), false)
+  assert.equal((await getThread(own, id)).archived, true)
+})
+
+test('Codex app-server plan, interactive answer and bounded native fork use real protocol messages', async (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'bb-protocol-'))
+  t.after(() => fs.promises.rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 75 }))
+  const { projectTurn } = require('../build/host/project-codex.js')
+  fs.writeFileSync(
+    path.join(root, 'app-server'),
+    [
+      'const send=m=>console.log(JSON.stringify(m))',
+      "require('node:readline').createInterface({input:process.stdin}).on('line',line=>{",
+      'const m=JSON.parse(line),p=m.params,id=m.id',
+      'if(id===1)send({id,result:{}})',
+      "if(m.method==='thread/start')send({id,result:{thread:{id:'new'},model:'test'}})",
+      "if(m.method==='turn/start'&&p.collaborationMode?.mode==='plan'){",
+      "send({id,result:{turn:{id:'T1'}}})",
+      "send({method:'turn/plan/updated',params:{threadId:'new',turnId:'T1',plan:[{step:'verify',status:'inProgress'}]}})",
+      "send({id:91,method:'item/tool/requestUserInput',params:{threadId:'new',turnId:'T1',questions:[{id:'a',question:'choose',options:[{label:'A'}]}]}})}",
+      "if(id===91){send({method:'item/completed',params:{threadId:'new',item:{type:'plan',text:m.result.answers.a.answers[0]}}});send({method:'turn/completed',params:{threadId:'new',turn:{status:'completed'}}})}",
+      "if(m.method==='thread/fork'&&p.threadId==='new'&&p.lastTurnId==='T1'){send({id,result:{thread:{id:'fork',turns:[{id:'T1'}]}}})}",
+      '})',
+    ].join('\n')
+  )
+  let binding
+  const events = []
+  const opts = {
+    project: { dir: root },
+    chatOnly: true,
+    write: false,
+    env: process.env,
+    config: { home: root },
+    effort: 'default',
+    progress: (x) => events.push(x),
+    session: {
+      store: root,
+      plan: true,
+      title: 'plan',
+      bind: (v) => {
+        binding = v
+      },
+    },
+    askUser: async (questions) => [questions[0].options[0].label],
+  }
+  const turn = () => projectTurn({ exe: process.execPath }, 'hello', AbortSignal.timeout(4500), opts)
+  assert.equal(await turn(), 'A')
+  assert.ok(events.some((e) => e.steps?.[0].step === 'verify'))
+  assert.ok(events.some((e) => e.nativeTurn === 'T1'))
+  assert.equal(binding.id, 'new')
+  opts.session.existing = binding
+  opts.session.fork = { lastTurnId: 'T1' }
+  await turn()
+  assert.equal(binding.id, 'fork')
+})
+
+test('sync appends only new completed local turns without starting a model or replacing newer drafts', async (t) => {
+  const home = tmp(t),
+    folder = fs.realpathSync.native(tmp(t)),
+    log = path.join(home, 'sessions', 'a.jsonl')
+  fs.mkdirSync(path.dirname(log))
+  let calls = 0
+  const { own } = await fixture(
+    t,
+    async (_, engine, input, sig, o) => {
+      calls++
+      o.session.bind({ id: 'native', scope: 'scope', storage: 'native' })
+      return 'answer'
+    },
+    {
+      chooseDirectory: async () => folder,
+      makeCatalog: () => ({
+        select: async () => ({ id: 'default', model: 'model', label: 'fixture', home }),
+      }),
+    }
+  )
+  const projectId = (await own('add-project')).id
+  const { id } = await own('private', { projectId, engine: 'Codex', question: 'first' })
+  const user = (role, text) => ({
+    type: 'response_item',
+    payload: {
+      type: 'message',
+      role,
+      content: [{ type: role === 'user' ? 'input_text' : 'output_text', text }],
+    },
+  })
+  fs.writeFileSync(
+    log,
+    [
+      { type: 'session_meta', payload: { id: 'native', cwd: folder } },
+      user('user', 'first'),
+      user('assistant', 'answer'),
+      user('user', 'other'),
+      user('assistant', 'external'),
+      user('user', 'pending'),
+    ]
+      .map((v) => JSON.stringify(v))
+      .join('\n')
+  )
+  await own('save-draft', { key: 'thread:' + id, text: 'private draft' })
+  assert.equal((await own('sync', { id })).added, 1)
+  assert.equal((await own('sync', { id })).added, 0)
+  assert.equal((await getThread(own, id)).pairs.length, 2)
+  assert.equal((await own('state')).drafts['thread:' + id], 'private draft')
+  assert.equal(calls, 1)
 })

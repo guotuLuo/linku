@@ -3,8 +3,18 @@ import { bridge } from './bridge'
 import { active, schedule, restricted as sensitive } from './sharing'
 import { emptyRights, allowed, notifications, subscription } from './mobile'
 import { execFile } from 'node:child_process'
-import { capture, liveReview, discardReview, image, review, terminals, gitAction } from './review'
-import { readHistory } from './history'
+import {
+  finishTree,
+  sessionReview,
+  capture,
+  liveReview,
+  discardReview,
+  image,
+  review,
+  terminals,
+  gitAction,
+} from './review'
+import { readHistory, keyOf } from './history'
 import { linkDsh } from './dsh'
 import http from 'node:http'
 import path from 'node:path'
@@ -13,7 +23,8 @@ import crypto from 'node:crypto'
 import { engines, detect, run } from './agents'
 import { seed } from './data'
 import { attachmentStore, selectedFiles } from './attachments'
-import { catalog, codexHome } from './catalog'
+import { discover, inspect } from './capabilities'
+import { catalog, codexHome, codexEntries } from './catalog'
 import { saveText, projectRoot, checkedFolder, isGitRoot, changes, projectContent } from './workspace'
 
 import {
@@ -64,6 +75,7 @@ interface Job extends AbortController {
   steer?: (text: string) => Promise<void>
   progress: Activity
   decide?: (allow: boolean) => void
+  respondInput?: (values: string[]) => void
 }
 type PendingDevice = Pick<Device, 'name' | 'role' | 'expires'>
 type RequestBody = Record<string, unknown>
@@ -146,7 +158,10 @@ async function start({
   }
   for (const thread of state.threads)
     for (const p of thread.pairs)
-      if (p.status === 'busy') Object.assign(p, { status: 'error', a: '上次会话已中断' })
+      if (p.status === 'busy') {
+        Object.assign(p, { status: 'error', a: '上次会话已中断' })
+        thread.interrupted = true
+      }
   function replaceWorkspace() {
     // A Windows reader can briefly prevent replacement. Keep the original file
     // intact and retry only the rename, within the synchronous commit.
@@ -162,9 +177,11 @@ async function start({
       }
     }
   }
+  const epoch = id()
+  let structural = 0
   function commit() {
     try {
-      state.seq++
+      structural = ++state.seq
       fs.writeFileSync(file + '.new', JSON.stringify(state), { mode: 0o600, flush: true })
       replaceWorkspace()
       files.committed(state)
@@ -221,6 +238,8 @@ async function start({
   // Only the live host holds grants. A restored, imported or forked thread is a different object.
   // Engine and account are fixed for a thread and checked against each request below.
   const editGrants = new WeakMap<Thread, { projectId: string; dir: string }>()
+  const once = new WeakMap<Thread, NonNullable<Thread['queue']>[number]>()
+  const reserved = new Set<string>()
   const steering = new WeakSet<Thread>()
   const canEdit = (t: Thread) => {
     const grant = editGrants.get(t)
@@ -264,7 +283,7 @@ async function start({
     const dev = state.devices.find((x) => x.hash === hash(key) && x.expires > Date.now() && deviceAllowed(x))
     if (dev && (!dev.seen || Date.now() - dev.seen > 60000)) {
       dev.seen = Date.now()
-      state.seq++
+      structural = ++state.seq
     }
     if (dev)
       return {
@@ -294,7 +313,7 @@ async function start({
     const key = state.agents.map((a) => (active(a) ? '1' : '0')).join('')
     if (key !== scheduleId) {
       scheduleId = key
-      state.seq++
+      structural = ++state.seq
     }
   }
   function snapshot(user: User): Snapshot {
@@ -363,6 +382,7 @@ async function start({
         : []
     return {
       seq: state.seq,
+      presets: host ? state.presets : undefined,
       snippets: host ? state.snippets : undefined,
       preferences: host ? state.preferences : undefined,
       remote: phone
@@ -386,7 +406,14 @@ async function start({
                   status: p.status,
                   phase: job?.phase,
                   at: p.at,
-                  approval: phone.rights?.approve ? job?.approval : undefined,
+                  approval:
+                    phone.rights?.approve && policy.remoteApprovals !== false ? job?.approval : undefined,
+                  input: phone.rights?.answer && policy.remoteApprovals !== false ? job?.input : undefined,
+                  steps: p.steps,
+                  queue: t.queue?.length,
+                  paused: t.paused,
+                  changes: p.review?.count,
+                  failed: p.tools?.filter((x) => x.status === 'error').length,
                 }
               }),
           }
@@ -410,7 +437,7 @@ async function start({
               notifications: !!push,
             }))
         : [],
-      projects: host ? state.projects : [],
+      projects: host ? state.projects.filter((p) => !p.retired) : [],
       lastProjectId: host ? state.lastProjectId : undefined,
       canBrowse: host && !!chooseDirectory,
       canEditProjects: host && policy.writes !== false,
@@ -457,6 +484,9 @@ async function start({
       if (turn && fields.actualModel) turn.actualModel = fields.actualModel
       if (turn && fields.phase === 'retry') turn.retries = fields.attempt
       if (turn && fields.window) turn.window = fields.window
+      if (turn && fields.steps) turn.steps = fields.steps
+      if (turn && fields.nativeTurn) turn.nativeTurn = fields.nativeTurn
+      if (turn && fields.compacting === false) turn.compacted = true
       if (turn && fields.usage) turn.usage = fields.usage
       const { tool, ...rest } = fields
       if (turn && tool) {
@@ -509,6 +539,32 @@ async function start({
           progress,
           effort,
           approve,
+          askUser(questions, signal) {
+            return new Promise((resolve) => {
+              if (!turn || ctl.respondInput || ctl.signal.aborted || closing || signal.aborted)
+                return resolve([])
+              const requestId = id()
+              ctl.progress.input = { questions, requestId }
+              state.seq++
+              const cancel = () => ctl.respondInput?.([])
+              ctl.respondInput = (values) => {
+                signal.removeEventListener('abort', cancel)
+                ctl.signal.removeEventListener('abort', cancel)
+                delete ctl.progress.input
+                delete ctl.respondInput
+                state.seq++
+                resolve(values)
+              }
+              ctl.signal.addEventListener('abort', cancel, { once: true })
+              signal.addEventListener('abort', cancel, { once: true })
+              const t = state.threads.find((t) => t.id === key)
+              if (t)
+                dispatch(
+                  state.devices.filter((d) => allowed(d, t) && d.rights?.answer),
+                  'approval'
+                )
+            })
+          },
           registerSteer(send) {
             ctl.steer = send
             progress({ canSteer: true })
@@ -526,9 +582,11 @@ async function start({
         }
       }
     } finally {
+      ctl.respondInput?.([])
       ctl.decide?.(false)
       jobs.delete(key)
       state.seq++
+      setImmediate(drainWaiting)
     }
   }
   async function chooseConfig(engine: Engine, b: RequestBody) {
@@ -551,24 +609,61 @@ async function start({
   }
   // Only advance the head, once. The next turn checks the live permission again
   // after loading the engine config, so a revocation cannot race an edit.
+  function drainWaiting() {
+    if (closing || jobs.size >= 3) return
+    const candidates = state.threads
+      .filter((t) => t.queue?.[0]?.waiting && !t.paused && !t.archived && !t.queue[0].edit && !jobs.has(t.id))
+      .sort((a, b) => a.queue![0].at - b.queue![0].at)
+    const selected = new Set<string>()
+    for (const t of candidates) {
+      if (!t.projectId || selected.has(t.projectId) || writers.has(t.projectId) || reserved.has(t.projectId))
+        continue
+      selected.add(t.projectId)
+      advanceQueue(t)
+      if (selected.size + jobs.size >= 3) break
+    }
+  }
+  const launching = new WeakSet<Thread>()
   function advanceQueue(t: Thread) {
     const top = t.queue?.[0]
     if (!top || top.edit || closing || jobs.has(t.id) || steering.has(t) || t.paused) return
+    if (
+      launching.has(t) ||
+      t.archived ||
+      (top.waiting &&
+        t.projectId &&
+        (writers.has(t.projectId) || reserved.has(t.projectId) || jobs.size >= 3))
+    )
+      return
+    launching.add(t)
     const original = top.text
-    void runNext(t, top.id).catch(() => {
-      if (
-        closing ||
-        !state.threads.includes(t) ||
-        t.queue?.[0] !== top ||
-        jobs.has(t.id) ||
-        top.edit ||
-        top.text !== original ||
-        t.paused
-      )
-        return
-      t.paused = top.write && !canEdit(t) ? 'permission' : 'blocked'
-      commit()
-    })
+    void runNext(t, top.id)
+      .catch(() => {
+        if (
+          closing ||
+          !state.threads.includes(t) ||
+          t.queue?.[0] !== top ||
+          jobs.has(t.id) ||
+          top.edit ||
+          top.text !== original ||
+          t.paused
+        )
+          return
+        t.paused = top.write && !canEdit(t) ? 'permission' : 'blocked'
+        commit()
+      })
+      .finally(() => {
+        launching.delete(t)
+        // A fast runner can finish while runNext still holds the launch guard.
+        // Recheck the live head after releasing it, including a blocked project slot.
+        if (jobs.has(t.id) || closing) return
+        const next = t.queue?.[0]
+        if (top.waiting || next?.waiting) setImmediate(drainWaiting)
+        if (next && !next.waiting && (next !== top || top.text !== original))
+          setImmediate(() => {
+            if (state.threads.includes(t)) advanceQueue(t)
+          })
+      })
   }
   function queueChanged(t: Thread) {
     const head = t.queue?.[0]
@@ -580,7 +675,7 @@ async function start({
     const top = t.queue?.[0],
       last = t.pairs.at(-1)
     requireThat(
-      top && !top.edit && top.id === item && last && !closing && !steering.has(t),
+      top && !top.edit && top.id === item && (last || top.waiting) && !closing && !steering.has(t),
       '队列已变化',
       409
     )
@@ -590,9 +685,9 @@ async function start({
         id: t.id,
         engine: t.engine,
         configId: t.configId,
-        model: last.model,
-        serviceTier: last.serviceTier,
-        effort: last.effort,
+        model: top.waiting?.model ?? last?.model,
+        serviceTier: top.waiting ? top.waiting.serviceTier : last?.serviceTier,
+        effort: top.waiting ? top.waiting.effort : last?.effort,
         context: top.context,
         write: top.write && decision.write !== false,
         plan: top.plan,
@@ -619,6 +714,48 @@ async function start({
     const ticket = state.tickets.find((t) => t.id === b.id)
     const thread = state.threads.find((t) => t.id === b.id)
     if (api === 'state') return snapshot(user)
+    if (api === 'turns') {
+      requireThat(host)
+      const ids = b.ids
+      requireThat(ids === undefined || Array.isArray(ids), '无效会话', 422)
+      const include = ids && new Set(ids)
+      return { threads: include ? state.threads.filter((t) => include.has(t.id)) : state.threads }
+    }
+    if (api === 'watch') {
+      requireThat(host)
+      tickSchedule()
+      const since = b.epoch === epoch && typeof b.seq === 'number' && b.seq <= state.seq ? b.seq : -1
+      if (since === state.seq) return { epoch, seq: state.seq, running: [], activity: {} }
+      const running = [...jobs.keys()]
+      const activity = Object.fromEntries([...jobs].map(([k, c]) => [k, c.progress]))
+      if (since < structural || since < 0) {
+        const base = snapshot(user)
+        base.threads = base.threads.map((t) => {
+          const p = t.pairs.at(-1)
+          const tail =
+            p &&
+            (running.includes(t.id)
+              ? p
+              : {
+                  at: p.at,
+                  status: p.status,
+                  write: p.write,
+                  plan: p.plan,
+                  q: '',
+                  a: p.a === '已停止' ? p.a : '',
+                  review: p.review,
+                  model: p.model,
+                })
+          return { ...t, count: t.pairs.length, pairs: tail ? [tail] : [] }
+        })
+        return { epoch, seq: base.seq, base, running, activity }
+      }
+      const tails = state.threads.flatMap((t) => {
+        const turn = t.pairs.at(-1)
+        return turn && jobs.has(t.id) ? [{ id: t.id, turn }] : []
+      })
+      return { epoch, seq: state.seq, running, activity, tails }
+    }
     if (api === 'admin') {
       requireThat(host)
       return { policy, sso: org.sso, recent: org.recent, bridge: relay.status() }
@@ -629,6 +766,7 @@ async function start({
     if (api === 'history') requireThat(policy.history !== false)
     if (api === 'handoff') requireThat(policy.handoff !== false)
     if (api === 'terminal') requireThat(policy.terminal !== false && policy.writes !== false)
+    if (api === 'git' && b.action === 'clean-tree') requireThat(policy.writes !== false)
     if (api === 'git' && b.action === 'push') requireThat(policy.gitPush !== false)
     if (
       (api === 'review' && (b.restore !== undefined || b.decision !== undefined)) ||
@@ -664,6 +802,45 @@ async function start({
           (!policy.draftEngines || (isEngine(b.engine) && policy.draftEngines.includes(b.engine))),
         '该工单不允许使用此引擎起草'
       )
+    if (api === 'answer') {
+      const d = state.devices.find((x) => x.role === 'mobile' && x.id === user.device)
+      requireThat(
+        thread &&
+          (host ||
+            (d &&
+              mobileEnabled &&
+              policy.remoteApprovals !== false &&
+              allowed(d, thread) &&
+              d.rights?.answer))
+      )
+      const ctl = jobs.get(thread.id),
+        q = ctl?.progress.input
+      requireThat(
+        q && ctl?.respondInput && q.requestId === b.requestId && thread.pairs.at(-1)?.at === b.at,
+        '问题已处理或过期',
+        409
+      )
+      const a = b.answers
+      requireThat(Array.isArray(a) && (!a.length || a.length === q.questions.length), '请回答所有问题', 422)
+      const answers = a.map((value, i) => {
+        const s = clean(value, 2000),
+          item = q.questions[i]
+        requireThat(
+          !item.options?.length || item.isOther || item.options.some((o) => o.label === s),
+          '请选择有效答案',
+          422
+        )
+        return s
+      })
+      ctl.respondInput(answers)
+      return {}
+    }
+    if (api === 'acknowledge') {
+      requireThat(host && thread && thread.pairs.at(-1)?.at === b.at && !jobs.has(thread.id))
+      thread.seenAt = Number(b.at)
+      commit()
+      return {}
+    }
     if (api === 'remote-rights') {
       requireThat(host)
       const dev = state.devices.find((d) => d.id === b.id && d.role === 'mobile')
@@ -679,6 +856,7 @@ async function start({
       )
       dev.rights = {
         ids: [...new Set<string>(b.ids)],
+        ...(b.answer === true && policy.remoteApprovals !== false ? { answer: true } : {}),
         reply: b.reply === true,
         approve: b.approve === true,
         stop: b.stop === true,
@@ -803,6 +981,69 @@ async function start({
       commit()
       return {}
     }
+    if (api === 'preset' || api === 'capabilities') {
+      const engine = b.engine,
+        configId = b.configId
+      requireThat(host && isEngine(engine) && enabled(engine) && typeof configId === 'string')
+      const p = state.projects.find((p) => p.id === b.projectId)
+      requireThat(!b.projectId || p, '项目不可用', 422)
+      const presets = state.presets || []
+      const matches = (v: (typeof presets)[number]) =>
+        v.projectId === p?.id && (!!p || (v.engine === engine && v.configId === configId))
+      if (api === 'preset' && b.remove === true) {
+        state.presets = presets.filter((x) => !matches(x))
+        commit()
+        return {}
+      }
+      const cli = installed[engine]
+      requireThat(cli, '引擎未安装', 422)
+      const account =
+        engine === 'Codex' ? codexEntries(state.accounts).find((r) => r.id === configId) : undefined
+      if (api === 'capabilities') {
+        const preset = presets.find((x) => matches(x) && x.engine === engine && x.configId === configId)
+        return inspect(
+          engine,
+          cli,
+          { home: account?.home, profile: account?.profile, disabled: preset?.disabled },
+          p?.dir,
+          b.probe === true
+        )
+      }
+      const config = await chooseConfig(engine, b)
+      const list = (k: unknown) => {
+        requireThat(
+          Array.isArray(k) &&
+            k.length <= 500 &&
+            k.every((v) => typeof v === 'string' && /^[\w-]{1,100}$/.test(v)),
+          '无效工具名称',
+          422
+        )
+        return [...new Set<string>(k)]
+      }
+      const effort = b.effort
+      requireThat(!effort || isEffort(effort), '无效推理等级', 422)
+      const disabled = list(b.disabled)
+      requireThat(!disabled.length || engine !== 'DSH', '此引擎未开放 MCP 开关', 422)
+      requireThat(!p || state.projects.includes(p))
+      state.presets = [
+        ...(state.presets || []).filter((x) => !matches(x)),
+        {
+          projectId: p?.id,
+          engine,
+          configId: config.id,
+          model: config.model,
+          serviceTier: config.serviceTier,
+          label: config.label,
+          base: config.base,
+          effort: isEffort(effort) ? effort : undefined,
+          hidden: list(b.hidden),
+          disabled,
+          locked: !!p && b.locked === true,
+        },
+      ]
+      commit()
+      return {}
+    }
     if (api === 'diagnose') {
       requireThat(host)
       return Promise.all(
@@ -901,6 +1142,7 @@ async function start({
           write: false,
           session: { existing, compact: true, store: dir, title: thread.title, bind: () => {} },
         })
+        thread.revision = (thread.revision || 0) + 1
         last.compacted = true
         commit()
       } catch (e) {
@@ -963,13 +1205,25 @@ async function start({
         config = await chooseConfig(b.engine, b)
       requireThat(state.threads.includes(thread))
       const tid = id()
+      const anchor = thread.pairs.find((p) => p.at === b.reviewAt && p.status === 'done')
+      if (b.reviewAt !== undefined)
+        requireThat(anchor && thread.projectId === project?.id, '审阅来源已变更', 409)
+      const rule = project && state.presets?.find((v) => v.projectId === project.id && v.locked)
+      requireThat(
+        !rule ||
+          (rule.engine === b.engine &&
+            rule.configId === config.id &&
+            (rule.model || rule.base || '') === (config.model || config.base || '')),
+        '目标项目已锁定其他配置'
+      )
       state.threads.unshift({
         id: tid,
         parentId: thread.id,
+        reviewOf: anchor ? { thread: thread.id, at: anchor.at } : undefined,
         at: Date.now(),
         privateLocal: true,
         projectId: project?.id,
-        title: ('接力 · ' + thread.title).slice(0, 70),
+        title: ((anchor ? '审阅 · ' : '接力 · ') + thread.title).slice(0, 70),
         engine: b.engine,
         configId: config.id,
         preset: {
@@ -984,6 +1238,55 @@ async function start({
       ;(state.drafts ??= {})['thread:' + tid] = text
       commit()
       return { id: tid }
+    }
+    if (api === 'sync') {
+      requireThat(host && thread && policy.history !== false && enabled(thread.engine) && !thread.archived)
+      const native = thread.codexSession || thread.openSession || thread.dshSession
+      const key = thread.sourceKey || (native?.storage === 'native' && keyOf(thread.engine, native.id))
+      requireThat(key, '当前会话未关联可同步的记录', 422)
+      const project = state.projects.find((p) => p.id === thread.projectId)
+      requireThat(!project?.retired, '工作树已清理', 409)
+      const home = thread.codexSession
+        ? (
+            await chooseConfig(thread.engine, {
+              configId: thread.configId,
+              model: thread.pairs.at(-1)?.model,
+            })
+          ).home
+        : undefined
+      requireThat(
+        state.threads.includes(thread) &&
+          !jobs.has(thread.id) &&
+          !thread.queue?.length &&
+          (!thread.projectId || project),
+        '请等待会话空闲',
+        409
+      )
+      const history = readHistory(thread.engine, project?.dir, key, home).pairs
+      requireThat(history, '原生记录尚未落盘或不在当前目录', 404)
+      const anchor = [...thread.pairs]
+        .reverse()
+        .find((p) => p.status === 'done' && p.context !== false && p.a.trim())
+      requireThat(anchor, '缺少完整的同步起点', 409)
+      const index =
+        history.length -
+        1 -
+        [...history]
+          .reverse()
+          .findIndex((p) => p.a.trim() === anchor.a.trim() && p.q.includes(anchor.q.trim()))
+      requireThat(index >= 0 && index < history.length, '无法核对最近一轮，请在本机会话中单独导入', 409)
+      const more = history
+        .slice(index + 1)
+        .filter((p) => p.a.trim())
+        .map((p) => ({ ...p, imported: true }))
+      if (more.length) {
+        thread.pairs.push(...more)
+        thread.at = Date.now()
+        thread.nativeSync = thread.at
+        thread.revision = (thread.revision || 0) + 1
+        commit()
+      }
+      return { added: more.length }
     }
     if (api === 'history') {
       requireThat(host && isEngine(b.engine))
@@ -1019,6 +1322,53 @@ async function start({
         422
       )
       const tid = id()
+      let branch: Thread['codexSession']
+      if (b.native === true) {
+        const prior = thread.codexSession,
+          p = thread.pairs[index]
+        requireThat(
+          enabled('Codex') &&
+            policy.history !== false &&
+            prior &&
+            thread.engine === 'Codex' &&
+            !b.side &&
+            p.context !== false &&
+            (p.nativeTurn || (index === thread.pairs.length - 1 && !p.inherited)) &&
+            !jobs.has(thread.id) &&
+            !thread.queue?.length,
+          '该轮暂不支持原生分支',
+          409
+        )
+        const project = state.projects.find((x) => x.id === thread.projectId)
+        const config = await chooseConfig('Codex', { configId: thread.configId, model: p.model })
+        requireThat(
+          state.threads.includes(thread) &&
+            thread.pairs[index] === p &&
+            (!thread.projectId || project) &&
+            !jobs.has(thread.id) &&
+            !thread.queue?.length
+        )
+        if (project) checkedFolder(project.dir)
+        try {
+          await invoke(thread.id, 'Codex', '', 'default', null, {
+            config,
+            project,
+            write: false,
+            session: {
+              existing: prior,
+              fork: { lastTurnId: p.nativeTurn },
+              store: dir,
+              title: ('分支 · ' + thread.title).slice(0, 70),
+              bind(v) {
+                branch = v
+              },
+            },
+          })
+        } catch (e) {
+          invalid(errorMessage(e), 422)
+        }
+        requireThat(branch && !closing && state.threads.includes(thread), '无法创建原生分支', 409)
+      }
       const copies = thread.pairs
         .slice(0, index + 1)
         .filter((p) => (p.status === 'done' && p.context !== false) || p === thread.pairs[index])
@@ -1027,6 +1377,7 @@ async function start({
         id: tid,
         parentId: thread.id,
         at: Date.now(),
+        codexSession: branch,
         side: b.side === true,
         privateLocal: true,
         title: ((b.side ? '旁聊 · ' : '分支 · ') + thread.title).slice(0, 70),
@@ -1051,6 +1402,7 @@ async function start({
             last &&
             last.status === 'busy' &&
             !active.decide &&
+            !active.respondInput &&
             (b.previousAt === undefined || last.at === b.previousAt),
           '当前轮次无法引导，请使用排队',
           409
@@ -1139,7 +1491,7 @@ async function start({
           const project = state.projects.find((p) => p.id === thread.projectId)
           requireThat(project && b.confirmWrite === project.id)
           editGrants.set(thread, { projectId: project.id, dir: project.dir })
-          state.seq++
+          structural = ++state.seq
           return {}
         }
         requireThat(thread.paused, '正在启动下一条消息', 409)
@@ -1162,6 +1514,7 @@ async function start({
           const inlineEdit = !item.edit && b.action === 'edit' && b.editId === undefined
           requireThat(inlineEdit || (item.edit && item.edit.id === b.editId), '编辑已结束', 409)
           if (b.action === 'edit') {
+            if (once.get(thread) === item) once.delete(thread)
             const updated = clean(b.text, 4000)
             if (item.edit) item.attachments = selectedFiles(item.edit.attachments, b.fileIds ?? [])
             item.text = updated
@@ -1183,6 +1536,7 @@ async function start({
           thread &&
           !thread.archived &&
           thread.projectId &&
+          !thread.reviewOf &&
           policy.writes !== false &&
           enabled(thread.engine) &&
           installed[thread.engine] &&
@@ -1200,13 +1554,14 @@ async function start({
       )
       // This changes future permissions only. Never send a draft or start a paused queue.
       editGrants.set(thread, { projectId: project.id, dir: project.dir })
-      state.seq++
+      structural = ++state.seq
       return {}
     }
     if (api === 'revoke-edit') {
       requireThat(host && thread?.projectId)
       editGrants.delete(thread)
-      state.seq++
+      once.delete(thread)
+      structural = ++state.seq
       return {}
     }
     if (api === 'approve-tool') {
@@ -1253,7 +1608,7 @@ async function start({
       }
       const git = account ? undefined : await isGitRoot(root)
       const list = account ? state.accounts : state.projects
-      const match = list.find((x) => !path.relative(x.dir, root))
+      const match = list.find((x) => !x.retired && !path.relative(x.dir, root))
       if (match) {
         if (!account && (match.git !== git || state.lastProjectId !== match.id)) {
           match.git = git
@@ -1296,7 +1651,11 @@ async function start({
           typeof b.revision === 'string' &&
           typeof b.text === 'string'
       )
-      requireThat(!writers.has(project.id), 'Agent 正在修改项目，请等待完成', 409)
+      requireThat(
+        !reserved.has(project.id) && !project.retired && !writers.has(project.id),
+        'Agent 正在修改项目，请等待完成',
+        409
+      )
       try {
         saveText(project.dir, b.relative, b.revision, b.text)
         return await projectContent(project.dir, b.relative)
@@ -1318,7 +1677,52 @@ async function start({
       )
       requireThat(project)
       try {
+        if (reserved.has(project.id) || project.retired) throw Error('工作树已清理或正在维护')
+        if (api === 'git' && (b.action === 'merge-tree' || b.action === 'clean-tree')) {
+          const parent = state.projects.find((p) => p.id === project.tree?.parent)
+          if (!parent || parent.retired || b.confirm !== project.id || !project.tree)
+            throw Error('请确认工作树')
+          const remove = b.action === 'clean-tree',
+            ids = [project.id, parent.id]
+          if (
+            ids.some((k) => reserved.has(k) || writers.has(k) || terminal.active(k)) ||
+            state.threads.some(
+              (t) => t.projectId && ids.includes(t.projectId) && (jobs.has(t.id) || !!t.queue?.length)
+            )
+          )
+            throw Error('请先结束相关任务、队列与终端')
+          if (
+            remove &&
+            (state.projects.some((p) => !p.retired && p.tree?.parent === project.id) ||
+              [
+                draftKey(undefined, project.id),
+                ...state.threads.filter((t) => t.projectId === project.id).map((t) => draftKey(t.id)),
+              ].some((k) => state.drafts?.[k] || state.draftFiles?.[k]?.length))
+          )
+            throw Error('请先处理子工作树和未发送的草稿')
+          ids.forEach((k) => reserved.add(k))
+          try {
+            await finishTree(project, parent, remove)
+            if (remove) {
+              project.retired = true
+              for (const t of state.threads.filter((t) => t.projectId === project.id)) {
+                t.archived = true
+                editGrants.delete(t)
+                disconnectTask(t.id)
+              }
+              state.lastProjectId = parent.id
+              commit()
+              return { id: parent.id }
+            }
+            return { text: '已合并到 ' + project.tree.base }
+          } finally {
+            ids.forEach((k) => reserved.delete(k))
+            setImmediate(drainWaiting)
+          }
+        }
         if (api === 'review') {
+          if (thread && b.scope === 'session' && !b.decision && !b.restore)
+            return sessionReview(dir, project, thread.pairs)
           const turn = thread?.pairs[Number(b.index)]
           if (!turn?.review) throw Error('本轮无快照')
           if (b.decision !== undefined) {
@@ -1337,6 +1741,7 @@ async function start({
               hunk: d.hunk,
               action: d.action,
             })
+            thread!.revision = (thread!.revision || 0) + 1
             commit()
             return next
           }
@@ -1349,13 +1754,18 @@ async function start({
             )
               throw Error('请确认文件且等待项目停止写入')
             const set = review(dir, project, turn, b.restore)
+            thread!.revision = (thread!.revision || 0) + 1
             commit()
             return set
           }
           return review(dir, project, turn)
         }
         const view = api === 'git' ? b.action === 'status' : b.action === 'read'
-        if (!view && (b.confirm !== project.id || (writers.has(project.id) && b.action !== 'stop')))
+        if (
+          !view &&
+          (b.confirm !== project.id ||
+            (writers.has(project.id) && b.action !== 'stop' && b.action !== 'worktree'))
+        )
           throw Error('请等待编辑结束并确认操作')
         if (api === 'terminal')
           return terminal.run(project, b.action === 'send' ? clean(b.command, 6000) : '', b.action)
@@ -1368,10 +1778,13 @@ async function start({
           const item = {
             id: id(),
             dir: projectRoot(result.tree),
+            tree: { parent: project.id, branch: result.branch, base: result.base },
             name: path.basename(result.tree),
             git: true,
           }
           state.projects.push(item)
+          const rule = state.presets?.find((x) => x.projectId === project.id)
+          if (rule) (state.presets ??= []).push({ ...rule, projectId: item.id })
           state.lastProjectId = item.id
           commit()
           return { id: item.id }
@@ -1489,6 +1902,12 @@ async function start({
     }
     if (api === 'update-thread') {
       requireThat(host && thread)
+      if (b.archived === false && thread.projectId)
+        requireThat(
+          !state.projects.find((p) => p.id === thread.projectId)?.retired,
+          '原工作树已清理，请转为新会话',
+          409
+        )
       if (b.archived === true) requireThat(!jobs.has(thread.id), '请等待本轮结束后归档', 409)
       if (b.dshPowerShell !== undefined) {
         requireThat(thread.projectId && thread.engine === 'DSH' && typeof b.dshPowerShell === 'boolean')
@@ -1499,6 +1918,10 @@ async function start({
       if (typeof b.pinned === 'boolean') thread.pinned = b.pinned
       if (typeof b.archived === 'boolean') thread.archived = b.archived
       if (b.archived === true) {
+        if (thread.queue?.[0]?.waiting) {
+          thread.paused = 'restart'
+          once.delete(thread)
+        }
         editGrants.delete(thread)
         disconnectTask(thread.id)
       }
@@ -1759,6 +2182,20 @@ async function start({
           invalid('文件夹不可用，请重新选择', 422)
         }
       }
+      const projectPreset = project && state.presets?.find((v) => v.projectId === project.id)
+      const matchesPreset = (v: NonNullable<Workspace['presets']>[number]) =>
+        v.engine === b.engine && v.configId === config.id
+      requireThat(
+        !projectPreset?.locked ||
+          (matchesPreset(projectPreset) &&
+            (projectPreset.model || projectPreset.base || '') === (config.model || config.base || '')),
+        '此项目已锁定引擎、账号和模型，请先在设置中调整。'
+      )
+      const preset =
+        projectPreset && matchesPreset(projectPreset)
+          ? projectPreset
+          : state.presets?.find((v) => !v.projectId && matchesPreset(v))
+      config.disabled = preset?.disabled
       // Older clients sent image data URLs directly. Keep that wire format separate from saved files.
       const images = b.images ?? []
       requireThat(
@@ -1774,13 +2211,26 @@ async function start({
         422
       )
       const write = b.write === true && b.plan !== true
-      if (write && project && writers.has(project.id))
-        invalid('已有会话编辑此目录，请新建工作树或等待完成', 409)
+      if (project) requireThat(!reserved.has(project.id) && !project.retired, '工作树正在维护或已清理', 409)
+      requireThat(!write || !thread?.reviewOf, '审阅会话只允许读取')
+      const defer = write && project && writers.has(project.id)
+      if (defer && b.defer !== true) invalid('已有会话编辑此目录，请新建工作树或等待完成', 409)
+      if (defer)
+        requireThat(
+          !b.retry && !b.queued && !thread?.queue?.length && !images.length,
+          '请等待当前队列结束',
+          409
+        )
+      requireThat(!thread?.queue?.[0]?.waiting || b.queued, '请先处理已排队的项目任务', 409)
       const confirmed = !!project && b.confirmWrite === project.id
       if (b.rememberWrite === true) requireThat(write && confirmed, '请先确认此项目的编辑权限')
       if (write) {
         requireThat(
-          project && (confirmed || (b.confirmWrite === undefined && thread && canEdit(thread))),
+          project &&
+            (confirmed ||
+              (b.confirmWrite === undefined &&
+                thread &&
+                (canEdit(thread) || (!!b.queued && once.get(thread)?.id === b.queued)))),
           '此会话未获编辑权限，请重新确认',
           403
         )
@@ -1804,7 +2254,7 @@ async function start({
         configId: config.id,
         pairs: [],
       }
-      requireThat(!jobs.has(t.id) && !steering.has(t) && jobs.size < 3, '已有任务运行中', 409)
+      requireThat(!jobs.has(t.id) && !steering.has(t) && (defer || jobs.size < 3), '已有任务运行中', 409)
       const key = draftKey(thread?.id, project?.id)
       const pending = b.queued ? t.queue?.[0] : undefined
       requireThat(
@@ -1823,6 +2273,35 @@ async function start({
       const content = files.message(attachments)
       const inputs = images.length ? images : content.images
       const context = b.context !== false && !(retry && last?.context === false)
+      if (defer && project) {
+        if (!thread) state.threads.unshift(t)
+        const item = {
+          id: id(),
+          at: Date.now(),
+          text: question,
+          write: true,
+          plan: false,
+          context,
+          attachments,
+          waiting: { model: config.model, serviceTier: config.serviceTier, effort },
+        }
+        t.queue = [item]
+        t.at = item.at
+        if (!t.pairs.length)
+          t.preset = {
+            configId: config.id,
+            model: config.model,
+            serviceTier: config.serviceTier,
+            base: config.base,
+            label: config.label,
+          }
+        if (b.rememberWrite === true) editGrants.set(t, { projectId: project.id, dir: project.dir })
+        else if (confirmed) once.set(t, item)
+        if (attachments && state.draftFiles) delete state.draftFiles[key]
+        delete t.paused
+        commit()
+        return { id: t.id }
+      }
       // Only an owner-initiated, contextual Codex turn may bind a native thread.
       // Never accept IDs, storage locations or resume instructions from the client.
       const session: RunOptions['session'] =
@@ -1830,6 +2309,8 @@ async function start({
           ? {
               store: dir,
               existing: t.codexSession,
+              plan: b.plan === true,
+              resetPlan: !!last?.plan && b.plan !== true,
               title: question.slice(0, 70),
               bind: (value) => {
                 if (closing || !state.threads.includes(t)) throw Error('会话已关闭')
@@ -1905,6 +2386,11 @@ async function start({
           ? (previous ? previous + '\n用户：' : '') + requestText
           : '请用中文回答。' + instruction + toolGuide + '\n' + previous + '\n用户：' + requestText) +
         content.text
+      if (t.engine === 'Codex' && project && /^\$[\w-]+(?:\s|$)/.test(question)) {
+        const name = question.slice(1).split(/\s/)[0]
+        const skill = discover(t.engine, config, project.dir).skills.find((s) => s.name === name)
+        if (skill && !preset?.hidden.includes(name)) config.skills = [{ name, path: skill.path }]
+      }
       const pair: Turn = {
         q: question,
         memoryCount: notes?.length || undefined,
@@ -1938,6 +2424,7 @@ async function start({
           '队列已变化',
           409
         )
+        once.delete(t)
         t.queue!.shift()
         delete t.paused
       }
@@ -1950,6 +2437,8 @@ async function start({
         discardReview(dir, last)
         t.pairs.pop()
       }
+      t.seenAt = 0
+      delete t.interrupted
       t.pairs.push(pair)
       t.at = Date.now()
       if (write && project && b.rememberWrite === true) {
@@ -2134,10 +2623,12 @@ async function start({
         ].includes(body.action)
       )
         event += '-' + body.action
+      if (api === 'git' && (body.action === 'merge-tree' || body.action === 'clean-tree'))
+        event = 'git-' + body.action
       if (api === 'approve-tool' || (api === 'remote-action' && body.action === 'decide'))
         event += body.allow === true ? '-allow' : '-deny'
       if (api === 'respond' && body.hold === true) event = 'manual'
-      if (api === 'live-review') event = ''
+      if (['live-review', 'watch', 'turns'].includes(api)) event = ''
       if (api === 'review' && body.restore) event = 'restore'
       if (api === 'private' && body.write === true && body.plan !== true) event = 'private-write'
       if ((api === 'private' || (api === 'queue' && body.action === 'resume')) && body.rememberWrite === true)
@@ -2188,6 +2679,15 @@ async function start({
       if (req.headers['x-preview'] === 'support' && user.role === 'host') user = preview
       actor = user
       if (user.role === 'host' && remote && req.headers.origin === remote) invalid('仅本机可用', 403)
+      if (api === 'watch' && user.role === 'host' && body.wait === true && body.epoch === epoch) {
+        // Long poll is owner-only. A drained connection never holds a device credential.
+        const until = Date.now() + 12000
+        while (!closing && !res.destroyed && body.seq === state.seq && Date.now() < until) {
+          await new Promise<void>((resolve) => setTimeout(resolve, 85))
+          tickSchedule()
+        }
+        if (closing || res.destroyed) return
+      }
       const result = await route(api, body, user)
       if (!subject && result && typeof result === 'object' && 'id' in result) subject = result.id
       respond(result)

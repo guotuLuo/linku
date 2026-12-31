@@ -130,6 +130,37 @@ function display(list: Delta[], t?: Turn): ChangeSet {
     }),
   }
 }
+export function sessionReview(dir: string, p: Project, turns: Turn[]): ChangeSet {
+  const latest = new Map<string, Delta>()
+  let partial = false,
+    bytes = 0
+  for (const t of turns) {
+    if (!t.review) continue
+    partial ||= !!t.review.partial
+    const file = location(dir, t.review.id)
+    bytes += fs.statSync(file).size
+    if (bytes > 24_000_000) {
+      partial = true
+      break
+    }
+    const data = JSON.parse(fs.readFileSync(file, 'utf8')) as { project: string; list: Delta[] }
+    if (data.project !== p.id) throw Error('项目不匹配')
+    for (const d of data.list) {
+      const old = latest.get(d.name)
+      if (!old && latest.size >= 150) {
+        partial = true
+        continue
+      }
+      if (old && old.after !== d.before) partial = true
+      latest.set(d.name, {
+        name: d.name,
+        before: old ? old.before : d.before,
+        after: t.review.restored?.includes(d.name) ? d.before : resolved(d, t.decisions || []),
+      })
+    }
+  }
+  return { ...display([...latest.values()].filter((x) => x.before !== x.after)), branch: '会话变更', partial }
+}
 export function liveReview(p: Project, start: Image) {
   const diff = delta(p, start)
   return { ...display(diff.list), partial: diff.partial }
@@ -217,11 +248,13 @@ export async function gitAction(p: Project, action: unknown, value: string) {
   const cwd = checkedFolder(p.dir)
   if (!(await isGitRoot(cwd))) throw Error('需要 Git 仓库根目录')
   if (action === 'worktree') {
+    const base = (await git(cwd, ['branch', '--show-current'])).trim()
+    if (!base) throw Error('请先切换到本地分支')
     const branch = 'bullbear/' + crypto.randomUUID().slice(0, 10)
     const target = path.join(path.dirname(cwd), path.basename(cwd) + '-' + branch.split('/')[1])
     if (fs.existsSync(target)) throw Error('工作树目录已存在')
     await git(cwd, ['worktree', 'add', '-b', branch, '--', target, 'HEAD'])
-    return { tree: target }
+    return { tree: target, branch, base }
   }
   if (action === 'switch' || action === 'branch') {
     if (
@@ -258,6 +291,51 @@ export async function gitAction(p: Project, action: unknown, value: string) {
   return { text: redact(await git(cwd, ['status', '-sb'])).slice(0, 12000), branches, current }
 }
 
+// Only trees created here, at their original sibling path. Never force, squash or discard a branch.
+export async function finishTree(p: Project, parent: Project, remove: boolean) {
+  const ref = p.tree
+  if (!ref || ref.parent !== parent.id || !/^bullbear\/[0-9a-f-]{10}$/.test(ref.branch))
+    throw Error('工作树来源不匹配')
+  const cwd = checkedFolder(parent.dir),
+    tree = checkedFolder(p.dir)
+  if (
+    path.relative(cwd + '-' + ref.branch.split('/')[1], tree) ||
+    !(await isGitRoot(cwd)) ||
+    !(await isGitRoot(tree))
+  )
+    throw Error('工作树目录已变化')
+  const check = async (dir: string, branch: string) => {
+    if ((await git(dir, ['branch', '--show-current'])).trim() !== branch)
+      throw Error('请先切回原始分支 ' + branch)
+    if (
+      (
+        await git(dir, [
+          'status',
+          '--porcelain',
+          '--untracked-files=all',
+          ...(remove && dir === tree ? ['--ignored'] : []),
+        ])
+      ).trim()
+    )
+      throw Error('存在未提交、未跟踪或待保留文件，请先检查目录')
+    return (await git(dir, ['rev-parse', 'HEAD'])).trim()
+  }
+  await check(cwd, ref.base)
+  const head = await check(tree, ref.branch)
+  const common = async (dir: string) =>
+    fs.realpathSync.native(path.resolve(dir, (await git(dir, ['rev-parse', '--git-common-dir'])).trim()))
+  if (path.relative(await common(cwd), await common(tree))) throw Error('工作树不属于原仓库')
+  if (!remove) {
+    await git(cwd, ['merge', '--ff-only', head]).catch(() => {
+      throw Error('无法快进合并，请在本机 Git 审阅分叉')
+    })
+    return
+  }
+  await git(cwd, ['merge-base', '--is-ancestor', head, 'HEAD']).catch(() => {
+    throw Error('仍有未合并提交')
+  })
+  await git(cwd, ['worktree', 'remove', '--', tree])
+}
 export function terminals() {
   const live = new Map<string, { proc: ChildProcessWithoutNullStreams; output: string }>()
   const stop = (key: string) => {
@@ -269,6 +347,9 @@ export function terminals() {
     }
   }
   return {
+    active(key: string) {
+      return live.has(key)
+    },
     close() {
       for (const key of live.keys()) stop(key)
     },

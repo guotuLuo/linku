@@ -53,12 +53,19 @@ export interface User {
   device?: string
 }
 export interface RemoteRights {
+  answer?: boolean
   ids: string[]
   reply: boolean
   approve: boolean
   stop: boolean
 }
 export interface RemoteTask {
+  input?: InputRequest
+  steps?: PlanStep[]
+  queue?: number
+  paused?: Thread['paused']
+  changes?: number
+  failed?: number
   id: string
   title: string
   engine: Engine
@@ -86,7 +93,24 @@ export interface Invite {
 }
 export type Memory = { text: string; engine: Engine; configId: string; enabled: boolean }
 export type Snippet = { name: string; text: string }
+export interface Preset extends ModelChoice {
+  engine: Engine
+  projectId?: string
+  effort?: Effort
+  locked?: boolean
+  hidden: string[]
+  disabled: string[]
+}
+export interface Capabilities {
+  skills: { name: string; source: string }[]
+  servers: { name: string; enabled: boolean; status?: string; tools?: number }[]
+  binary: string
+  login: string
+  note?: string
+}
 export interface Project {
+  tree?: { parent: string; branch: string; base: string }
+  retired?: boolean
   memories?: Memory[]
   id: string
   name: string
@@ -244,6 +268,7 @@ export type Upload = Pick<Attachment, 'name' | 'type'> & { data: string }
 export const draftKey = (id?: string, project?: string) =>
   id ? 'thread:' + id : 'project:' + (project || 'free')
 export type Pending = {
+  waiting?: { model: string; serviceTier?: ServiceTier; effort?: Effort }
   id: string
   text: string
   attachments?: Attachment[]
@@ -254,7 +279,19 @@ export type Pending = {
   at: number
 }
 export type NativeHistory = { key: string; title: string; at: number; count: number; folder: string }
+export type PlanStep = { step: string; status: 'pending' | 'inProgress' | 'completed' }
+export type PromptQuestion = {
+  id: string
+  header: string
+  question: string
+  isOther?: boolean
+  options?: { label: string; description: string }[]
+}
+export type InputRequest = { requestId: string; questions: PromptQuestion[] }
 export interface Activity {
+  input?: InputRequest
+  steps?: PlanStep[]
+  nativeTurn?: string
   canSteer?: boolean
   loop?: string
   at: number
@@ -272,6 +309,9 @@ export interface Activity {
 }
 export type Decision = 'accept' | 'reject'
 export interface Turn {
+  nativeTurn?: string
+  steps?: PlanStep[]
+  imported?: boolean
   decisions?: { file: string; hunk: number; action: Decision }[]
   window?: { context: number; occupied: number }
   memoryCount?: number
@@ -313,6 +353,13 @@ export interface CodexSession extends NativeSession {
   projectTools?: boolean
 }
 export interface Thread {
+  /** Only sent in the lightweight sidebar index. */
+  count?: number
+  revision?: number
+  seenAt?: number
+  interrupted?: boolean
+  reviewOf?: { thread: string; at: number }
+  nativeSync?: number
   id: string
   title: string
   at: number
@@ -358,7 +405,13 @@ export interface AuditRow {
   status: number
   target?: string
 }
+export type Feed = Pick<Snapshot, 'seq' | 'running' | 'activity'> & {
+  epoch: string
+  base?: Snapshot
+  tails?: { id: string; turn: Turn }[]
+}
 export interface Snapshot {
+  presets?: Preset[]
   snippets?: Snippet[]
   preferences?: Preferences
   remote?: {
@@ -405,7 +458,14 @@ export interface Api {
       bridge: { enabled: boolean; internal: boolean; last?: number; error?: string; waiting: number }
     }
   >
+  answer: Endpoint<ById & { requestId: string; answers: string[]; at: number }>
+  acknowledge: Endpoint<ById & { at: number }>
+  sync: Endpoint<ById, { added: number }>
+  capabilities: Endpoint<Selection & { projectId?: string; probe?: boolean }, Capabilities>
+  preset: Endpoint<Preset & { remove?: boolean }>
   state: Endpoint<Empty, Snapshot>
+  watch: Endpoint<{ seq?: number; epoch?: string; wait?: boolean }, Feed>
+  turns: Endpoint<{ ids?: string[] }, { threads: Thread[] }>
   claim: Endpoint<{ code: string }, { token: string }>
   pair: Endpoint<{ name: string; role: DeviceRole }, Invite>
   'cancel-pair': Endpoint<Empty>
@@ -435,7 +495,10 @@ export interface Api {
   respond: Endpoint<ById & { revision: number; hold?: boolean; reply?: string }>
   catalog: Endpoint<{ engine: Engine; refresh?: boolean }, { rows: ModelRow[] }>
   diagnose: Endpoint<Empty, { name: Engine; version: string; profiles: number; models: number }[]>
-  handoff: Endpoint<ById & Selection & { text: string; projectId?: string; confirm: boolean }, ById>
+  handoff: Endpoint<
+    ById & Selection & { reviewAt?: number; text: string; projectId?: string; confirm: boolean },
+    ById
+  >
   snippets: Endpoint<{ items: Snippet[] }>
   memories: Endpoint<{ projectId: string; items: Memory[] }>
   compact: Endpoint<ById & { sessionId: string }>
@@ -454,6 +517,7 @@ export interface Api {
   review: Endpoint<
     ById & {
       index: number
+      scope?: 'session'
       restore?: string[]
       confirm?: string
       decision?: { file: string; hunk: number; action: Decision }
@@ -463,7 +527,17 @@ export interface Api {
   git: Endpoint<
     {
       projectId: string
-      action: 'status' | 'stage' | 'commit' | 'push' | 'worktree' | 'switch' | 'branch' | 'unstage'
+      action:
+        | 'status'
+        | 'stage'
+        | 'commit'
+        | 'push'
+        | 'worktree'
+        | 'merge-tree'
+        | 'clean-tree'
+        | 'switch'
+        | 'branch'
+        | 'unstage'
       value?: string
       confirm?: string
     },
@@ -494,7 +568,7 @@ export interface Api {
       plan?: boolean
     }
   >
-  fork: Endpoint<ById & { index: number; side?: boolean }, ById>
+  fork: Endpoint<ById & { index: number; side?: boolean; native?: boolean }, ById>
   history: Endpoint<
     { engine: Engine; projectId?: string; key?: string },
     { rows: NativeHistory[]; id?: string }
@@ -509,6 +583,7 @@ export interface Api {
       confirmWrite?: string
       rememberWrite?: boolean
       question?: string
+      defer?: boolean
       retry?: boolean
       previousAt?: number
       queued?: string
