@@ -15,7 +15,7 @@
   <a href="https://github.com/guotuLuo/linku/releases"><img alt="Total release downloads" src="https://img.shields.io/github/downloads/guotuLuo/linku/total?style=flat-square&amp;label=downloads&amp;labelColor=27272a&amp;color=52525b"></a>
   <a href="https://github.com/guotuLuo/linku/commits/develop/"><img alt="Total commits" src="https://img.shields.io/github/commit-activity/t/guotuLuo/linku?style=flat-square&amp;label=commits&amp;labelColor=27272a&amp;color=52525b"></a>
   <a href="LICENSE"><img alt="License" src="https://img.shields.io/github/license/guotuLuo/linku?style=flat-square&amp;label=license&amp;labelColor=27272a&amp;color=52525b"></a>
-  <a href="https://github.com/guotuLuo/linku/stargazers"><img alt="GitHub stars" src="https://img.shields.io/github/stars/guotuLuo/linku?style=flat-square&amp;label=stars&amp;labelColor=27272a&amp;color=e5a00d"></a>
+  <a href="https://github.com/guotuLuo/linku#start-of-content"><img alt="GitHub stars" src="https://img.shields.io/github/stars/guotuLuo/linku?style=flat-square&amp;label=stars&amp;labelColor=27272a&amp;color=e5a00d"></a>
 </p>
 
 <p align="center">
