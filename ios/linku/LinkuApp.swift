@@ -30,6 +30,7 @@ struct LinkuApp: App {
                         .accessibilityHidden(true)
                 }
             }
+            .tint(Color.accentColor)
             .environmentObject(store)
             .alert("linku", isPresented: Binding(get: { store.problem != nil }, set: {
                 if !$0 { store.problem = nil }
@@ -87,18 +88,63 @@ struct CallToAction: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label.font(.headline).frame(maxWidth: .infinity, minHeight: 52)
             .background(Color.accentColor, in: .rect(cornerRadius: 16)).foregroundStyle(.white)
-            .opacity(!enabled ? 0.4 : configuration.isPressed ? 0.75 : 1)
+            .opacity(!enabled ? 0.4 : configuration.isPressed ? 0.78 : 1)
+            .contentShape(.rect(cornerRadius: 16))
     }
 }
 
 struct EngineMark: View {
     let engine: String
+    private var color: Color {
+        switch engine {
+        case "Codex": .blue
+        case "DSH": .indigo
+        default: .primary
+        }
+    }
     var body: some View {
-        Image(systemName: engine == "Codex" ? "cloud" : engine == "DSH" ? "water.waves" : "terminal")
-            .font(.body.weight(.medium))
-            .foregroundStyle(engine == "DSH" ? Color.indigo : Color.accentColor)
-            .frame(width: 34, height: 34)
-            .background(Color(uiColor: .tertiarySystemFill), in: .rect(cornerRadius: 11))
-            .accessibilityHidden(true)
+        ZStack {
+            RoundedRectangle(cornerRadius: 11, style: .continuous).fill(color.opacity(0.09))
+            if engine == "Codex" {
+                Image(systemName: "cloud").font(.system(size: 19, weight: .semibold))
+                Image(systemName: "chevron.right").font(.system(size: 7, weight: .bold)).offset(x: -2, y: 0.5)
+                Rectangle().frame(width: 4, height: 1.5).offset(x: 3, y: 3)
+            } else if engine == "OpenCode" {
+                Rectangle().stroke(lineWidth: 3).frame(width: 12, height: 14)
+                Rectangle().opacity(0.35).frame(width: 9, height: 6).offset(y: 2.5)
+            } else {
+                Path { p in
+                    p.move(to: CGPoint(x: 2, y: 7))
+                    p.addCurve(to: CGPoint(x: 11.8, y: 6.5), control1: CGPoint(x: 4.6, y: 3.7), control2: CGPoint(x: 8, y: 3.4))
+                    p.addLine(to: CGPoint(x: 15.8, y: 10.1))
+                    p.addCurve(to: CGPoint(x: 19.6, y: 8.5), control1: CGPoint(x: 17.4, y: 7.9), control2: CGPoint(x: 18.2, y: 8))
+                    p.addQuadCurve(to: CGPoint(x: 23.1, y: 5.9), control: CGPoint(x: 20, y: 6.3))
+                    p.addQuadCurve(to: CGPoint(x: 19.9, y: 10.9), control: CGPoint(x: 23, y: 10.2))
+                    p.addQuadCurve(to: CGPoint(x: 16.9, y: 17.2), control: CGPoint(x: 20.4, y: 15.1))
+                    p.addLine(to: CGPoint(x: 18.7, y: 19.8))
+                    p.addQuadCurve(to: CGPoint(x: 12.9, y: 18.3), control: CGPoint(x: 15.3, y: 20))
+                    p.addCurve(to: CGPoint(x: 1, y: 10.3), control1: CGPoint(x: 6.5, y: 19.8), control2: CGPoint(x: 1, y: 15.3))
+                    p.closeSubpath()
+                    p.move(to: CGPoint(x: 3.3, y: 8.4))
+                    p.addQuadCurve(to: CGPoint(x: 8.1, y: 9.5), control: CGPoint(x: 5.7, y: 6.9))
+                    p.addLine(to: CGPoint(x: 12.7, y: 14.5))
+                    p.addQuadCurve(to: CGPoint(x: 3.3, y: 8.4), control: CGPoint(x: 6, y: 15.3))
+                    p.closeSubpath()
+                }.fill(style: FillStyle(eoFill: true)).frame(width: 24, height: 24)
+            }
+        }.foregroundStyle(color).frame(width: 34, height: 34).accessibilityHidden(true)
+    }
+}
+
+// Increase the tap area without changing the visual density of navigation bars.
+struct ToolButtonStyle: ButtonStyle {
+    var tinted = true
+    @Environment(\.isEnabled) private var enabled
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label.frame(minWidth: 44, minHeight: 44)
+            .background(Color.accentColor.opacity(configuration.isPressed ? 0.15 : (tinted ? 0.07 : 0)),
+                        in: .rect(cornerRadius: 14))
+            .foregroundStyle(Color.accentColor).contentShape(.rect)
+            .opacity(enabled ? 1 : 0.45)
     }
 }

@@ -44,6 +44,7 @@ struct ToolLauncher: View {
                         .accessibilityLabel("项目工具")
                 }
             }
+            .buttonStyle(ToolButtonStyle(tinted: session == nil && projectId == nil))
             .disabled(!store.online)
             .accessibilityIdentifier(turn == nil ? "project-tools" : "turn-diff")
             .sheet(isPresented: $presented) {
@@ -123,9 +124,8 @@ private struct ProjectTools: View {
                 ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() } }
             }
         }
-        .onChange(of: panels) { _, _ in dismiss() }
+        .onChange(of: store.overview?.rights) { _, _ in dismiss() }
         .onChange(of: projects.map(\.id)) { _, _ in dismiss() }
-        .onChange(of: store.overview?.rights.upload) { _, _ in dismiss() }
         .onChange(of: store.records.map(\.id)) { _, ids in
             if let session, !ids.contains(session.id) { dismiss() }
         }
@@ -181,11 +181,16 @@ private struct DiffView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 14) {
+            HStack(spacing: 6) {
                 ForEach(scopes, id: \.self) { value in
-                    Button(value.rawValue) { selected = value }
-                        .foregroundStyle(scope == value ? Color.accentColor : Color.secondary)
-                        .font(.subheadline.weight(scope == value ? .semibold : .regular)).frame(minHeight: 44)
+                    Button { selected = value } label: {
+                        Text(value.rawValue)
+                            .font(.subheadline.weight(scope == value ? .semibold : .regular))
+                            .foregroundStyle(scope == value ? Color.accentColor : Color.secondary)
+                            .padding(.horizontal, 10).frame(minHeight: 31)
+                            .background(Color.accentColor.opacity(scope == value ? 0.10 : 0), in: .rect(cornerRadius: 9))
+                            .frame(minHeight: 44).contentShape(.rect)
+                    }.accessibilityAddTraits(scope == value ? .isSelected : [])
                 }
                 Spacer()
                 Button { version += 1 } label: {
@@ -236,14 +241,7 @@ private struct DiffView: View {
                 Divider()
                 if let note = file.note { Text(note).font(.footnote).foregroundStyle(.secondary).padding(10) }
                 if !file.lines.isEmpty {
-                    ScrollView(.horizontal) {
-                        LazyVStack(alignment: .leading, spacing: 0) {
-                            ForEach(Array(file.lines.enumerated()), id: \.offset) { _, line in
-                                DiffLine(line: line)
-                            }
-                        }
-                        .frame(minWidth: 360, alignment: .leading)
-                    }
+                    DiffCode(lines: file.lines)
                 }
             }
         }.background(.background, in: .rect(cornerRadius: 14)).clipShape(.rect(cornerRadius: 14))
@@ -267,27 +265,47 @@ private struct DiffView: View {
 
 private struct Stats: View {
     let plus, minus: Int
+    @Environment(\.colorScheme) private var scheme
     var body: some View {
         HStack(spacing: 7) {
-            Text("+\(plus)").foregroundStyle(.green)
-            Text("−\(minus)").foregroundStyle(.red)
+            Text("+\(plus)").foregroundStyle(scheme == .dark ? Color.mint : Color(red: 0.02, green: 0.45, blue: 0.25))
+            Text("−\(minus)").foregroundStyle(scheme == .dark ? Color(red: 1, green: 0.53, blue: 0.53) : Color(red: 0.75, green: 0.13, blue: 0.2))
         }.font(.caption.monospacedDigit().weight(.semibold))
     }
 }
 
-private struct DiffLine: View {
-    let line: String
-    private var color: Color {
+private struct DiffCode: View {
+    let lines: [String]
+    @State private var width: CGFloat = 0
+
+    var body: some View {
+        ScrollView(.horizontal) {
+            LazyVStack(alignment: .leading, spacing: 0) {
+                ForEach(PatchRow.numbered(lines)) { row in
+                    HStack(spacing: 8) {
+                        if !row.header {
+                            Text(row.number.map { String($0) } ?? "")
+                                .foregroundStyle(.secondary).frame(minWidth: 26, alignment: .trailing)
+                        }
+                        Text(verbatim: row.line.isEmpty ? " " : row.line)
+                            .foregroundStyle(row.header ? Color.accentColor : Color.primary)
+                            .textSelection(.enabled).fixedSize()
+                    }
+                    .font(.system(.caption, design: .monospaced))
+                    .padding(.horizontal, 10).padding(.vertical, 4)
+                    .frame(minWidth: width, maxWidth: .infinity, alignment: .leading)
+                    .background { Rectangle().fill(row.tint.opacity(0.13)) }
+                }
+            }
+        }
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+    }
+}
+
+private extension PatchRow {
+    var tint: Color {
         if line.hasPrefix("+") { return .green }
         if line.hasPrefix("-") { return .red }
-        if line.hasPrefix("@@") { return .accentColor }
-        return .clear
-    }
-    var body: some View {
-        Text(verbatim: line.isEmpty ? " " : line).font(.system(.caption, design: .monospaced))
-            .textSelection(.enabled).fixedSize().padding(.horizontal, 10).padding(.vertical, 3)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .foregroundStyle(line.hasPrefix("@@") ? Color.accentColor : Color.primary)
-            .background(color.opacity(0.12))
+        return header ? .accentColor : .clear
     }
 }

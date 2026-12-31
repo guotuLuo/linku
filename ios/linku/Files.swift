@@ -30,6 +30,7 @@ struct FileBrowser: View {
     @State private var error: String?
     @State private var note: String?
     @State private var query = ""
+    @FocusState private var filtering: Bool
     @State private var preview: Folder.Entry?
     @State private var importing = false
     @State private var photo: PhotosPickerItem?
@@ -97,24 +98,41 @@ struct FileBrowser: View {
         HStack(spacing: 6) {
             if !path.isEmpty {
                 Button { path.removeLast() } label: {
-                    Image(systemName: "chevron.left").frame(width: 32, height: 44)
+                    Image(systemName: "chevron.left").frame(width: 44, height: 44)
                 }.accessibilityLabel("上级目录")
             }
             Text(path.isEmpty ? "项目文件" : path.joined(separator: " / "))
                 .font(.subheadline.weight(.medium)).lineLimit(1).truncationMode(.head)
             Spacer()
             Button { version += 1 } label: {
-                Image(systemName: "arrow.clockwise").frame(width: 36, height: 44)
+                Image(systemName: "arrow.clockwise").frame(width: 44, height: 44)
             }.accessibilityLabel("刷新文件")
             if writable {
                 Menu {
                     Button { importing = true } label: { Label("从文件选择", systemImage: "folder") }
                     Button { pickingPhoto = true } label: { Label("从照片选择", systemImage: "photo") }
                 } label: {
-                    Image(systemName: "square.and.arrow.up").frame(width: 36, height: 44)
+                    Image(systemName: "square.and.arrow.up").frame(width: 44, height: 44)
                 }.accessibilityLabel("上传文件")
             }
         }.padding(.horizontal, 16).disabled(!store.canAct || work != nil)
+    }
+
+    private func fileIcon(_ entry: Folder.Entry) -> some View {
+        let ext = (entry.name as NSString).pathExtension.lowercased()
+        let icon: (String, Color)
+        if entry.folder { icon = ("folder.fill", .accentColor) }
+        else if UTType(filenameExtension: ext)?.conforms(to: .image) == true { icon = ("photo", .teal) }
+        else {
+            switch ext {
+            case "ts", "tsx", "js", "jsx", "css", "swift", "py", "go", "java", "rs", "cpp", "json", "html":
+                icon = ("chevron.left.forwardslash.chevron.right", .indigo)
+            case "zip", "gz", "tar": icon = ("doc.zipper", .orange)
+            case "pdf": icon = ("doc.richtext", .red)
+            default: icon = ("doc.text", .secondary)
+            }
+        }
+        return Image(systemName: icon.0).foregroundStyle(icon.1).frame(width: 22)
     }
 
     private func contents(_ value: Folder) -> some View {
@@ -123,19 +141,18 @@ struct FileBrowser: View {
             if value.entries.count > 10 {
                 HStack {
                     Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-                    TextField("筛选当前目录", text: $query).autocorrectionDisabled().textInputAutocapitalization(.never)
+                    TextField("筛选当前目录", text: $query).focused($filtering).autocorrectionDisabled().textInputAutocapitalization(.never)
                 }
             }
             Section {
                 ForEach(entries) { item in
                     Button {
+                        filtering = false
                         if item.folder { path.append(item.name) }
                         else { preview = item }
                     } label: {
                         HStack(spacing: 12) {
-                            Image(systemName: item.folder ? "folder.fill" : "doc.text")
-                                .foregroundStyle(item.folder ? Color.accentColor : Color.secondary)
-                                .frame(width: 22)
+                            fileIcon(item)
                             Text(item.name).font(.subheadline).lineLimit(2).truncationMode(.middle)
                             Spacer(minLength: 4)
                             Image(systemName: "chevron.right").font(.caption2).foregroundStyle(.tertiary)
@@ -147,6 +164,8 @@ struct FileBrowser: View {
                 if value.truncated { Text("仅显示前 400 项") }
             }
         }.contentMargins(.top, 4, for: .scrollContent).disabled(work != nil)
+         .scrollDismissesKeyboard(.immediately)
+         .background { Color.clear.contentShape(.rect).onTapGesture { filtering = false } }
     }
 
     private func reload() async {
@@ -324,7 +343,7 @@ private struct FilePreview: View {
             } catch { if !Task.isCancelled { self.error = error.localizedDescription } }
         }
         .onDisappear { work?.cancel() }
-        .fileExporter(isPresented: $saving, document: prepared, contentType: type, defaultFilename: name) { result in
+        .fileExporter(isPresented: $saving, document: prepared, contentType: .data, defaultFilename: name) { result in
             switch result {
             case .success: note = "已保存到「文件」"
             case .failure(let failure): note = failure.localizedDescription

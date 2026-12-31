@@ -130,8 +130,8 @@ private struct ModelChooser: View {
                     } label: {
                         HStack {
                             VStack(alignment: .leading, spacing: 4) {
-                                Text(item.name).font(.body).foregroundStyle(.primary)
-                                Text(item.label + (item.model.isEmpty ? " · 跟随配置" : ""))
+                                Text(item.model.isEmpty ? "跟随配置" : item.model).font(.body).foregroundStyle(.primary)
+                                Text(item.label + (item.model.isEmpty && !((item.base ?? "").isEmpty) ? " · " + item.name : ""))
                                     .font(.caption).foregroundStyle(.secondary)
                             }
                             Spacer()
@@ -143,7 +143,8 @@ private struct ModelChooser: View {
                 }
                 if visible.isEmpty { Text("没有匹配的模型").foregroundStyle(.secondary) }
             } header: { Text(session == nil ? "配置与模型" : "当前配置") }
-        }.searchable(text: $filter, placement: .navigationBarDrawer(displayMode: .always), prompt: "搜索模型或配置")
+        }.scrollDismissesKeyboard(.immediately)
+         .searchable(text: $filter, placement: .navigationBarDrawer(displayMode: .always), prompt: "搜索模型或配置")
     }
 
     private func choose(_ item: ModelMenu.Option) {

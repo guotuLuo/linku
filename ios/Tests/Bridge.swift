@@ -5,6 +5,9 @@ import Foundation
 @main
 struct Bridge {
     static func main() async throws {
+        let rows = PatchRow.numbered(["+untracked", "@@ -5,2 +7,3 @@", " one", "-two", "+three", "+four",
+                                     "\\ No newline", "@@ -19 +42 @@", " context", "@@ broken", "+none"])
+        precondition(rows.map(\.number) == [nil, nil, 7, 6, 8, 9, nil, nil, 42, nil, nil])
         guard let code = readLine() else { throw LinkError("Missing test invitation") }
         let invitation = try Device.invitation(code)
         precondition(invitation.origin.host == "127.0.0.1")

@@ -85,9 +85,10 @@ struct CopyText: View {
                 Image(systemName: copied ? "checkmark" : "doc.on.doc")
                 if showLabel { Text(copied ? "已复制" : "复制") }
             }
-            .font(.footnote).foregroundStyle(.secondary).frame(minWidth: 44, minHeight: 38)
+            .font(.footnote).foregroundStyle(copied ? Color.green : Color.secondary).frame(minWidth: 44, minHeight: 44)
             .contentShape(.rect)
         }
+        .buttonStyle(.plain).sensoryFeedback(.success, trigger: copied) { _, new in new }
         .accessibilityLabel(showLabel ? "复制回复" : "复制代码")
         .task(id: copied) {
             guard copied else { return }

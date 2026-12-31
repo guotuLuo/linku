@@ -100,6 +100,7 @@ struct Conversation: View {
                 } label: { Label("引擎", systemImage: "terminal") }
             } header: { Text("从哪里开始？").font(.title2.bold()).foregroundStyle(.primary).padding(.bottom, 10) }
         }.scrollContentBackground(.hidden).background(Backdrop())
+            .simultaneousGesture(TapGesture().onEnded { focus = false })
     }
 
     private func messages(_ session: Session, _ page: Page) -> some View {
@@ -126,6 +127,7 @@ struct Conversation: View {
                 .padding(.horizontal, 17).padding(.top, 16)
             }
             .scrollDismissesKeyboard(.interactively)
+            .simultaneousGesture(TapGesture().onEnded { focus = false })
             .onAppear { proxy.scrollTo("bottom", anchor: .bottom) }
             .onChange(of: page.turns.last?.a.utf8.count) { _, _ in
                 if bottom { proxy.scrollTo("bottom", anchor: .bottom) }
@@ -169,12 +171,15 @@ struct Conversation: View {
                 TextField("发消息给 \(chosenEngine)", text: $text, axis: .vertical)
                     .accessibilityIdentifier("composer").focused($focus).lineLimit(1...6)
                     .padding(.horizontal, 8).padding(.top, 6).disabled(store.working)
-                HStack {
+                    .contentShape(.rect).onTapGesture { focus = true }
+                HStack(spacing: 6) {
                     if writable {
                         Button { edit.toggle() } label: {
                             Label(edit ? "本轮编辑" : "只读", systemImage: edit ? "pencil.line" : "lock")
                                 .foregroundStyle(edit ? Color.orange : Color.secondary)
-                                .frame(minHeight: 44)
+                                .padding(.horizontal, 8).padding(.vertical, 6)
+                                .background((edit ? Color.orange : Color.secondary).opacity(0.08), in: .capsule)
+                                .frame(minHeight: 44).contentShape(.rect)
                         }.disabled(store.working)
                     } else {
                         Label("只读", systemImage: "lock").foregroundStyle(.secondary)
@@ -188,13 +193,14 @@ struct Conversation: View {
                     }
                     Button { prepare() } label: {
                         Image(systemName: "arrow.up.circle.fill").font(.system(size: 35))
-                            .foregroundStyle(Color.primary.opacity(canSend ? 1 : 0.26)).frame(width: 44, height: 44)
+                            .foregroundStyle(canSend ? Color.accentColor : Color.secondary.opacity(0.38)).frame(width: 44, height: 44)
                     }.accessibilityLabel("发送").disabled(!canSend)
                 }.font(.footnote)
             }
             .padding(.leading, 10).padding(.trailing, 6).padding(.top, 9).padding(.bottom, 3)
             .background(.background, in: .rect(cornerRadius: 23))
-            .overlay { RoundedRectangle(cornerRadius: 23).stroke(focus ? Color.accentColor : Color(uiColor: .separator), lineWidth: 0.65) }
+            .overlay { RoundedRectangle(cornerRadius: 23).stroke(focus ? Color.accentColor.opacity(0.7) : Color(uiColor: .separator), lineWidth: 0.75) }
+            .shadow(color: Color.black.opacity(0.035), radius: 8, y: 3)
             .padding(.horizontal, 12).padding(.vertical, 7).background(.bar)
         } else if current != nil {
             Label("仅可查看", systemImage: "lock").font(.footnote).foregroundStyle(.secondary)

@@ -59,6 +59,7 @@ struct ConnectionWarning: View {
 private struct Sessions: View {
     @EnvironmentObject private var store: Store
     @State private var query = ""
+    @FocusState private var searching: Bool
     let pending: Bool
 
     private var sessions: [Session] {
@@ -78,16 +79,17 @@ private struct Sessions: View {
                 if !pending { ToolLauncher() }
                 if !pending && store.canStart {
                     NavigationLink(value: Store.Screen.compose) {
-                        Image(systemName: "square.and.pencil").font(.title2)
+                        Image(systemName: "square.and.pencil").font(.title3)
                             .frame(width: 44, height: 44).contentShape(.rect)
-                    }.disabled(!store.online).accessibilityLabel("新建会话")
+                    }.buttonStyle(ToolButtonStyle()).disabled(!store.online).accessibilityLabel("新建会话")
                 }
             }.padding(.horizontal, 20).padding(.vertical, 6)
             if !store.records.isEmpty && (!pending || store.records.contains(where: \.attention)) {
                 HStack {
                     Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
                     TextField("搜索会话、项目或引擎", text: $query)
-                        .autocorrectionDisabled().textInputAutocapitalization(.never)
+                        .autocorrectionDisabled().textInputAutocapitalization(.never).focused($searching)
+                        .submitLabel(.search).onSubmit { searching = false }
                     if !query.isEmpty {
                         Button { query = "" } label: { Image(systemName: "xmark.circle.fill") }
                             .accessibilityLabel("清除").foregroundStyle(.secondary)
@@ -103,7 +105,7 @@ private struct Sessions: View {
                 else { ContentUnavailableView("暂时无法连接", systemImage: "desktopcomputer.trianglebadge.exclamationmark") }
                 Spacer()
             } else if list.isEmpty {
-                if !query.isEmpty { ContentUnavailableView.search(text: query) }
+                if !query.isEmpty { ContentUnavailableView.search(text: query).onTapGesture { searching = false } }
                 else if pending { ContentUnavailableView("没有待处理的请求", systemImage: "checkmark.circle") }
                 else {
                     ContentUnavailableView("还没有会话", systemImage: "bubble.left.and.bubble.right",
@@ -116,6 +118,8 @@ private struct Sessions: View {
                 }
                 .listStyle(.insetGrouped).contentMargins(.top, 20, for: .scrollContent)
                 .scrollDismissesKeyboard(.immediately).scrollContentBackground(.hidden)
+                .contentMargins(.bottom, 36, for: .scrollContent)
+                .simultaneousGesture(TapGesture().onEnded { searching = false })
                 .refreshable { store.refresh() }
             }
         }
@@ -140,7 +144,7 @@ private struct Sessions: View {
                                         .font(.caption).foregroundStyle(.secondary).fixedSize()
                                 }
                                 HStack {
-                                    Text(session.subtitle).lineLimit(1).foregroundStyle(.secondary)
+                                    Text(session.subtitle).lineLimit(1).foregroundStyle(.secondary).truncationMode(.middle)
                                     Spacer(minLength: 2)
                                     Text(session.progress).foregroundStyle(session.attention ? Color.orange :
                                         session.running ? Color.accentColor : Color.secondary).fixedSize()
@@ -149,7 +153,14 @@ private struct Sessions: View {
                         }.padding(.vertical, 3)
                     }.accessibilityIdentifier("thread-" + session.title)
                 }
-            } header: { Text("\(title)  \(rows.count)").textCase(nil) }
+            } header: {
+                HStack(spacing: 7) {
+                    Text(title).font(.subheadline.weight(.medium))
+                    Text(rows.count, format: .number).font(.caption.monospacedDigit().weight(.semibold))
+                        .padding(.horizontal, 6).padding(.vertical, 2)
+                        .background(Color.secondary.opacity(0.10), in: .capsule)
+                }.textCase(nil)
+            }
         }
     }
 }
@@ -160,13 +171,13 @@ private struct DeviceSettings: View {
     @State private var remove = false
     @State private var local = false
 
-    private func permissions(_ access: Access) -> String {
+    private func permissions(_ access: Access) -> [String] {
         let values = [(access.start == true, "新建"), (access.reply, "续聊"), (access.stop, "停止"),
                       (access.answer == true, "回答"), (access.approve, "审批"), (access.edit == true, "本轮编辑"),
                       (access.models == true, "模型"), (access.diff == true, "代码变更"),
                       (access.files == true, "文件下载"), (access.upload == true, "上传"), (access.terminal == true, "终端")]
         let active = values.filter { $0.0 }.map { $0.1 }
-        return active.isEmpty ? "仅查看" : active.joined(separator: "、")
+        return active.isEmpty ? ["仅查看"] : active
     }
 
     var body: some View {
@@ -189,7 +200,12 @@ private struct DeviceSettings: View {
                     Section("电脑已授权") {
                         LabeledContent("可见会话", value: "\(view.records.count)")
                         LabeledContent("可用项目", value: view.projects.isEmpty ? "无" : view.projects.map(\.name).joined(separator: "、"))
-                        LabeledContent("可用操作", value: permissions(view.rights))
+                        let actions = permissions(view.rights)
+                        DisclosureGroup {
+                            ForEach(actions, id: \.self) { name in
+                                Label(name, systemImage: "checkmark.circle").font(.subheadline)
+                            }
+                        } label: { LabeledContent("可用操作", value: "\(actions.count) 项") }
                     }
                 }
                 Section {
@@ -206,7 +222,8 @@ private struct DeviceSettings: View {
                     }.disabled(store.working)
                 }
             }
-            .scrollContentBackground(.hidden).contentMargins(.top, 20, for: .scrollContent)
+            .scrollContentBackground(.hidden).contentMargins(.top, 12, for: .scrollContent)
+            .contentMargins(.bottom, 50, for: .scrollContent)
         }
         .background(Backdrop())
         .confirmationDialog(local ? "清除本机连接？" : "解除与电脑的配对？", isPresented: $remove, titleVisibility: .visible) {

@@ -3,7 +3,7 @@ import CryptoKit
 
 // Keep this small wire contract in sync with shared/phone.ts.
 // Dates in packets are milliseconds since the Unix epoch.
-struct Access: Decodable {
+struct Access: Decodable, Equatable {
     let reply, approve, stop: Bool
     let start, edit, answer: Bool?
     let diff, files, upload, terminal, models: Bool?
@@ -259,5 +259,42 @@ struct Packet: Codable {
               (0...9_007_199_254_740_991).contains(result.time) else { throw invalid }
         if let error = result.error { throw LinkError(error, status: result.status ?? 400) }
         return result
+    }
+}
+
+// Use the old number for a removal and the new number for an insertion or
+// context. A clipped or unexpected hunk must not invent source line numbers.
+struct PatchRow: Identifiable {
+    let id: Int
+    let line: String
+    let number: Int?
+    var header: Bool { line.hasPrefix("@@") }
+
+    static func numbered(_ lines: [String]) -> [PatchRow] {
+        var old: Int?, new: Int?
+        func start(_ token: Substring) -> Int? {
+            guard let n = Int(token.dropFirst().prefix(while: { $0.isNumber })),
+                  n >= 0, n <= Int.max - lines.count else { return nil }
+            return n
+        }
+        return lines.enumerated().map { index, line in
+            var number: Int?
+            if line.hasPrefix("@@") {
+                let parts = line.split(separator: " ", maxSplits: 3)
+                old = parts.count >= 3 && parts[1].hasPrefix("-") ? start(parts[1]) : nil
+                new = parts.count >= 3 && parts[2].hasPrefix("+") ? start(parts[2]) : nil
+            } else if line.hasPrefix("-") {
+                number = old
+                old = old.map { $0 + 1 }
+            } else if line.hasPrefix("+") {
+                number = new
+                new = new.map { $0 + 1 }
+            } else if line.hasPrefix(" ") || line.isEmpty {
+                number = new
+                old = old.map { $0 + 1 }
+                new = new.map { $0 + 1 }
+            }
+            return PatchRow(id: index, line: line, number: number)
+        }
     }
 }

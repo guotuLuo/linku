@@ -135,6 +135,9 @@ async function verify() {
         'diff',
         'files',
         'terminal',
+        'night',
+        'nightdiff',
+        'preview',
       ])
       let delivered = false
       fixture = http.createServer((req, res) => {
@@ -150,6 +153,11 @@ async function verify() {
           return
         }
         const name = req.url.slice(1)
+        if (req.method === 'GET' && (name === 'dark' || name === 'light')) {
+          execFileSync('xcrun', ['simctl', 'ui', PHONE, 'appearance', name])
+          res.end('ok')
+          return
+        }
         if (req.method === 'GET' && captures.delete(name)) {
           execFileSync('xcrun', ['simctl', 'io', PHONE, 'screenshot', path.join(RUNNER_TEMP, name + '.png')])
           res.end('ok')

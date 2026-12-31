@@ -42,12 +42,27 @@ struct RemoteTerminal: View {
                                 .foregroundStyle(.white.opacity(0.7))
                         } else { Text(verbatim: output).foregroundStyle(.white).textSelection(.enabled) }
                         Color.clear.frame(height: 2).id("end")
-                            .onAppear { follow = true }.onDisappear { follow = false }
                     }
                     .font(.system(.footnote, design: .monospaced))
                     .frame(maxWidth: .infinity, alignment: .leading).padding(14)
                 }
                 .background(Color(red: 0.068, green: 0.085, blue: 0.115), in: .rect(cornerRadius: 14))
+                .contentShape(.rect)
+                .simultaneousGesture(TapGesture().onEnded { focus = false })
+                .simultaneousGesture(DragGesture(minimumDistance: 12).onChanged { gesture in
+                    if gesture.translation.height > 8 { follow = false }
+                })
+                .overlay(alignment: .bottomTrailing) {
+                    if !follow {
+                        Button {
+                            follow = true
+                            withAnimation { proxy.scrollTo("end", anchor: .bottom) }
+                        } label: {
+                            Image(systemName: "arrow.down").frame(width: 42, height: 42)
+                                .background(.thinMaterial, in: .circle)
+                        }.accessibilityLabel("跟随输出").padding(8)
+                    }
+                }
                 .onChange(of: revision) { _, _ in if follow { proxy.scrollTo("end", anchor: .bottom) } }
                 .onChange(of: focus) { _, active in if active { proxy.scrollTo("end", anchor: .bottom) } }
                 .scrollDismissesKeyboard(.interactively)
@@ -61,7 +76,7 @@ struct RemoteTerminal: View {
                         ForEach(history, id: \.self) { item in Button(item) { command = item } }
                         Button("清空历史", role: .destructive) { history = [] }
                     } label: {
-                        Image(systemName: "clock.arrow.circlepath").frame(width: 36, height: 44)
+                        Image(systemName: "clock.arrow.circlepath").frame(width: 44, height: 44)
                     }.accessibilityLabel("命令历史")
                 }
                 TextField("输入命令", text: $command, axis: .vertical)
@@ -71,7 +86,8 @@ struct RemoteTerminal: View {
                 Button {
                     if running { perform("send") } else { confirm = true }
                 } label: {
-                    Image(systemName: "arrow.up.circle.fill").font(.system(size: 32)).frame(width: 44, height: 44)
+                    if sending { ProgressView().frame(width: 44, height: 44) }
+                    else { Image(systemName: "arrow.up.circle.fill").font(.system(size: 32)).frame(width: 44, height: 44) }
                 }.disabled(!canSend).accessibilityLabel("执行命令")
             }.padding(.leading, 12).padding(.trailing, 4).padding(.vertical, 5)
                 .background(.background, in: .rect(cornerRadius: 16)).padding(.vertical, 10)
@@ -124,7 +140,7 @@ struct RemoteTerminal: View {
                 history = Array(history.prefix(20))
                 command = ""
             }
-            if action != "read" { error = nil }
+            error = nil
         } catch {
             if !Task.isCancelled && ticket == generation { self.error = error.localizedDescription }
         }
