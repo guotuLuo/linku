@@ -15,7 +15,7 @@ import {
   Zap,
 } from 'lucide-react'
 import { api } from './api'
-import { EngineIcon } from './ui'
+import { Dialog, EngineIcon } from './ui'
 
 import {
   errorMessage,
@@ -138,6 +138,7 @@ export function ModelPicker({
     sequence = useRef(0),
     container = useRef<HTMLDivElement>(null)
   const chosen = rows.find((r) => r.id === value.configId)
+  const missing = engine === 'Codex' && !!value.configId && !chosen && rows.length > 0 && !loading
   const selectedId = value.model || chosen?.base
   const selected = chosen?.models.find((m) => m.id === selectedId)
   const supportsFast = engine === 'Codex' && chosen?.native && selected?.fast
@@ -190,7 +191,7 @@ export function ModelPicker({
   // profile of an open picker, never for every account on session switches.
   const [refreshKey, refreshDirectory] = useState(0)
   const handled = useRef(0)
-  const directory = row.directory
+  const directory = missing && active === value.configId ? undefined : row.directory
   useEffect(() => {
     if (!show || engine !== 'Codex' || !directory || loading) return
     const refresh = refreshKey !== handled.current
@@ -266,7 +267,7 @@ export function ModelPicker({
       setBusy(false)
     }
   }
-  const label = selectedId || value.base || '默认模型'
+  const label = missing ? '配置未关联' : selectedId || value.base || '默认模型'
   return (
     <div className={'modelChooser ' + (compact ? 'compact' : '')} ref={container}>
       <button
@@ -343,13 +344,18 @@ export function ModelPicker({
               <RefreshCw className={loading || busy ? 'spin' : ''} />
             </button>
           </div>
+          {missing && active === value.configId && (
+            <small className="noneFound" role="status">
+              如需继续原会话，请在设置的「引擎与账号」中重新关联原目录。
+            </small>
+          )}
           <div className="profileStrip">
             {platforms.map((r) => (
               <button
                 type="button"
                 key={r.id}
                 title={r.label}
-                aria-pressed={row.id === r.id}
+                aria-pressed={row.id === r.id && !(missing && active === value.configId)}
                 onClick={() => {
                   changeActive(r.id)
                   filter('')
@@ -464,7 +470,22 @@ export function ModelPicker({
 export function Accounts({ data, save }: { data: Snapshot; save: Save }) {
   const [name, rename] = useState(''),
     [message, setMessage] = useState(''),
-    [working, setWorking] = useState(false)
+    [working, setWorking] = useState(false),
+    [removing, setRemoving] = useState<string>()
+  const target = data.accounts.find((a) => a.id === removing)
+  const remove = async (id: string) => {
+    setWorking(true)
+    setMessage('')
+    try {
+      await save('remove-account', { id, confirm: true })
+      setMessage('已取消关联，原目录和历史记录已保留。')
+    } catch (e) {
+      setMessage(errorMessage(e))
+    } finally {
+      setRemoving(undefined)
+      setWorking(false)
+    }
+  }
   const add = async () => {
     setWorking(true)
     setMessage('')
@@ -472,7 +493,13 @@ export function Accounts({ data, save }: { data: Snapshot; save: Save }) {
       const r = await save('add-account', { name })
       if (!r.cancelled) {
         rename('')
-        setMessage('已关联，可在 Codex 模型菜单中选择。')
+        setMessage(
+          r.duplicate
+            ? '该目录已关联，可在模型菜单中选择。'
+            : r.restored
+              ? '已恢复原配置，可以继续之前的会话。'
+              : '已关联，可在 Codex 模型菜单中选择。'
+        )
       }
     } catch (e) {
       setMessage(errorMessage(e))
@@ -485,7 +512,13 @@ export function Accounts({ data, save }: { data: Snapshot; save: Save }) {
       <h2>Codex 账号与配置</h2>
       <div className="accounts settingsCard settingsStack">
         <small>关联已登录的 CODEX_HOME 目录，登录文件保留在原处。</small>
-        <div className="spread">
+        <form
+          className="spread"
+          onSubmit={(e) => {
+            e.preventDefault()
+            if (name.trim() && !working) void add()
+          }}
+        >
           <input
             placeholder="配置名称，例如 工作账号"
             aria-label="配置名称"
@@ -493,25 +526,43 @@ export function Accounts({ data, save }: { data: Snapshot; save: Save }) {
             onChange={(e) => rename(e.target.value)}
             maxLength={32}
           />
-          <button className="outline" disabled={!name.trim() || working} onClick={add}>
+          <button className="outline" disabled={!name.trim() || working} type="submit">
             <FolderOpen />
             关联目录
           </button>
-        </div>
+        </form>
         {data.accounts.map((a) => (
           <div className="spread" key={a.id}>
             <span>{a.name}</span>
             <button
               className="text"
               title="仅取消关联，不删除文件"
-              onClick={() => save('remove-account', { id: a.id }).catch((e) => setMessage(errorMessage(e)))}
+              disabled={working}
+              aria-label={'取消关联 ' + a.name}
+              onClick={() => setRemoving(a.id)}
             >
               取消关联
             </button>
           </div>
         ))}
-        {message && <small>{message}</small>}
+        {message && <small role="status">{message}</small>}
       </div>
+      {target && (
+        <Dialog title="取消关联 Codex 配置？" close={() => !working && setRemoving(undefined)}>
+          <div className="profileForm">
+            <p>「{target.name}」的登录文件和历史会保留。重新关联原目录后即可继续会话。</p>
+            <p>相关队列会暂停，会话编辑授权和手机对这些会话的访问授权会撤销。</p>
+            <div className="profileControls">
+              <button className="text" disabled={working} onClick={() => setRemoving(undefined)}>
+                保留关联
+              </button>
+              <button className="danger" disabled={working} onClick={() => void remove(target.id)}>
+                取消关联
+              </button>
+            </div>
+          </div>
+        </Dialog>
+      )}
     </section>
   )
 }

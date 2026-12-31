@@ -48,6 +48,8 @@ export interface Workspace {
   threads: Thread[]
   devices: StoredDevice[]
   accounts: Project[]
+  /** Original profile ID -> local directory fingerprint. Never part of a snapshot or profile export. */
+  detachedAccounts?: Record<string, string>
   projects: Project[]
   lastProjectId?: string
   recentDraft?: Thread['recentFolder']

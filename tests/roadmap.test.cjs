@@ -2192,3 +2192,96 @@ test('sync appends only new completed local turns without starting a model or re
   assert.equal((await own('state')).drafts['thread:' + id], 'private draft')
   assert.equal(calls, 1)
 })
+
+test('relinking the same Codex directory restores the old profile and session ID without replay or edit rights', async (t) => {
+  const first = tmp(t)
+  const second = tmp(t)
+  const workspace = fs.realpathSync.native(tmp(t))
+  let target = first
+  for (const dir of [first, second]) {
+    fs.writeFileSync(path.join(dir, 'config.toml'), 'model = "one"')
+    fs.writeFileSync(path.join(dir, 'work.config.toml'), 'model = "two"')
+  }
+  const inputs = []
+  const { own, restart, pair } = await fixture(
+    t,
+    async (_, engine, input, signal, options) => {
+      inputs.push([input, options.session.existing?.id, options.write])
+      if (!options.session.existing) options.session.bind({ id: 'kept', scope: 's', storage: 'local' })
+      return 'reply'
+    },
+    { chooseDirectory: async (kind) => (kind === 'account' ? target : workspace) }
+  )
+  const { id: projectId } = await own('add-project')
+  const { id: account } = await own('add-account', { name: 'Work' })
+  const configId = account + ':profile:work'
+  const { id } = await own('private', { ...plain, projectId, configId })
+  await until(async () => (await getThread(own, id)).pairs[0].status === 'done')
+  await own('grant-session-edit', { id, confirmWrite: projectId, engine: 'Codex', configId })
+  assert.ok((await own('state')).editGrants.includes(id))
+  const phone = await pair('mobile', 'fixture phone')
+  const device = (await own('state')).devices.find((d) => d.name === 'fixture phone').id
+  await own('remote-rights', { id: device, ids: [id], reply: true })
+  await assert.rejects(own('remove-account', { id: account }), /409/)
+  await own('remove-account', { id: account, confirm: true })
+  assert.equal((await phone('state')).remote.tasks.length, 0)
+  await assert.rejects(
+    own('grant-session-edit', { id, confirmWrite: projectId, engine: 'Codex', configId }),
+    /409/
+  )
+  const detached = await own('state')
+  assert.equal(detached.accounts.length, 0)
+  assert.equal(JSON.stringify(detached).includes(first), false)
+  await assert.rejects(own('private', { ...plain, id, configId }), /422/)
+  await restart()
+  target = second
+  const elsewhere = await own('add-account', { name: 'Work' })
+  assert.notEqual(elsewhere.id, account)
+  await assert.rejects(own('private', { ...plain, id, configId }), /422/)
+  target = first
+  const relinked = await own('add-account', { name: 'Original' })
+  assert.equal(relinked.id, account, 'an explicit relink must preserve the thread configuration')
+  assert.ok(!detached.editGrants.includes(id))
+  assert.equal(inputs.length, 1)
+  assert.equal((await getThread(own, id)).pairs.length, 1)
+  await own('private', { id, engine: 'Codex', configId, question: 'next' })
+  await until(async () => (await getThread(own, id)).pairs.at(-1).status === 'done')
+  assert.deepEqual(
+    inputs.map((x) => x[0]),
+    [plain.question, 'next']
+  )
+  assert.equal(inputs[1][1], 'kept')
+  assert.ok(!inputs[1][2])
+})
+
+test('an active account stays linked, and relinking never restarts a failed queue', async (t) => {
+  const home = tmp(t)
+  fs.writeFileSync(path.join(home, 'config.toml'), 'model="fixture"')
+  const deferred = Promise.withResolvers()
+  let calls = 0
+  const { own } = await fixture(
+    t,
+    async () => {
+      calls++
+      return deferred.promise
+    },
+    { chooseDirectory: async () => home }
+  )
+  const { id: account } = await own('add-account', { name: 'Work' })
+  const { id } = await own('private', { ...plain, configId: account })
+  await own('queue', { id, action: 'add', text: 'pending' })
+  const unlink = () => own('remove-account', { id: account, confirm: true })
+  await assert.rejects(unlink(), /409/)
+  assert.equal((await own('state')).accounts.length, 1)
+  deferred.reject(Error('simulate an interrupted task'))
+  await until(async () => (await getThread(own, id)).paused === 'failed')
+  await unlink()
+  assert.equal((await own('add-account', { name: 'Relinked' })).id, account)
+  const saved = await getThread(own, id)
+  assert.equal(saved.paused, 'failed')
+  assert.deepEqual(
+    saved.queue.map((m) => m.text),
+    ['pending']
+  )
+  assert.equal(calls, 1)
+})

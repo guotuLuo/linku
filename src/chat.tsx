@@ -1747,7 +1747,7 @@ export function PrivateChat({
                   )}
                 </div>
                 <ModelPicker
-                  key={engine + '-' + data.accounts.length}
+                  key={engine === 'Codex' ? engine + JSON.stringify(data.accounts) : engine}
                   accounts={data.accounts}
                   engine={engine}
                   value={choice}

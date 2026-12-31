@@ -552,8 +552,8 @@ export interface Api {
   >
   'live-review': Endpoint<ById, ChangeSet>
   subscription: Endpoint<{ configId: string }, ModelRow>
-  'add-account': Endpoint<{ name: string }, DirectoryResult>
-  'remove-account': Endpoint<ById>
+  'add-account': Endpoint<{ name: string }, DirectoryResult & { restored?: boolean; duplicate?: boolean }>
+  'remove-account': Endpoint<ById & { confirm?: boolean }>
   'recent-folder': Endpoint<{ id?: string; target: 'default' | 'desktop' | 'pick' | 'read' }>
   'add-project': Endpoint<Empty, DirectoryResult>
   'select-project': Endpoint<{ projectId: string }>

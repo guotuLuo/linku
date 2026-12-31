@@ -36,6 +36,8 @@ Click your name in the sidebar to export or import an encrypted settings file. G
 
 Opening the Codex model selector reads the chosen provider’s catalog and keeps accounts separate. Refresh after changing a key or provider. If your gateway does not list models, enter a model ID manually.
 
+Unlinking an additional Codex directory pauses its pending messages and revokes session editing and phone access for its conversations. Local history and login files remain intact. Starting with 1.7, select the same directory to restore those bindings. Giving another directory the same name will not restore access.
+
 ## Connect an iPhone
 
 The iPhone download is an **Xcode project**. You’ll need a Mac with Xcode 16 or later, an iPhone running iOS 17 or later, a [self-hosted relay](iphone.md#自建个人中转) and linku 1.7 or later running on an awake computer.

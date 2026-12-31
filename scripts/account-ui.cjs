@@ -11,11 +11,15 @@ const { cloudMock, origin, publishable, vault } = require('../tests/account-fixt
 async function main() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'linku-personal-'))
   const file = path.join(dir, 'profile.linku')
+  const profile = path.join(dir, 'fixture-profile')
+  fs.mkdirSync(profile)
+  fs.writeFileSync(path.join(profile, 'config.toml'), 'model = "fixture"')
   const { account, traffic } = cloudMock()
   const host = await start({
     dir,
     vault,
     desktopAccount: { ...account, choose: async () => file },
+    chooseDirectory: async () => profile,
     installed: { DSH: null, OpenCode: null, Codex: null },
   })
   const browser = await chromium.launch({
@@ -110,6 +114,25 @@ async function main() {
     await ready()
     await button('配置登录').waitFor()
     assert.equal(fs.existsSync(path.join(dir, 'account.bin')), false)
+    await page.setViewportSize({ width: 1080, height: 755 })
+    await click('引擎与账号')
+    await label('配置名称').fill('本地演示')
+    await label('配置名称').press('Enter')
+    await button('取消关联 本地演示').waitFor()
+    await label('配置名称').fill('同一目录')
+    await click('关联目录')
+    await page.getByText('该目录已关联，可在模型菜单中选择。').waitFor()
+    await click('取消关联 本地演示')
+    await modal.getByText('保留关联').waitFor()
+    await shot('unlink')
+    await page.keyboard.press('Escape')
+    await ready()
+    await click('取消关联 本地演示')
+    await modal.getByRole('button', { name: '取消关联', exact: true }).click()
+    await ready()
+    await button('取消关联 本地演示').waitFor({ state: 'hidden' })
+    await page.getByText('已取消关联，原目录和历史记录已保留。').waitFor()
+    assert.equal(fs.readFileSync(path.join(profile, 'config.toml'), 'utf8'), 'model = "fixture"')
     assert.deepEqual(errors, [])
     console.log(
       'Profile UI passed: local recovery, validation, PKCE, explicit cloud versions, restore and sign-out'

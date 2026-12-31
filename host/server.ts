@@ -111,6 +111,8 @@ function clean(v: unknown, n = 2000) {
     invalid('请输入 1 至 ' + n + ' 字符')
   return v.trim()
 }
+const accountFingerprint = (id: string, root: string) =>
+  hash(JSON.stringify([id, process.platform === 'win32' ? root.toLowerCase() : root]))
 const normalize = (q: string) =>
   q
     .trim()
@@ -317,8 +319,10 @@ async function start({
   let origin: string,
     closing = false
   const viewEnabled = !!desktopDir && enabled('Codex') && policy.history !== false && !!installed.Codex
+  const detached = (t: Thread) =>
+    t.engine === 'Codex' && !!state.detachedAccounts?.[t.configId?.split(':')[0] || 'default']
   const viewThread = (key: string) =>
-    state.threads.find((t) => t.id === key && t.engine === 'Codex' && !t.archived)
+    state.threads.find((t) => t.id === key && t.engine === 'Codex' && !t.archived && !detached(t))
   const views = codexViews(
     async (key, signal, retain) => {
       const t = viewThread(key)
@@ -2051,6 +2055,7 @@ async function start({
         '请等待当前任务结束，或在队列中确认编辑权限',
         409
       )
+      requireThat(!detached(thread), '请先重新关联原 Codex 目录', 409)
       // This changes future permissions only. Never send a draft or start a paused queue.
       editGrants.set(thread, { projectId: project.id, dir: project.dir })
       structural = ++state.seq
@@ -2167,7 +2172,7 @@ async function start({
           state.lastProjectId = match.id
           commit()
         }
-        return { id: match.id }
+        return account ? { id: match.id, duplicate: true } : { id: match.id }
       }
       if (account) {
         requireThat(!!path.relative(codexHome(), root), '此目录已是本机默认配置', 422)
@@ -2178,17 +2183,46 @@ async function start({
         )
         requireThat(!list.some((x) => x.name === name), '配置名称重复', 422)
       }
-      const item = { id: id(), dir: root, name: account ? name : path.basename(root), git }
+      // The account ID participates in native session scope. An alias is never
+      // enough to reclaim it. Require a new host picker selection of the real directory.
+      const restored = account
+        ? Object.entries(state.detachedAccounts || {}).find(
+            ([key, digest]) => accountFingerprint(key, root) === digest && !list.some((a) => a.id === key)
+          )?.[0]
+        : undefined
+      const item = { id: restored || id(), dir: root, name: account ? name : path.basename(root), git }
       list.push(item)
+      if (restored) delete state.detachedAccounts![restored]
       if (account) models.clear('Codex')
       else state.lastProjectId = item.id
       commit()
-      return { id: item.id }
+      return restored ? { id: item.id, restored: true } : { id: item.id }
     }
     if (api === 'remove-account') {
       requireThat(host)
       const i = state.accounts.findIndex((a) => a.id === b.id)
       requireThat(i >= 0)
+      const account = state.accounts[i]
+      const uses = (v: { engine: Engine; configId?: string }) =>
+        v.engine === 'Codex' && v.configId?.split(':')[0] === account.id
+      const related = state.threads.filter(uses)
+      requireThat(
+        !related.some((t) => jobs.has(t.id) || launching.has(t) || steering.has(t)),
+        '请先等待此配置的任务完成或停止任务',
+        409
+      )
+      if (related.length || state.presets?.some(uses) || state.projects.some((p) => p.memories?.some(uses))) {
+        requireThat(b.confirm === true, '此配置仍在使用，请确认取消关联', 409)
+        const links = (state.detachedAccounts ??= {})
+        links[account.id] = accountFingerprint(account.id, account.dir)
+        for (const t of related) {
+          editGrants.delete(t)
+          once.delete(t)
+          if (t.queue?.length) t.paused ??= 'restart'
+          disconnectTask(t.id)
+          views.release(t.id)
+        }
+      }
       state.accounts.splice(i, 1)
       models.clear('Codex')
       commit()
