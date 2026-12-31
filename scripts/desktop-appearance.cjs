@@ -258,7 +258,7 @@ async function verify(root, provider, requests) {
     await app.close()
   }
 }
-const root = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'linku-appearance-')))
+const root = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'bullbear-check-appearance-')))
 const requests = []
 const provider = http.createServer((req, res) => {
   const token = req.headers.authorization
