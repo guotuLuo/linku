@@ -1,7 +1,0 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="71" height="30" viewBox="0 0 71 30" role="img" aria-label="v1.6.0">
-  <rect x=".5" y="1.5" width="70" height="27" rx="6" fill="#1666ec" stroke="#1666ec"/>
-  <g color="white" fill="none" transform="translate(6 7) scale(.667)">
-    <path d="M3 3h8.6L21 12.4 12.4 21 3 11.6Z" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><circle cx="7.6" cy="7.6" r="1.5" fill="currentColor"/>
-  </g>
-  <text x="26" y="19.6" font-family="-apple-system, BlinkMacSystemFont, Segoe UI, Arial, sans-serif" font-size="11.5" font-weight="600" fill="#ffffff">v1.6.0</text>
-</svg>

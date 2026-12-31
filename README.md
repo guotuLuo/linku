@@ -11,11 +11,11 @@
 </p>
 
 <p align="center">
-  <a href="docs/guide.md#codex"><img height="30" alt="Codex" src="docs/assets/badge-codex.svg"></a>
-  <a href="docs/guide.md#opencode"><img height="30" alt="OpenCode" src="docs/assets/badge-opencode.svg"></a>
-  <a href="docs/guide.md#deepseek-harness"><img height="30" alt="DeepSeek Harness" src="docs/assets/badge-deepseek.svg"></a>
-  <a href="https://github.com/guotuLuo/linku/releases/latest"><img height="30" alt="Release v1.6.0" src="docs/assets/badge-release.svg"></a>
-  <a href="LICENSE"><img height="30" alt="AGPL-3.0" src="docs/assets/badge-license.svg"></a>
+  <a href="https://github.com/guotuLuo/linku/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/guotuLuo/linku?style=flat-square&amp;label=release&amp;labelColor=27272a&amp;color=fa5615"></a>
+  <a href="https://github.com/guotuLuo/linku/releases"><img alt="Total release downloads" src="https://img.shields.io/github/downloads/guotuLuo/linku/total?style=flat-square&amp;label=downloads&amp;labelColor=27272a&amp;color=52525b"></a>
+  <a href="https://github.com/guotuLuo/linku/commits/develop/"><img alt="Total commits" src="https://img.shields.io/github/commit-activity/t/guotuLuo/linku?style=flat-square&amp;label=commits&amp;labelColor=27272a&amp;color=52525b"></a>
+  <a href="LICENSE"><img alt="License" src="https://img.shields.io/github/license/guotuLuo/linku?style=flat-square&amp;label=license&amp;labelColor=27272a&amp;color=52525b"></a>
+  <a href="https://github.com/guotuLuo/linku/stargazers"><img alt="GitHub stars" src="https://img.shields.io/github/stars/guotuLuo/linku?style=flat-square&amp;label=stars&amp;labelColor=27272a&amp;color=e5a00d"></a>
 </p>
 
 <p align="center">

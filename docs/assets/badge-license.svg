@@ -1,7 +1,0 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="90" height="30" viewBox="0 0 90 30" role="img" aria-label="AGPL-3.0">
-  <rect x=".5" y="1.5" width="89" height="27" rx="6" fill="#161c27" stroke="#414a57"/>
-  <g color="white" fill="none" transform="translate(6 7) scale(.667)">
-    <path d="M12 3v17m-5 0h10M3 7l9-2 9 2M5 7 1.8 14h6.4L5 7Zm14 0-3.2 7h6.4L19 7Z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round"/><path d="M1 14h8q-4 6-8 0m14 0h8q-4 6-8 0" fill="currentColor"/>
-  </g>
-  <text x="26" y="19.6" font-family="-apple-system, BlinkMacSystemFont, Segoe UI, Arial, sans-serif" font-size="11.5" font-weight="600" fill="#ffffff">AGPL-3.0</text>
-</svg>

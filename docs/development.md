@@ -103,4 +103,4 @@ macOS 从 Finder 启动时只有精简的 `PATH`。`host/agents.ts` 的 `macPath
    ```
 
 4. 发布时使用生成的标题、正文和同一个 ZIP，再核对远端标签、附件大小、摘要和下载链接。旧版保留用于回退。
-5. 同步[首页](../README.md)的版本铭牌和 [badge-release.svg](assets/badge-release.svg)，以 GitHub 标记的最新正式版为准。三个下载按钮分别指向各平台最近发布的 ZIP。只更新本次提供了附件的平台，同步 README 中的链接、替代文字和[按钮图](assets/)里的版本号。逐个打开链接，核对文件名。
+5. [首页](../README.md)的徽章由 Shields.io 从 GitHub 读取，更新可能有延迟。三个下载按钮分别指向各平台最近发布的 ZIP。只更新本次提供了附件的平台，同步 README 中的链接、替代文字和[按钮图](assets/)里的版本号。逐个打开链接，核对文件名。
