@@ -41,6 +41,7 @@ await createPackage(stage,join(runtime,'resources/app.asar'))
 await launcher(dest,metadata)
 // Keep the full offline instructions in the file the Windows installer already copies.
 await fs.copyFile('docs/guide.md',join(dest,'README.md'))
+for (const file of ['account.md','account-schema.sql']) await fs.copyFile(join('docs',file),join(dest,file))
 for (const doc of ['ENTERPRISE.md','policy.example.json']) await fs.copyFile(doc,join(dest,doc))
 await fs.copyFile('scripts/windows/install.ps1',join(dest,'Install-linku.ps1'))
 for(const name of ['linku-Web.cmd','linku-Desktop.cmd']){
@@ -50,6 +51,10 @@ for(const name of ['linku-Web.cmd','linku-Desktop.cmd']){
 for (const face of ['inter','noto-sans-sc']) {
   await fs.copyFile('node_modules/@fontsource-variable/'+face+'/LICENSE',join(dest,'LICENSE-'+face+'.txt'))
 }
+await fs.copyFile('node_modules/@supabase/auth-js/LICENSE',join(dest,'LICENSE-supabase-auth-js.txt'))
+const authDir = dirname(require.resolve('@supabase/auth-js'))
+const tsFiles = dirname(require.resolve('tslib/package.json',{paths:[authDir]}))
+await fs.copyFile(join(tsFiles,'LICENSE.txt'),join(dest,'LICENSE-tslib.txt'))
 for (const name of ['fflate','pdfjs-dist','highlight.js','react','react-dom','scheduler','qrcode','lucide-react','dijkstrajs','pngjs','encode-utf8','markdown-it','linkify-it','entities','mdurl','punycode.js','uc.micro','smol-toml','jsonc-parser','yaml','jose','diff','web-push','asn1.js','bn.js','inherits','minimalistic-assert','safer-buffer','http_ece','https-proxy-agent','agent-base','debug','ms','jws','jwa','buffer-equal-constant-time','ecdsa-sig-formatter','safe-buffer','minimist']) {
   const dir='node_modules/'+name
   const file=(await fs.readdir(dir).catch(()=>[])).find(f=>/^licen[sc]e/i.test(f))

@@ -16,6 +16,7 @@ import {
   Smartphone,
   Sun,
   X,
+  CircleUserRound,
   type LucideIcon,
 } from 'lucide-react'
 import {
@@ -33,6 +34,7 @@ import { Profiles } from './profiles'
 import { Blocks } from 'lucide-react'
 import { Accounts } from './providers'
 import { Admin } from './admin'
+import { AccountPanel } from './account'
 
 declare const __LINKU_VERSION__: string
 
@@ -44,6 +46,13 @@ const pages = [
     group: '',
     keywords:
       '个人 显示名称 主题 外观 深色 浅色 系统 启动 项目 会话 默认引擎 快捷提示 回复用量 侧边栏 时间 团队入口',
+  },
+  {
+    id: 'account',
+    label: '个人资料与同步',
+    icon: CircleUserRound,
+    group: '',
+    keywords: '账号 登录 昵称 Apple Google 云同步 导入 导出 备份',
   },
   { id: 'archive', label: '已归档会话', icon: Archive, group: '', keywords: '历史 恢复 重命名' },
   {
@@ -110,6 +119,7 @@ function Row({ label, detail, children }: { label: string; detail?: string; chil
 }
 
 interface SettingsProps {
+  account?: boolean
   usageView: (enabled: boolean) => void
   data: Snapshot
   prefs: Preferences
@@ -117,8 +127,8 @@ interface SettingsProps {
   close: () => void
   openThread: (id: string) => void
 }
-export function Settings({ data, prefs, save, close, openThread, usageView }: SettingsProps) {
-  const [page, select] = useState<Page>('general')
+export function Settings({ account, data, prefs, save, close, openThread, usageView }: SettingsProps) {
+  const [page, select] = useState<Page>(account ? 'account' : 'general')
   useEffect(() => {
     usageView(page === 'usage')
     return () => usageView(false)
@@ -195,6 +205,39 @@ export function Settings({ data, prefs, save, close, openThread, usageView }: Se
       fail(errorMessage(e))
     }
   }
+  const editName = (
+    <Row label="显示名称">
+      <form
+        className="prefName"
+        onSubmit={(e) => {
+          e.preventDefault()
+          if (!name.trim() || name === data.user.name) return
+          void persist(async () => {
+            await save('profile', { name: name.trim() })
+            rename(name.trim())
+          })
+        }}
+      >
+        <input
+          aria-label="显示名称"
+          value={name}
+          maxLength={24}
+          onChange={(e) => rename(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Escape' && name !== data.user.name) {
+              e.preventDefault()
+              rename(data.user.name)
+            }
+          }}
+        />
+        {name !== data.user.name && (
+          <button className="primary" disabled={busy || !name.trim()}>
+            保存
+          </button>
+        )}
+      </form>
+    </Row>
+  )
   return (
     <Dialog title="设置" close={close} fullPage>
       <div className={'settingsPage' + (menu ? ' menuOpen' : '')}>
@@ -273,6 +316,15 @@ export function Settings({ data, prefs, save, close, openThread, usageView }: Se
         <div ref={content} className="settingsContent">
           <div className="settingsInner">
             <Banner error={error} />
+            {page === 'account' && (
+              <AccountPanel
+                name={data.user.name}
+                edit={editName}
+                save={save}
+                onApply={rename}
+                count={data.snippets?.length ?? 0}
+              />
+            )}
             {page === 'general' && (
               <>
                 {reset && (
@@ -296,37 +348,7 @@ export function Settings({ data, prefs, save, close, openThread, usageView }: Se
                   </div>
                 )}
                 <Group title="个人偏好">
-                  <Row label="显示名称">
-                    <form
-                      className="prefName"
-                      onSubmit={(e) => {
-                        e.preventDefault()
-                        if (!name.trim() || name === data.user.name) return
-                        void persist(async () => {
-                          await save('profile', { name: name.trim() })
-                          rename(name.trim())
-                        })
-                      }}
-                    >
-                      <input
-                        aria-label="显示名称"
-                        value={name}
-                        maxLength={24}
-                        onChange={(e) => rename(e.target.value)}
-                        onKeyDown={(e) => {
-                          if (e.key === 'Escape' && name !== data.user.name) {
-                            e.preventDefault()
-                            rename(data.user.name)
-                          }
-                        }}
-                      />
-                      {name !== data.user.name && (
-                        <button className="primary" disabled={busy || !name.trim()}>
-                          保存
-                        </button>
-                      )}
-                    </form>
-                  </Row>
+                  {editName}
                   <Row label="外观">
                     <div className="segments prefTheme" role="group" aria-label="外观">
                       {themes.map(([key, label, Icon]) => (

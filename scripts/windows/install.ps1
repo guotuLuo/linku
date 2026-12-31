@@ -62,7 +62,7 @@ if ($existing) {
 # Only install program files. The application, its workspace file and the runtime
 # must never be mixed with the customer data next to a portable release.
 $files = @(Get-ChildItem -LiteralPath $sourceDir -File -Force | Where-Object {
-    $_.Name -match '^(linku\.exe|linku-(Desktop|Web)\.cmd|LICENSE-[\w.-]+\.txt|README\.md|ENTERPRISE\.md|policy\.example\.json|Install-linku\.ps1)$'
+    $_.Name -match '^(linku\.exe|linku-(Desktop|Web)\.cmd|LICENSE-[\w.-]+\.txt|README\.md|account\.md|account-schema\.sql|ENTERPRISE\.md|policy\.example\.json|Install-linku\.ps1)$'
 })
 $runtime = Join-Path $sourceDir 'runtime'
 Assert-PlainDirectory $runtime

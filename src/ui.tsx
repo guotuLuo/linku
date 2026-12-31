@@ -309,7 +309,9 @@ export function Dialog({
         if (dismiss) close()
       }}
       onCancel={(e) => {
+        // Esc dismisses the top dialog, keeping the parent settings page open.
         e.preventDefault()
+        e.stopPropagation()
         close()
       }}
     >

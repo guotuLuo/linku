@@ -1,0 +1,146 @@
+.account .accountHome {
+  min-width: 0;
+  justify-content: flex-start;
+  padding: 4px 7px;
+  margin: -4px 0 -4px -7px;
+  gap: 4px;
+  border-radius: 10px;
+  color: var(--ink);
+}
+.account .accountHome:is(:hover, :focus-visible) {
+  background: var(--hover);
+}
+.accountHome .person,
+.profileIdentity .person {
+  color: var(--blue);
+  font-weight: 610;
+  background: var(--selection);
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  flex: none;
+}
+.accountPage {
+  display: grid;
+  gap: 30px;
+  min-width: 0;
+}
+.profileIdentity .person {
+  width: 42px;
+  height: 42px;
+  font-size: 18px;
+}
+.profileIdentity svg {
+  width: 21px;
+  height: 21px;
+}
+.profileIdentity > div {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.profileControls,
+.profileLabel,
+.profileSuccess,
+.privacyNote {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.profileControls {
+  justify-content: flex-end;
+  flex-wrap: wrap;
+}
+.profileLabel {
+  gap: 14px;
+}
+.profileLabel > svg {
+  width: 19px;
+  height: 19px;
+  color: var(--muted);
+  flex: none;
+}
+.profileControls button {
+  white-space: nowrap;
+}
+.privacyNote {
+  margin: 12px 14px 0;
+  font-size: 12px;
+  color: var(--muted);
+  line-height: 1.65;
+}
+.privacyNote svg {
+  width: 13px;
+  height: 13px;
+  flex: none;
+}
+.profileSuccess,
+.profileWarning {
+  font-size: 13px;
+  color: var(--green);
+  overflow-wrap: anywhere;
+}
+.profileWarning {
+  color: var(--warn);
+}
+.profileForm {
+  display: grid;
+  gap: 16px;
+  padding: 20px;
+  font-size: 14px;
+}
+.profileForm p {
+  margin: 0;
+  line-height: 1.7;
+  color: var(--text);
+}
+.profileForm code {
+  margin-top: -12px;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+.profileForm label {
+  display: grid;
+  font-weight: 500;
+  gap: 7px;
+}
+.profileForm input {
+  font-weight: 400;
+}
+.profileForm .backupCheck {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.profileForm .backupCheck input {
+  margin: 0;
+  height: 16px;
+  width: 16px;
+  accent-color: var(--blue);
+}
+.profileForm .profileControls {
+  margin-top: 6px;
+}
+.previewSummary {
+  display: grid;
+  gap: 6px;
+  padding: 14px;
+  border-radius: 12px;
+  background: var(--sidebar);
+}
+@media (max-width: 960px) {
+  .accountPage .prefRow {
+    flex-wrap: wrap;
+    gap: 12px;
+  }
+  .accountPage .prefRow .profileLabel {
+    min-width: min(240px, 100%);
+  }
+  .accountPage .profileControls {
+    margin-left: auto;
+  }
+}
+.person[data-initial]::before {
+  content: attr(data-initial);
+}

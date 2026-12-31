@@ -75,6 +75,7 @@ execFileSync('plutil',['-replace','ElectronAsarIntegrity','-json',
   JSON.stringify({'Resources/app.asar':{algorithm:'SHA256',hash:headerHash}}),plist])
 // Keep the full offline guide and license files next to the app in the archive.
 await fs.copyFile('docs/guide.md',join(dest,'README.md'))
+for (const file of ['account.md','account-schema.sql']) await fs.copyFile(join('docs',file),join(dest,file))
 for(const doc of ['ENTERPRISE.md','policy.example.json'])await fs.copyFile(doc,join(dest,doc))
 for(const file of ['LICENSE'])await fs.copyFile(file,join(dest,'LICENSE'))
 await fs.copyFile('node_modules/electron/dist/LICENSE',join(dest,'LICENSE-Electron.txt'))
@@ -82,6 +83,10 @@ await fs.copyFile('node_modules/electron/dist/LICENSES.chromium.html',join(dest,
 for(const face of ['inter','noto-sans-sc']) {
   await fs.copyFile('node_modules/@fontsource-variable/'+face+'/LICENSE',join(dest,'LICENSE-'+face+'.txt'))
 }
+await fs.copyFile('node_modules/@supabase/auth-js/LICENSE',join(dest,'LICENSE-supabase-auth-js.txt'))
+const authDir = dirname(require.resolve('@supabase/auth-js'))
+const tsFiles = dirname(require.resolve('tslib/package.json',{paths:[authDir]}))
+await fs.copyFile(join(tsFiles,'LICENSE.txt'),join(dest,'LICENSE-tslib.txt'))
 for(const name of ['fflate','pdfjs-dist','highlight.js','react','react-dom','scheduler','qrcode','lucide-react','dijkstrajs','pngjs','encode-utf8','markdown-it','linkify-it','entities','mdurl','punycode.js','uc.micro','smol-toml','jsonc-parser','yaml','jose','diff','web-push','asn1.js','bn.js','inherits','minimalistic-assert','safer-buffer','http_ece','https-proxy-agent','agent-base','debug','ms','jws','jwa','buffer-equal-constant-time','ecdsa-sig-formatter','safe-buffer','minimist']) {
   const dir='node_modules/'+name
   const file=(await fs.readdir(dir).catch(()=>[])).find(f=>/^licen[sc]e/i.test(f))

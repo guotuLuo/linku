@@ -4,6 +4,9 @@ import { phoneModels } from './phone-models'
 import { phoneView } from './phone-view'
 import type { PhoneRequest } from '../shared/phone'
 import { enterprise } from './enterprise'
+import { personalAccount } from './account'
+import type { DesktopAccount } from './cloud-account'
+import type { AccountRequest } from '../shared/account'
 import { bridge } from './bridge'
 import { active, schedule, restricted as sensitive } from './sharing'
 import { emptyRights, allowed, notifications, subscription } from './mobile'
@@ -70,6 +73,7 @@ import type {
 } from './types'
 
 interface Options {
+  desktopAccount?: DesktopAccount
   vault?: Vault
   environment?: NodeJS.ProcessEnv
   dir: string
@@ -125,6 +129,7 @@ const hostUser: Omit<User, 'name'> = { id: 'owner', role: 'host' }
 const preview: User = { id: 'local-support', role: 'support', name: '小林' }
 
 async function start({
+  desktopAccount,
   vault,
   dir,
   port = 0,
@@ -241,6 +246,13 @@ async function start({
     }
   }
   commit()
+  const personal = personalAccount({
+    dir,
+    vault,
+    workspace: () => state,
+    save: commit,
+    desktop: environment.BULLBEAR_POLICY_FILE || org.sso ? undefined : desktopAccount,
+  })
   let remote = ''
   if (publicUrl) {
     const u = new URL(publicUrl)
@@ -1102,6 +1114,10 @@ async function start({
     const ticket = state.tickets.find((t) => t.id === b.id)
     const thread = state.threads.find((t) => t.id === b.id)
     if (api === 'state') return snapshot(user)
+    if (api === 'account') {
+      requireThat(host && self && !closing)
+      return personal.run(b as AccountRequest)
+    }
     if (api === 'codex-views') {
       requireThat(host && viewEnabled && !closing)
       const ids = b.ids
@@ -3289,6 +3305,7 @@ async function start({
     close() {
       closing = true
       views.select([])
+      personal.close()
       phones?.close()
       relay.close()
       terminal.close()

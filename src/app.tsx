@@ -59,6 +59,7 @@ import { CopyButton, ModelAnswer } from './answer'
 import { RemoteDesk } from './remote'
 import { AgentEditor } from './dialogs'
 import { Settings as WorkbenchSettings } from './settings'
+import { Portrait } from './account'
 import { PrivateChat, LiveStatus } from './chat'
 import { ProjectGroup, ThreadList } from './projects'
 import { ThreadMenu, type MenuAnchor } from './thread-menu'
@@ -97,7 +98,8 @@ interface Route {
 type Nav = (page: Route['page'], id?: string | null, initial?: InitialChat) => void
 type Modal =
   | { type: 'editor'; agent: EditableAgent | null }
-  | { type: 'settings' | 'search' | 'desk' }
+  | { type: 'search' | 'desk' }
+  | { type: 'settings'; account?: boolean }
   | { type: 'delete'; id: string }
 type Open = (id: string) => void
 type Edit = (agent: EditableAgent | null) => void
@@ -1341,12 +1343,29 @@ function Workspace({
             </Dialog>
           )}
           <div className="account">
-            <span className="person">
-              <UserRound />
-            </span>
-            <div className="grow">
-              <strong title={data.user.name}>{data.user.name}</strong>
-            </div>
+            {host ? (
+              <button
+                className="accountHome grow"
+                aria-label="个人资料与同步"
+                title="个人资料与同步"
+                onClick={() => {
+                  setDrawer(false)
+                  setModal({ type: 'settings', account: true })
+                }}
+              >
+                <Portrait name={data.user.name} />
+                <strong>{data.user.name}</strong>
+              </button>
+            ) : (
+              <>
+                <span className="person">
+                  <UserRound />
+                </span>
+                <div className="grow">
+                  <strong title={data.user.name}>{data.user.name}</strong>
+                </div>
+              </>
+            )}
             {data.user.device && (
               <button className="icon" title="断开此设备" aria-label="断开此设备" onClick={() => logout(true)}>
                 <LogOut />
@@ -1553,6 +1572,7 @@ function Workspace({
       )}
       {modal?.type === 'settings' && (
         <WorkbenchSettings
+          account={modal.account}
           {...{ data, prefs, save, close, usageView }}
           openThread={(id) => {
             close()

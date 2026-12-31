@@ -526,6 +526,7 @@ export interface Api {
   'push-subscribe': Endpoint<{ subscription: PushSubscriptionJSON | null }>
   revoke: Endpoint<ById>
   logout: Endpoint<Empty>
+  account: Endpoint<import('./account').AccountRequest, import('./account').AccountStatus>
   profile: Endpoint<{ name: string }>
   preferences: Endpoint<Partial<Preferences>>
   'clear-samples': Endpoint<Empty>

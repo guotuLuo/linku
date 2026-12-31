@@ -199,7 +199,11 @@ async function checkPersonalSettings(page){
   await page.mouse.move(0,0)
   await page.evaluate(()=>document.fonts.ready.then(()=>true))
   await shot('settings-general')
-  assert.equal(await settings.locator('nav button').count(),6)
+  assert.equal(await settings.locator('nav button').count(),7)
+  await settings.getByRole('button',{name:'个人资料与同步'}).click()
+  await shown('本机工作台')
+  // Browser-only workspaces cannot access OS login or native backup files.
+  assert.equal(await settings.locator('.profileControls').count(),0)
   await click('模型与工具')
   await shown('检测连接')
   await click('通用')

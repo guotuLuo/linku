@@ -1,4 +1,4 @@
-import { app, BrowserWindow, Menu, dialog, session, safeStorage, powerMonitor, net } from 'electron'
+import { app, BrowserWindow, Menu, dialog, session, safeStorage, powerMonitor, net, shell } from 'electron'
 import path from 'node:path'
 import { start } from './server'
 import { catalog } from './catalog'
@@ -103,6 +103,29 @@ else {
         port: Number(process.env.BULLBEAR_PORT || 0),
         publicUrl: process.env.BULLBEAR_PUBLIC_URL,
         chooseDirectory,
+        desktopAccount: {
+          open: (url) => shell.openExternal(url),
+          request: (url, init) => net.fetch(url, init),
+          choose: async (save) => {
+            if (!main || hidden) return null
+            const filters = [{ name: 'linku 个人设置', extensions: ['linku'] }]
+            if (save) {
+              const date = new Date().toISOString().slice(0, 16).replace(/[-:]/g, '')
+              const result = await dialog.showSaveDialog(main, {
+                title: '导出加密设置',
+                defaultPath: 'linku-' + date + '.linku',
+                filters,
+              })
+              return result.canceled ? null : (result.filePath ?? null)
+            }
+            const result = await dialog.showOpenDialog(main, {
+              title: '导入加密设置',
+              filters,
+              properties: ['openFile'],
+            })
+            return result.canceled ? null : (result.filePaths[0] ?? null)
+          },
+        },
         // Chromium follows macOS and Windows system proxies, including PAC.
         makeCatalog: (installed, accounts) => catalog(installed, accounts, (url, options) => net.fetch(url, options)),
         vault: safeStorage.isEncryptionAvailable() ? safeStorage : undefined,

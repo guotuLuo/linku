@@ -29,3 +29,6 @@ DerivedData/
 phone-setup.json
 phone.bin
 relay.env
+account.bin
+account.bin.*
+*.linku
