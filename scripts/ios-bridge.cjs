@@ -218,6 +218,10 @@ async function verify() {
       }
       const exit = await result
       if (exit !== 0) {
+        if (captures.has('sessions') === false) {
+          // Only capture the isolated fixture after pairing, never the invitation.
+          execFileSync('xcrun', ['simctl', 'io', PHONE, 'screenshot', path.join(RUNNER_TEMP, 'failure.png')])
+        }
         const output = execFileSync(
           'xcrun',
           [

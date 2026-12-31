@@ -130,8 +130,10 @@ final class Store: ObservableObject {
             guard !Task.isCancelled, device.id == self.device?.id, active else { return }
             epoch = response.epoch
             offset = response.time - now
-            online = true
-            network = nil
+            // An unchanged poll has no visible work. Avoid invalidating an
+            // open sheet, the editor and the whole list on each heartbeat.
+            if !online { online = true }
+            if network != nil { network = nil }
             guard let view = response.view else { return }
             let prior = page?.turns ?? []
             overview = view
