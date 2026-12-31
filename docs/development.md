@@ -1,0 +1,82 @@
+# 从源码运行 BullBear
+
+在 Windows x64 上用 Node.js 24 和 npm 开发。仓库使用 SHA-256 对象格式，需要另一个工作副本时请直接从远端克隆。
+
+```powershell
+npm ci
+npm test
+npm start
+```
+
+`npm start` 启动 Electron。只调试网页时可以用 `npm run web`，打开控制台打印的本机管理链接。链接含访问凭据，请勿分享。要与日常工作区隔离，可以在启动前为当前 PowerShell 窗口指定一个新目录。
+
+```powershell
+$env:BULLBEAR_DATA = Join-Path $env:TEMP ("bullbear-" + [guid]::NewGuid())
+```
+
+## 代码入口
+
+| 位置 | 用途 |
+| --- | --- |
+| `src/app.tsx`、`src/chat.tsx` | React 工作台、项目会话和输入框 |
+| `shared/contracts.ts` | 前后端共用的通信类型 |
+| `host/server.ts`、`host/types.ts` | 本机服务和主机私有类型 |
+| `host/desktop.ts`、`host/windows.ts`、`host/web.ts` | Electron、WebView2、浏览器入口 |
+| `scripts/windows/` | Windows 启动器、系统文件夹选择器和安装脚本 |
+| `scripts/package.mjs` | Windows 打包，使用[离线指南](guide.md)作为安装包内的 `README.md` |
+
+`npm run typecheck` 检查主机、浏览器和 Service Worker。`npm run build` 同时执行类型检查，输出到 `build/`。`npm test` 先构建，再运行 `tests/*.test.cjs`。
+
+## 隔离验证
+
+浏览器测试需要本机 Chrome，可用 `CHROME_PATH` 指定可执行文件。三个引擎的路径可通过 `BULLBEAR_CODEX`、`BULLBEAR_OPENCODE` 和 `BULLBEAR_DSH` 指定。请用临时工作区、虚构的项目和模拟回复，避免重发实际会话。
+
+| 命令 | 覆盖范围 |
+| --- | --- |
+| `npm run smoke` | 浏览器主流程、设备、权限和窄屏 |
+| `npm run smoke -- --desk` | 文档、检索、改问、接力、记忆、导出、文件编辑和分块审阅 |
+| `npm run smoke -- --attachments` | 多文件选择、长文本、图片缩放与回看 |
+| `npm run smoke -- --electron` | Electron 窗口 |
+| `npm run check:adapters` | 三种 CLI 对接本机模拟接口，需要安装相应工具 |
+| `npm run check:adapters -- --project` | 项目模型选择、用量和临时文件变更 |
+| `npm run check:adapters -- --native-project` | Codex、DSH 同名项目隔离、重启续聊和原生会话关联 |
+
+## Windows 打包
+
+使用空的版本目录。打包依赖系统 .NET Framework 4.x 编译器，首次构建需要从 NuGet 获取固定版本的 WebView2 SDK。构建脚本会核对 SDK 的 SHA-256。
+
+```powershell
+$env:BULLBEAR_VERSIONED = '1'
+npm run dist
+```
+
+输出目录为 `release/BullBear-<版本号>-win-x64`。只压缩该目录。不要把同级的工作区、快捷方式、`portable-root.txt`、测试截图或个人配置放进发布包。安装或升级前先看[工作区与备份](guide.md#工作区与备份)。
+
+打包后在同一个 PowerShell 窗口中运行以下命令。保留 `BULLBEAR_VERSIONED=1`，验证脚本才会使用刚生成的版本目录。
+
+| 命令 | 检查内容 |
+| --- | --- |
+| `npm run smoke -- --exe` | WebView2 窗口与重复启动 |
+| `npm run smoke -- --web-exe` | 便携浏览器入口 |
+| `npm run smoke -- --exe --node-desktop` | 本机 Node.js 入口 |
+| `npm run smoke -- --exe --normal-exe --frame` | 标题栏、最大化、还原、最小化、设置和用量布局 |
+| `npm run smoke -- --exe --normal-exe --folder-picker` | 交互选择指定的测试目录，再依次取消项目与账号目录选择 |
+| `npm run smoke -- --exe --normal-exe --codex-loopback` | 本机模拟对话、项目列目录和跨轮读取。可加 `--queue-steer`、`--attachments` 或 `--native-compact --export-dialog` 验证相应路径 |
+| `npm run smoke -- --exe --dsh-loopback` | 隔离的 DSH 模型切换与两轮本机收发。可加 `--normal-exe --attachments` 验证图片、权限和原生历史 |
+
+需要真实配置的选项请单独使用。`--exe --dsh-desktop` 读取本机 DSH 模型列表，`--exe --account` 查询当前 Codex 账号的方案和额度。`--exe --normal-exe --live-codex` 会在临时工作区向当前 Codex 账号实际发送一次「你是谁」，消耗模型额度并将截图保存在 `tmp/`。默认验证不执行这一步。
+
+## 维护发布说明
+
+1. 同步 `package.json`、锁文件和相关说明。在[版本记录](../CHANGELOG.md)最上方沿用现有二级标题格式，写一段读者能直接验证的变化。需要注意的兼容性或升级限制写在该版本正文里。仓库首页的下载链接跟随 GitHub 最新发布。
+2. 测试、打包并验证升级后历史。给通过验证的提交打 `vX.Y.Z` 标签。将压缩包命名为 `BullBear-X.Y.Z-win-x64.zip`。
+3. 在仓库根目录执行下面的命令。脚本从版本记录读取标题、正文和上一个版本，计算本地 ZIP 的 SHA-256，输出 GitHub Release 的 `name` 和 `body`。它只在本机生成文案，不上传文件。
+
+   ```powershell
+   $version = (Get-Content -Raw package.json | ConvertFrom-Json).version
+   $notes = node scripts/release-notes.mjs "release/BullBear-$version-win-x64.zip" | ConvertFrom-Json
+   $notes.name
+   $notes.body
+   ```
+
+4. 发布时使用生成的标题、正文和同一个 ZIP，再核对远端标签、附件大小、摘要和下载链接。旧版保留用于回退。

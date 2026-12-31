@@ -43,7 +43,9 @@ await launcher(dest,metadata)
 for (const name of ['web','node_modules/jsonc-parser','windows.cjs']) {
   await fs.cp(join(stage,name),join(runtime,name),{recursive:true})
 }
-for (const doc of ['README.md','ENTERPRISE.md','policy.example.json']) await fs.copyFile(doc,join(dest,doc))
+// Keep the full offline instructions in the file the Windows installer already copies.
+await fs.copyFile('docs/guide.md',join(dest,'README.md'))
+for (const doc of ['ENTERPRISE.md','policy.example.json']) await fs.copyFile(doc,join(dest,doc))
 await fs.copyFile('scripts/windows/install.ps1',join(dest,'Install-BullBear.ps1'))
 for(const name of ['BullBear-Web.cmd','BullBear-Desktop.cmd']){
   const launcher=await fs.readFile(join('scripts',name),'utf8')
