@@ -18,6 +18,9 @@ import {
   Plus,
   FileDiff,
   FileCode2,
+  FileText,
+  FileBraces,
+  Table2,
   AtSign,
   ChevronLeft,
   Files,
@@ -27,6 +30,13 @@ import { Source } from './editor'
 
 import type { ChangedFile, ChangeSet, Project, ProjectContent, Thread, Turn } from '../shared/contracts'
 
+function EntryIcon({ name, folder }: { name: string; folder: boolean }) {
+  if (folder) return <Folder className="entryFolder" />
+  if (/\.(md|txt|log|rst)$/i.test(name)) return <FileText />
+  if (/\.(json|yaml|yml|toml)$/i.test(name)) return <FileBraces className="entryConfig" />
+  if (/\.(tsv|csv)$/i.test(name)) return <Table2 className="entryTable" />
+  return <FileCode2 className="entryCode" />
+}
 export function ProjectFiles({
   project,
   refreshKey,
@@ -166,7 +176,7 @@ export function ProjectFiles({
               return (
                 <div key={name} className="fileEntry">
                   <button title={full} onClick={() => go(full)}>
-                    {folder ? <Folder /> : <FileCode2 />}
+                    <EntryIcon name={name} folder={folder} />
                     <span>{name}</span>
                     {folder && <ChevronRight />}
                   </button>

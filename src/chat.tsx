@@ -21,7 +21,7 @@ import { ArchiveRestore, ListPlus, CornerDownLeft } from 'lucide-react'
 import { CopyButton, ModelAnswer } from './answer'
 import { Attachments, largePaste, pastedText, readUploads } from './attachments'
 import {
-  Grid2X2Plus,
+  Plus,
   Paperclip,
   ArrowUp,
   ArrowUpRight,
@@ -1361,6 +1361,7 @@ export function PrivateChat({
           ) : (
             <section className="startChat">
               <h1>
+                {project ? <Folder aria-hidden="true" /> : <EngineIcon name={engine} />}
                 {project ? (
                   <button className="projectName" title={project.dir} onClick={() => showDetails('files')}>
                     {project.name}
@@ -1626,7 +1627,7 @@ export function PrivateChat({
                     aria-expanded={menu === 'extras'}
                     onClick={() => toggle('extras')}
                   >
-                    <Grid2X2Plus />
+                    <Plus />
                   </button>
                   {menu === 'extras' && (
                     <div className="miniMenu extras">
@@ -1995,9 +1996,7 @@ export function PrivateChat({
                         </button>
                         <button
                           aria-pressed={granted}
-                          disabled={
-                            !granted && (busy || !!thread?.queue?.length || !choice.configId || !found)
-                          }
+                          disabled={!granted && (busy || !!thread?.queue?.length || !choice.configId || !found)}
                           onClick={() => {
                             setMenu('')
                             if (!granted) setConfirm({ kind: 'authorize' })

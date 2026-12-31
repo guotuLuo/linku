@@ -114,10 +114,48 @@ const languageNames = new Map(
     powershell: 'PowerShell',
   })
 )
+const syntaxPath = '/syntax.js'
 function CodeBlock({ text, info }: { text: string; info: string }) {
   const [wrap, toggle] = useState(false)
   const language = md.utils.unescapeAll(info).trim().split(/\s+/, 1)[0]
   const label = languageNames.get(language.toLowerCase()) ?? language
+  const source = useRef<HTMLElement>(null)
+  useEffect(() => {
+    const element = source.current
+    if (!element || !CSS.highlights || label === '纯文本' || text.length > 16000 || !text) return
+    let timer: number | undefined
+    let active = false
+    let reset: (() => void) | undefined
+    const observer = new IntersectionObserver(
+      ([entry]) => {
+        active = entry.isIntersecting
+        window.clearTimeout(timer)
+        if (!active) {
+          reset?.()
+          reset = undefined
+        } else if (!reset) {
+          timer = window.setTimeout(async () => {
+            try {
+              const syntax: typeof import('./syntax') = await import(syntaxPath)
+              const target = element.firstChild
+              if (active && target instanceof Text && target.data === text)
+                reset = syntax.paintCode(target, language)
+            } catch {
+              // Plain text is already readable and copyable offline.
+            }
+          }, 130)
+        }
+      },
+      { rootMargin: '120px' }
+    )
+    observer.observe(element)
+    return () => {
+      active = false
+      observer.disconnect()
+      window.clearTimeout(timer)
+      reset?.()
+    }
+  }, [label, language, text])
   return (
     <div className="answerBlock" role="group" aria-label={label}>
       <div className="blockTools">
@@ -138,7 +176,7 @@ function CodeBlock({ text, info }: { text: string; info: string }) {
         <CopyButton text={text} label={label === '纯文本' ? '复制文本' : '复制代码'} />
       </div>
       <pre className={wrap ? 'wrapped' : ''}>
-        <code>{text}</code>
+        <code ref={source}>{text}</code>
       </pre>
     </div>
   )

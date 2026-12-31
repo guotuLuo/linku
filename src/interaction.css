@@ -47,8 +47,8 @@ button:focus-visible, summary:focus-visible, [role="button"]:focus-visible {
   border-radius: 8px;
 }
 .inputPanel:has(textarea:focus) {
-  border-color: color-mix(in srgb, var(--focus-ring) 54%, var(--edge));
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--focus-ring) 9%, transparent), var(--panel-shadow);
+  border-color: color-mix(in srgb, var(--focus-ring) 40%, var(--edge));
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--focus-ring) 7%, transparent), var(--panel-shadow);
 }
 button:is(.icon, .navitem, .modelToggle, .effort, .enginePick, .outline, .primary, .goButton):enabled:active,
 :is(.miniMenu,.modelOptions,.suggestions,.scopePicker,.threadMenu) button:enabled:active {

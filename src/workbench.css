@@ -1,18 +1,29 @@
 @font-face{font-family:Inter;src:url(/inter.woff2) format('woff2');font-style:normal;font-weight:100 900;font-display:swap}
 @font-face{font-family:'Noto SC';src:url(/noto-sc.woff2) format('woff2');font-style:normal;font-weight:100 900;font-display:swap}
-:root{
- --paper:#fff;--sidebar:#f6f7f9;--hover:#eaedf4;--ink:#192130;--text:#3e4859;--muted:#606a7b;
- --line:#e7eaf0;--edge:#d9dfe9;--accent:#20293b;--hot:#35425b;--peach:#e9eaf4;
- --green:#148465;--blue:#4364c9;--selection:#e4e8f4;--tint:#f0f3f8;--warn:#a74f18;--warm:#fff4e9;
- --shadow:0 1px 2px #0000000a,0 0 0 1px #00000006;
- font-family:"Segoe UI","Microsoft YaHei UI","Microsoft YaHei",Inter,"Noto SC",system-ui,sans-serif;
- font-size:14px;line-height:1.5
+/* One neutral ramp for the workspace. Accent indicates the active control,
+   never ordinary body text. Ship the two variable faces for offline use. */
+:root {
+ --paper:#fff;--sidebar:#f7f8fa;--hover:#eef0f4;--ink:#1c1e24;--text:#40434e;--muted:#6a6e7a;
+ --line:#e9ebf0;--edge:#dadde4;--accent:#252731;--hot:#404452;--peach:#eaedfa;
+ --green:#087653;--blue:#345cd7;--selection:#e8edf9;--tint:#f3f5f8;--warn:#a44c17;--warm:#fff4e9;
+ --shadow:0 1px 2px #15192608,0 0 0 1px #15192608;
+ --ui-font:Inter,"Noto SC","Microsoft YaHei UI",system-ui,sans-serif;
+ --mono-font:"SFMono-Regular","Cascadia Mono",Menlo,Consolas,"Noto SC",monospace;
+ font-family:var(--ui-font);
+ font-size:14px;
+ line-height:1.5;
+ font-kerning:normal;
 }
-[data-theme=dark]{
- --paper:#111418;--sidebar:#181b21;--hover:#232933;--ink:#ecf0f6;--text:#d0d6e0;--muted:#a4aebb;
- --line:#232934;--edge:#303745;--accent:#edf2fc;--hot:#d3deef;--on:#141a24;--peach:#2c3040;
- --green:#68d7ac;--blue:#a4bdff;--selection:#2b3242;--tint:#191f29;--warn:#ffb67f;--warm:#382a22
+:root.mac {
+ --ui-font:-apple-system,BlinkMacSystemFont,"PingFang SC",Inter,"Noto SC",sans-serif;
+ -webkit-font-smoothing:antialiased;
 }
+[data-theme=dark] {
+ --paper:#141519;--sidebar:#191a21;--hover:#24252e;--ink:#eff0f5;--text:#d1d3df;--muted:#a3a6b7;
+ --line:#2a2c35;--edge:#383b47;--accent:#eef0fa;--hot:#d3daed;--on:#171920;--peach:#2c3040;
+ --green:#69d9aa;--blue:#9aafff;--selection:#2b3144;--tint:#20222b;--warn:#ffb275;--warm:#362820;
+}
+::selection {background:light-dark(#ccdcff,#405284);color:var(--ink)}
 .expand{flex:1}
 button{min-height:31px;font-weight:450}
 button:focus-visible,.pick:focus-within{outline-color:var(--blue)}
@@ -45,7 +56,7 @@ svg{stroke-width:1.7}
 .sidebar .navitem svg{height:16px;width:16px}
 .sidebar .navitem.current,.sidebar .navitem.selected,.sidebar .navitem.current:hover:not(:disabled){background:var(--selection);box-shadow:none;color:var(--ink);font-weight:550}
 .sidebar .navitem.current svg{color:var(--ink)}
-em{background:var(--selection);color:var(--muted);font:500 12px/17px "Segoe UI",sans-serif;min-width:18px;height:17px}
+em{background:var(--selection);color:var(--muted);font:530 11px/17px var(--ui-font);font-variant-numeric:tabular-nums;min-width:18px;height:17px}
 .current em{background:var(--paper);color:var(--text)}
 .navbody{margin-top:8px}
 .navbody .label{gap:7px;margin:14px 10px 5px;font-size:13px}
@@ -63,13 +74,13 @@ em{background:var(--selection);color:var(--muted);font:500 12px/17px "Segoe UI",
 .account .person{width:29px;height:29px;background:var(--selection);margin-right:6px}
 .account small{font-size:11px}
 .account strong{font-weight:550}
-.toolbar{min-height:54px;height:54px;flex:none;padding:0 18px;gap:9px;border-bottom:1px solid transparent}
+.toolbar{min-height:54px;height:54px;flex:none;padding:0 18px;gap:9px;border-bottom:1px solid var(--line)}
 .toolbar .icon svg{height:16px;width:16px}
 .toolbar .desktopFold{margin-right:1px}
 .toolbar .backList{margin-inline:-7px -4px}
 .toolbar>svg{width:16px;height:16px;color:var(--muted)}
 .toolbar .glyph{height:23px;width:23px;border-radius:6px}
-.toolbar h1{font-size:15px;font-weight:600;color:var(--ink)}
+.toolbar h1{font-size:14px;font-weight:570;color:var(--ink)}
 .toolbar .newAgent{min-height:29px;padding:3px 11px;font-size:13px;gap:5px}
 .toolbar .newAgent svg{width:14px;height:14px}
 @media(min-width:721px){
@@ -142,7 +153,7 @@ em{background:var(--selection);color:var(--muted);font:500 12px/17px "Segoe UI",
 .exchange+.exchange{margin-top:36px}
 .questionLine{display:flex;justify-content:flex-end}
 .personalQuestion{max-width:85%;background:var(--tint);border-radius:16px 16px 5px 16px;padding:10px 15px;line-height:1.72;color:var(--ink);font-size:15px;white-space:pre-wrap;overflow-wrap:anywhere}
-.personalQuestion time{display:inline-block;margin-left:14px;color:var(--muted);font:11px/1.4 "Segoe UI",sans-serif;vertical-align:baseline}
+.personalQuestion time{display:inline-block;margin-left:14px;color:var(--muted);font:11px/1.4 var(--ui-font);font-variant-numeric:tabular-nums;vertical-align:baseline}
 .answerLine{margin-top:25px;scroll-margin-top:20px}
 .byline{display:flex;align-items:center;gap:8px;font-size:12px;color:var(--muted)}
 .byline .engine{gap:7px;font-weight:600;font-size:14px;color:var(--ink)}
@@ -151,21 +162,21 @@ em{background:var(--selection);color:var(--muted);font:500 12px/17px "Segoe UI",
 .prose{margin:9px 0 5px;white-space:normal}
 .prose p{line-height:inherit;color:inherit}
 .prose p+p,.prose .answerBlock,.prose ul,.prose ol,.prose blockquote{margin:.6em 0}
-.prose strong{font-weight:650}
+.prose strong{font-weight:600}
 .prose h1,.prose h2,.prose h3,.prose h4{margin:1em 0 .45em;color:var(--ink);font-size:1.08em}
 .prose h1{font-size:1.25em}
 .prose h2{font-size:1.17em}
 .prose li+li{margin-top:.15em}
 .prose ol,.prose ul{padding-left:1.75em}
-.prose code{border-radius:5px;padding:2px 5px;background:var(--tint);font:13px/1.68 Consolas,monospace}
-.answerBlock{max-width:100%;background:var(--tint);border:1px solid var(--line);border-radius:14px;overflow:hidden}
+.prose code{border-radius:5px;padding:2px 5px;background:var(--tint);font:13px/1.68 var(--mono-font)}
+.answerBlock{max-width:100%;background:light-dark(#f8f9fb,#1b1c23);border:1px solid var(--line);border-radius:12px;overflow:hidden}
 .blockTools{display:flex;align-items:center;gap:6px;height:45px;padding:4px 10px 0 19px;font-size:13px;font-weight:550;color:var(--ink);user-select:none}
 .blockTools>span{flex:1;margin-right:6px}
 .blockTools button.icon{color:var(--text);width:30px;height:30px}
 .blockTools button.icon:hover:not(:disabled){background:var(--selection);color:var(--ink)}
 .blockTools button svg{width:15px;height:15px}
 .blockTools .wrapCode[aria-pressed=true]{color:var(--blue);background:var(--paper)}
-.prose .answerBlock pre{margin:0;padding:3px 19px 15px;overflow:auto;white-space:pre;tab-size:4;scrollbar-width:thin;scrollbar-color:var(--edge) transparent;font:13px/1.7 Consolas,"Cascadia Mono",monospace}
+.prose .answerBlock pre{margin:0;padding:3px 19px 15px;overflow:auto;white-space:pre;tab-size:4;scrollbar-width:thin;scrollbar-color:var(--edge) transparent;font:13px/1.7 var(--mono-font)}
 .prose .answerBlock pre.wrapped{white-space:pre-wrap;overflow-wrap:anywhere}
 .prose .answerBlock code{padding:0;background:none;font:inherit;border-radius:0}
 .copySource{position:fixed;left:0;top:0;width:1px;height:1px;min-height:0;border:0;padding:0;opacity:0;pointer-events:none}
@@ -206,7 +217,7 @@ button.copyAction[data-result=failed],.blockTools button.copyAction[data-result=
 @keyframes pulse{0%,70%,100%{opacity:.25;transform:translateY(0)}35%{opacity:1;transform:translateY(-2px)}}
 .introSpace{display:block;flex:0 1 auto;padding-bottom:14px}
 .startChat{text-align:left}
-.startChat h1{font-size:22px;letter-spacing:0;font-weight:550;line-height:1.35}
+.startChat h1{font-size:22px;letter-spacing:-.025em;font-weight:595;line-height:1.35}
 .quickPrompts{display:flex;flex-wrap:wrap;gap:8px;margin-top:14px}
 .quickPrompts button{border-radius:8px;padding:4px 10px;gap:6px;min-height:30px;background:var(--surface);border:1px solid var(--line);color:var(--text);font-size:12px}
 .quickPrompts svg{height:14px;width:14px}

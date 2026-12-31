@@ -1,0 +1,172 @@
+// Compare native title bars, focus and both palettes with identical synthetic
+// histories. Run after npm run build, optionally pass a packaged app executable.
+const { _electron } = require('playwright-core')
+const assert = require('node:assert/strict')
+const fs = require('node:fs')
+const os = require('node:os')
+const path = require('node:path')
+const { seed } = require('../build/host/data')
+const { version } = require('../package.json')
+
+async function verify(root) {
+  const workspace = seed()
+  const directory = path.join(root, 'store')
+  const shots = process.env.LINKU_SCREENSHOTS
+  fs.mkdirSync(directory)
+  if (shots) fs.mkdirSync(shots, { recursive: true })
+  const samples = ['linku', 'market-data', 'design-system']
+  for (const name of samples) {
+    const dir = path.join(root, name)
+    fs.mkdirSync(path.join(dir, 'src'), { recursive: true })
+    fs.writeFileSync(path.join(dir, 'src', 'index.ts'), 'export const version = "1.0"')
+    fs.writeFileSync(path.join(dir, 'README.md'), '# ' + name)
+    workspace.projects.push({ id: name, name, dir, git: false })
+  }
+  workspace.lastProjectId = samples[0]
+  const answer = [
+    '已给本地队列加上断线恢复。重新连接时会先核对任务状态，避免重复执行。',
+    '',
+    '### 恢复逻辑',
+    '',
+    '在 §src/queue.ts§ 里，只有还没有回执的任务会继续执行。',
+    '',
+    '§§§typescript',
+    'export function pending(tasks: Task[]) {',
+    "  return tasks.filter(task => task.status === 'queued')",
+    '}',
+    '§§§',
+    '',
+    '**验证通过** · 重连后保留原顺序，已完成的任务保持不变。',
+  ]
+    .join('\n')
+    .replaceAll('§', '\x60')
+  for (const [i, [engine, title, projectId]] of [
+    ['Codex', '修复消息队列重复执行', 'linku'],
+    ['DSH', '重新整理移动端导航', 'linku'],
+    ['OpenCode', '补充会话同步测试', 'linku'],
+    ['Codex', '检查构建脚本', 'linku'],
+    ['DSH', '整理行情推送字段', 'market-data'],
+    ['Codex', '完善周报模板'],
+    ['DSH', '梳理本周待办事项'],
+    ['OpenCode', '解释这段 TypeScript'],
+  ].entries()) {
+    const at = Date.now() - (i + 1) * 60000
+    const pair = {
+      q: i ? title : '断线之后让队列继续执行，记得处理重复消息。',
+      a: i ? '已整理完成。' : answer,
+      at,
+      status: 'done',
+      duration: 16300,
+      actualModel: 'codex-local',
+      usage: { input: 3721, output: 462, cached: 2870, total: 4183 },
+    }
+    workspace.threads.push({ id: 'sample-' + i, engine, title, projectId, at, pairs: [pair] })
+  }
+  fs.writeFileSync(path.join(directory, 'workspace.json'), JSON.stringify(workspace))
+  const target = process.argv[2] && path.resolve(process.argv[2])
+  const app = await _electron.launch({
+    executablePath: target || process.env.LINKU_ELECTRON_TEST || require('electron'),
+    args: target ? [] : ['.'],
+    cwd: target ? path.dirname(target) : process.cwd(),
+    timeout: 30000,
+    env: {
+      ...process.env,
+      BULLBEAR_TEST_HIDDEN: '1',
+      BULLBEAR_DATA: root,
+      BULLBEAR_PORT: '0',
+      BULLBEAR_PUBLIC_URL: '',
+    },
+    chromiumSandbox: true,
+  })
+  try {
+    const page = await app.firstWindow({ timeout: 20000 })
+    const errors = []
+    page.on('pageerror', (e) => errors.push(e.message))
+    page.setDefaultTimeout(10000)
+    const info = await app.evaluate(({ app, BrowserWindow, Menu }) => {
+      const w = BrowserWindow.getAllWindows()[0]
+      w.webContents.setBackgroundThrottling(false)
+      if (app.isPackaged || process.platform === 'darwin') {
+        if (process.platform === 'win32') w.setOpacity(0)
+        w.setSkipTaskbar(true)
+        w.setIgnoreMouseEvents(true)
+        w.showInactive()
+      }
+      return { version: app.getVersion(), packaged: app.isPackaged, menus: !!Menu.getApplicationMenu() }
+    })
+    assert.equal(info.version, version)
+    if (target) assert.ok(info.packaged)
+    if (process.platform === 'darwin') assert.ok(info.menus)
+    const button = (name) => page.getByRole('button', { name, exact: true }).first()
+    const shot = async (name) => {
+      if (!shots) return
+      await page.evaluate(() => document.fonts.ready.then(() => true))
+      await page.waitForTimeout(240)
+      if (!target && process.platform === 'win32') {
+        const png = await app.evaluate(async ({ BrowserWindow }) =>
+          (await BrowserWindow.getAllWindows()[0].webContents.capturePage()).toPNG().toString('base64')
+        )
+        fs.writeFileSync(path.join(shots, 'desktop-' + name + '.png'), Buffer.from(png, 'base64'))
+      } else
+        await page.screenshot({ path: path.join(shots, 'desktop-' + name + '.png'), animations: 'disabled' })
+    }
+    const theme = async (colorScheme) => {
+      await page.emulateMedia({ colorScheme })
+      await page.waitForFunction((v) => document.documentElement.dataset.theme === v, colorScheme)
+    }
+    const check = async () => {
+      const box = await page.locator('.inputPanel:visible').first().boundingBox()
+      const size = await page.evaluate(() => [window.innerWidth, window.innerHeight])
+      assert.ok(
+        box && box.x > 0 && box.y > 0 && box.x + box.width <= size[0] + 1 && box.y + box.height <= size[1] + 1
+      )
+      const brand = await page.locator('.brandHome img').boundingBox()
+      if (process.platform === 'darwin') assert.ok(brand.x >= 66, 'Keep traffic lights unobscured')
+    }
+    await button('设置').waitFor()
+    await theme('light')
+    await button('新建个人会话').click()
+    await page.locator('.startChat').waitFor()
+    await check()
+    await shot('welcome')
+    const thread = page.locator('.thread').filter({ hasText: '修复消息队列重复执行' }).first()
+    if (!(await thread.isVisible())) await button('linku 的会话').click()
+    await thread.click()
+    await page.locator('.answerBlock').waitFor()
+    await page.mouse.move(490, 65)
+    await page.waitForFunction(() => CSS.highlights.get('code-keyword')?.size > 0)
+    assert.equal(
+      await page.locator('.answerBlock code').textContent(),
+      answer.split('\n').slice(7, 10).join('\n')
+    )
+    await check()
+    await shot('light')
+    await theme('dark')
+    await shot('dark')
+    await button('输入选项').click()
+    await page.locator('.miniMenu.extras').waitFor()
+    await shot('actions')
+    await page.keyboard.press('Escape')
+    await page.locator('.miniMenu.extras').waitFor({ state: 'hidden' })
+    await button('设置').click()
+    await page.locator('.settingsRail').waitFor()
+    await shot('preferences')
+    await page.keyboard.press('Escape')
+    await page.locator('dialog').first().waitFor({ state: 'hidden' })
+    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(825, 650))
+    await page.waitForTimeout(300)
+    await check()
+    await shot('compact')
+    assert.deepEqual(errors, [])
+    console.log('Native desktop appearance passed', process.platform, process.arch, info)
+  } finally {
+    await app.close()
+  }
+}
+const root = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'linku-appearance-')))
+verify(root)
+  .catch((err) => {
+    console.error(err)
+    process.exitCode = 1
+  })
+  .finally(() => fs.rmSync(root, { recursive: true, force: true, maxRetries: 5 }))

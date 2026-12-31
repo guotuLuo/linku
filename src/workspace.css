@@ -1,7 +1,7 @@
 /* Shared desktop and web surfaces */
 :root {
-  --surface: light-dark(#fff, #171d25);
-  --panel-shadow: 0 1px 3px light-dark(#222a3c07, #02071320), 0 8px 36px light-dark(#35416b09, #0000001f);
+  --surface: light-dark(#fff, #1c1e26);
+  --panel-shadow: 0 2px 4px light-dark(#1b253408, #0002), 0 8px 30px light-dark(#3039500a, #00000025);
   --control: #ffffff99;
   --control-line: #42547a18;
 }
@@ -11,16 +11,16 @@
 }
 
 .sidebar {
-  --muted: light-dark(#60697a, #b2acbf);
-  --hover: light-dark(#474a8010, #e8e4ff0d);
-  --selection: light-dark(#e5e9f0, #e3dcff18);
+  --muted: light-dark(#686d79, #aaa9bb);
+  --hover: light-dark(#242d4410, #e8e4ff0e);
+  --selection: light-dark(#e5eaf5, #a7b4ff21);
   background: var(--sidebar);
   box-shadow: inset -1px 0 var(--control-line);
 }
 [data-theme='dark'] .sidebar {
   background-image:
-    radial-gradient(ellipse 125% 75% at 0% 29%, #4d173438, transparent 92%),
-    linear-gradient(153deg, #25192f, #201a31 38%, #1a1d28 70%, #141928);
+    radial-gradient(ellipse 104% 64% at 0% 6%, #48266930, transparent),
+    linear-gradient(158deg, #201c2b, #1c1b27 40%, #181923 72%, #16171e);
 }
 :root.native .shell:not(.collapsed) .work {
   border-left: 0;
@@ -40,8 +40,8 @@
   overflow: hidden;
 }
 .brand img {
-  width: 27px;
-  height: 27px;
+  width: 25px;
+  height: 25px;
   border-radius: 8px;
 }
 .brand .icon {
@@ -51,18 +51,18 @@
   color: var(--ink);
 }
 .sidebar nav.workspaceNav {
-  margin-top: 10px;
+  margin-top: 9px;
 }
 .sidebar nav .navitem {
-  min-height: 39px;
-  gap: 12px;
+  min-height: 36px;
+  gap: 10px;
   color: var(--ink);
-  font-size: 14px;
-  font-weight: 400;
+  font-size: 13px;
+  font-weight: 470;
 }
 .sidebar nav .navitem svg {
-  width: 18px;
-  height: 18px;
+  width: 17px;
+  height: 17px;
   color: var(--text);
 }
 .navbody {
@@ -81,9 +81,9 @@
   margin-top: 17px;
 }
 .navbody .sectionToggle {
-  font-size: 13px;
+  font-size: 12px;
   gap: 6px;
-  font-weight: 530;
+  font-weight: 520;
 }
 .sectionToggle svg {
   opacity: 0.75;
@@ -98,8 +98,9 @@
   background: var(--hover);
 }
 .projectHeading .folderName {
-  font-size: 14px;
+  font-size: 13px;
   gap: 8px;
+  font-weight: 520;
   color: var(--ink);
 }
 .folderName svg {
@@ -107,19 +108,18 @@
   height: 16px;
 }
 .activeProject .folderName svg {
-  color: light-dark(#695cac, #beaff3);
+  color: var(--blue);
 }
 .sidebar .navitem.selected,
 .activeProject .projectHeading {
   background: var(--selection);
-  box-shadow:
-    inset 0 0 0 1px var(--control-line),
-    0 1px 4px #07152905;
+  border-color: transparent;
+  box-shadow: none;
 }
 .projectGroup .historyRow {
   margin-left: 12px;
   border-left: 1px solid var(--control-line);
-  padding-left: 5px;
+  padding-left: 6px;
 }
 .sidebar .historyRow .navitem.thread,
 .phoneThreads .navitem.thread {
@@ -128,16 +128,19 @@
   gap: 8px;
   padding-block: 6px;
   padding-left: 10px;
-  min-height: 34px;
-  font-size: 14px;
-  line-height: 20px;
+  min-height: 33px;
+  font-size: 13px;
+  line-height: 19px;
   font-weight: 400;
   color: var(--text);
   border-radius: 8px;
 }
 .sidebar .historyRow .navitem.thread.selected {
   color: var(--ink);
-  font-weight: 500;
+  font-weight: 530;
+}
+.navbody .thread:not(.selected) .engineIcon {
+  opacity: 0.86;
 }
 .thread > span {
   overflow: hidden;
@@ -175,20 +178,20 @@
   border-top-color: var(--control-line);
 }
 .threadActions button.icon {
-  width: 34px;
-  height: 34px;
-  border-radius: 50%;
-  background: var(--control);
-  border: 1px solid var(--control-line);
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+  background: none;
+  border: 0;
   color: var(--text);
 }
 .threadActions {
-  gap: 8px;
+  gap: 5px;
 }
 .toolbar .threadPath {
   color: var(--muted);
   font-weight: 400;
-  font-size: 14px;
+  font-size: 13px;
 }
 .threadActions button.icon[aria-pressed='true'] {
   background: var(--selection);
@@ -311,17 +314,18 @@
   padding-inline: 9px;
 }
 .personalQuestion {
-  background: light-dark(#edf0f9, #202636);
-  padding: 11px 16px;
-  border-radius: 19px 19px 6px 19px;
+  background: light-dark(#eff2fa, #242839);
+  padding: 10px 15px;
+  border-radius: 17px 17px 6px 17px;
+  font-size: 14px;
 }
 .byline .engine {
   font-size: 14px;
   gap: 8px;
 }
 .byline .engine svg {
-  width: 22px;
-  height: 22px;
+  width: 20px;
+  height: 20px;
 }
 .prose {
   line-height: 26px;
@@ -329,16 +333,19 @@
 }
 .blockTools {
   padding-top: 0;
-  background: var(--control);
+  background: light-dark(#f2f4f8, #21232c);
   border-bottom: 1px solid var(--line);
-  height: 40px;
+  height: 36px;
+  font-size: 12px;
+  font-weight: 510;
+  color: var(--text);
 }
 .prose .answerBlock pre {
   padding-top: 12px;
 }
 .changesRail,
 .detailRail {
-  background: light-dark(#f7f9fc, #121720);
+  background: light-dark(#fafbfc, #17181e);
 }
 .changesRail header {
   padding: 12px 12px 10px 16px;
@@ -458,4 +465,106 @@
   .newChatHome .footnote {
     height: 34px;
   }
+}
+
+/* Align the title, tree, and composer without scaling text or controls. */
+.brandHome {
+  font-weight: 690;
+  letter-spacing: -.55px;
+}
+.workspaceNav kbd {
+  margin-left: auto;
+  color: var(--muted);
+  font: 460 11px/1.5 var(--ui-font);
+  visibility: hidden;
+}
+.workspaceNav .navitem:is(:hover,:focus-visible) kbd { visibility: visible; }
+.navbody .thread .engineIcon,
+.projectHeading .folderName svg { flex-shrink: 0; }
+.toolbar .crumbDivider {
+  width: 13px;
+  height: 13px;
+  flex-shrink: 0;
+  color: var(--muted);
+  opacity: .62;
+}
+.toolbar h1:has(.sessionName,.threadRename) { gap: 7px; }
+.toolbar .threadActions button.icon:hover:enabled { color: var(--ink); background: var(--hover); }
+.startChat h1 {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.startChat h1 > svg {
+  width: 1.16em;
+  height: 1.16em;
+  flex: none;
+}
+.startChat h1 > svg:not(.engineIcon) { color: var(--muted); }
+.startChat h1 .projectName { min-width: 0; }
+.startChat .quickPrompts button {
+  border-color: var(--control-line);
+  border-radius: 9px;
+  color: var(--text);
+  font-weight: 445;
+  box-shadow: 0 1px 2px #1b234509;
+}
+.startChat .quickPrompts svg:first-child { color: var(--muted); }
+.startChat .quickPrompts button:hover:enabled svg { color: var(--blue); }
+.inputPanel { border-radius: 18px; }
+.inputActions .icon.attach {
+  background: var(--tint);
+  border-radius: 50%;
+}
+.inputActions .goButton:not(.stopButton):enabled {
+  color: white;
+  background-color: light-dark(#345ee0, #526bda);
+  border-color: #182c800e;
+  box-shadow: inset 0 1px 1px #ffffff26, 0 1px 3px #1927581f;
+}
+.inputActions .goButton:not(.stopButton):enabled:hover {
+  background-color: light-dark(#284fcf, #627bf2);
+}
+.inputActions .effort { background: none; font-size: 13px; }
+.taskMode button[aria-pressed=true] {
+  background: var(--surface);
+  box-shadow: 0 1px 3px #13172c12, 0 0 0 1px var(--control-line);
+}
+.byline > span:not(.engine),
+.responseTools { font-variant-numeric: tabular-nums; }
+.byline .modelTag {
+  padding-left: 8px;
+  border-left: 1px solid var(--edge);
+  line-height: 1.1;
+}
+.prose :is(h1,h2,h3,h4) { letter-spacing: -.012em; }
+.prose .answerBlock { margin-block: 13px; }
+.prose .answerBlock pre { padding: 13px 16px 14px; }
+.answerBlock .blockTools { padding-left: 16px; }
+.answerBlock .blockTools > svg { color: var(--muted); }
+.responseTools .tiny:enabled:hover,
+.responseTools .copyAction:enabled:hover { background-color: var(--hover); color: var(--ink); }
+@media(min-width: 721px) {
+  .chatColumn:not(.newChatHome) .inputPanel textarea { min-height: 48px; }
+  .prose { font-size: 15px; line-height: 1.78; }
+  .toolbar > .engineIcon { width: 18px; height: 18px; }
+}
+@media(max-width: 720px) {
+  .workspaceNav kbd { display: none; }
+  .sidebar .historyRow .navitem.thread { font-size: 14px; min-height: 38px; }
+}
+@media (forced-colors: active) {
+  .sidebar [aria-current=page], .taskMode button[aria-pressed=true] { outline: 1px solid Highlight; }
+}
+
+.changesRail .fileEntry .entryFolder:first-child { color: var(--blue); fill: var(--focus-tint); }
+.changesRail .fileEntry .entryCode:first-child { color: light-dark(#7554ba,#b89bf6); }
+.changesRail .fileEntry .entryConfig:first-child { color: light-dark(#9e561d,#ebad69); }
+.changesRail .fileEntry .entryTable:first-child { color: var(--green); }
+.byline > .engine > .engineIcon {
+  padding: 4px;
+  width: 28px;
+  height: 28px;
+  border-radius: 9px;
+  background: color-mix(in srgb, currentColor 9%, transparent);
 }

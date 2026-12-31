@@ -1027,7 +1027,12 @@ function Workspace({
       '新会话'
     ) : (
       <>
-        {project && <span className="threadPath">{project.name} / </span>}
+        {project && (
+          <>
+            <span className="threadPath">{project.name}</span>
+            <ChevronRight className="crumbDivider" aria-hidden="true" />
+          </>
+        )}
         {host ? (
           <ThreadTitle
             key={thread.id}
@@ -1194,6 +1199,7 @@ function Workspace({
             >
               <SquarePen />
               新建会话
+              <kbd aria-hidden="true">{shortcut('N')}</kbd>
             </button>
             {data.canBrowse && item(<FolderOpen />, '打开文件夹', chooseFolder, false)}
           </nav>
@@ -1325,12 +1331,7 @@ function Workspace({
               <strong title={data.user.name}>{data.user.name}</strong>
             </div>
             {data.user.device && (
-              <button
-                className="icon"
-                title="断开此设备"
-                aria-label="断开此设备"
-                onClick={() => logout(true)}
-              >
+              <button className="icon" title="断开此设备" aria-label="断开此设备" onClick={() => logout(true)}>
                 <LogOut />
               </button>
             )}
@@ -1546,8 +1547,7 @@ function Workspace({
         <Dialog title="删除个人会话？" close={close}>
           <section className="fields">
             删除工作台的「{deleteThread.title}」后无法恢复。
-            {(deleteThread.codexSession || deleteThread.dshSession) &&
-              deleteThread.engine + ' 会话仍会保留。'}
+            {(deleteThread.codexSession || deleteThread.dshSession) && deleteThread.engine + ' 会话仍会保留。'}
           </section>
           <footer>
             <button className="text" onClick={close}>

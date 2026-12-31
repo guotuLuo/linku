@@ -429,3 +429,9 @@ dialog:has(.blockButtons) {
     gap: 10px;
   }
 }
+
+::highlight(code-keyword) { color: light-dark(#8543ae,#cfabff); }
+::highlight(code-string) { color: var(--green); }
+::highlight(code-number) { color: light-dark(#9d5114,#ffb87b); }
+::highlight(code-name) { color: var(--blue); }
+::highlight(code-comment) { color: var(--muted); }

@@ -16,10 +16,10 @@ dialog.settingsDialog {
   backdrop-filter: none;
 }
 .settingsPage {
-  --settingsAccent: light-dark(#2656d9, #83aaff);
-  --settingsQuiet: light-dark(#70737d, #ababb5);
-  --settingsRail: light-dark(#f8f8f9, #161618);
-  --settingsBorder: light-dark(#e7e7eb, #36363a);
+  --settingsAccent: var(--blue);
+  --settingsQuiet: var(--muted);
+  --settingsRail: var(--sidebar);
+  --settingsBorder: var(--line);
   --settingsField: 224px;
   --settingsHeader: 50px;
   display: grid;
@@ -27,7 +27,7 @@ dialog.settingsDialog {
   grid-template-rows: var(--settingsHeader) minmax(0, 1fr);
   grid-template-areas: 'rail head' 'rail panel';
   height: 100%;
-  background: light-dark(#fcfcfd, #1b1b1d);
+  background: var(--paper);
 }
 .settingsPage small {
   color: var(--settingsQuiet);
@@ -91,7 +91,7 @@ dialog.settingsDialog {
   color: var(--ink);
 }
 .settingsRail nav button[aria-current] {
-  background: light-dark(white, #29292d);
+  background: var(--selection);
   box-shadow: var(--shadow);
   color: var(--ink);
   font-weight: 525;
@@ -329,10 +329,7 @@ dialog.settingsDialog {
   border: 1px solid var(--edge);
   background: var(--paper);
   color: var(--ink);
-  font:
-    400 13px/1.5 Inter,
-    'Noto SC',
-    sans-serif;
+  font: 400 13px/1.5 var(--ui-font);
   box-shadow: 0 1px 2px #00000008;
 }
 .settingsPage .prefSelect select {
