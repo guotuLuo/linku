@@ -1,0 +1,201 @@
+import Foundation
+import CryptoKit
+
+// Keep this small wire contract in sync with shared/phone.ts.
+// Dates in packets are milliseconds since the Unix epoch.
+struct Access: Decodable {
+    let reply, approve, stop: Bool
+    let start, edit, answer: Bool?
+}
+
+struct Project: Decodable, Identifiable {
+    let id, name: String
+}
+
+struct Approval: Decodable, Identifiable {
+    let requestId, kind, detail: String
+    let reason: String?
+    var id: String { requestId }
+}
+
+struct Questions: Decodable, Identifiable {
+    struct Item: Decodable, Identifiable {
+        struct Option: Decodable {
+            let label, description: String
+        }
+        let id, header, question: String
+        let isOther: Bool?
+        let options: [Option]?
+    }
+
+    let requestId: String
+    let questions: [Item]
+    var id: String { requestId }
+}
+
+struct Session: Decodable, Identifiable, Hashable {
+    struct Step: Decodable { let step, status: String }
+    struct Tool: Decodable { let label, status: String }
+
+    let id, title, engine, status: String
+    let project, model, phase, needs: String?
+    let at: Int64
+    let queue, changes: Int?
+    let tools: [Tool]?
+    let steps: [Step]?
+    let approval: Approval?
+    let input: Questions?
+    let editable: Bool?
+
+    var date: Date { Date(timeIntervalSince1970: Double(at) / 1000) }
+    var running: Bool { status == "busy" }
+    var attention: Bool { needs != nil || status == "error" }
+    var subtitle: String { [project, engine, model].compactMap { $0 }.joined(separator: " · ") }
+    var progress: String {
+        if needs == "approval" { return "待审批" }
+        if needs == "input" { return "待回答" }
+        if status == "error" { return "需查看" }
+        if !running { return (queue ?? 0) > 0 ? "排队中" : "已完成" }
+        switch phase {
+        case "waitingWriter": return "等待会话释放"
+        case "thinking": return "思考中"
+        case "formatting": return "整理回复"
+        case "tool": return "使用工具"
+        case "retry", "reconnecting": return "重新连接"
+        default: return "进行中"
+        }
+    }
+
+    static func == (lhs: Self, rhs: Self) -> Bool { lhs.id == rhs.id }
+    func hash(into hasher: inout Hasher) { hasher.combine(id) }
+}
+
+struct Message: Decodable, Identifiable {
+    let at: Int64
+    let q, a, status: String
+    let truncated: Bool?
+    var id: Int64 { at }
+}
+
+struct Page: Decodable {
+    let id: String
+    let turns: [Message]
+    let more: Bool
+}
+
+struct Overview: Decodable {
+    let revision, name: String
+    let expires: Int64
+    let rights: Access
+    let engines: [String]
+    let projects: [Project]
+    let records: [Session]
+    let thread: Page?
+}
+
+struct Request: Encodable {
+    enum Operation: String, Encodable {
+        case pair, sync, send, decide, answer, stop, logout
+    }
+    let request = UUID().uuidString.lowercased()
+    let op: Operation
+    var epoch: String?
+    var time: Int64?
+    var key, id, revision: String?
+    var before, at: Int64?
+    var question, engine, projectId, requestId: String?
+    var edit, allow: Bool?
+    var answers: [String]?
+
+    init(_ operation: Operation, session: Session? = nil) {
+        op = operation
+        id = session?.id
+        at = session?.at
+    }
+}
+
+struct Response: Decodable {
+    let request, epoch: String
+    let time: Int64
+    let id, error: String?
+    let status: Int?
+    let view: Overview?
+}
+
+struct LinkError: LocalizedError {
+    let message: String
+    let status: Int
+    init(_ message: String, status: Int = 0) {
+        self.message = message
+        self.status = status
+    }
+    var errorDescription: String? { message }
+}
+
+extension Data {
+    var base64URL: String {
+        base64EncodedString().replacingOccurrences(of: "+", with: "-")
+            .replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: "=", with: "")
+    }
+    init?(base64URL text: String) {
+        let standard = text.replacingOccurrences(of: "-", with: "+").replacingOccurrences(of: "_", with: "/")
+        self.init(base64Encoded: standard + String(repeating: "=", count: (4 - standard.utf8.count % 4) % 4))
+        guard base64URL == text else { return nil }
+    }
+}
+
+// A pairing code is deliberately not a website link or an iOS URL scheme.
+// Only the in-app scanner / paste action reads it. It is never sent to a browser.
+struct Device: Codable {
+    let origin: URL
+    let id: String
+    let key: Data
+
+    var address: String { origin.absoluteString.replacingOccurrences(of: "https://", with: "") }
+
+    static func invitation(_ value: String) throws -> Device {
+        let parts = value.trimmingCharacters(in: .whitespacesAndNewlines)
+            .split(separator: "|", omittingEmptySubsequences: false).map(String.init)
+        let invalid = LinkError("请扫描电脑上「设备配对」里的 linku 二维码")
+        guard value.utf8.count <= 512, parts.count == 4, parts[0] == "linku1",
+              let url = URL(string: parts[1]), let host = url.host, !host.isEmpty,
+              url.user == nil, url.password == nil, url.query == nil, url.fragment == nil,
+              url.path.isEmpty, url.absoluteString == parts[1],
+              UUID(uuidString: parts[2])?.uuidString.lowercased() == parts[2],
+              let secret = Data(base64URL: parts[3]), secret.count == 32 else { throw invalid }
+        var secure = url.scheme == "https"
+        #if LINKU_TESTS || (DEBUG && targetEnvironment(simulator))
+        secure = secure || (url.scheme == "http" && host == "127.0.0.1")
+        #endif
+        guard secure else { throw LinkError("中转地址必须使用 HTTPS") }
+        return Device(origin: url, id: parts[2], key: secret)
+    }
+}
+
+struct Packet: Codable {
+    let id: String
+    let box: String
+
+    struct Reply: Decodable { let box: String }
+    init(_ request: Request, using device: Device) throws {
+        id = device.id
+        let sealed = try AES.GCM.seal(JSONEncoder().encode(request),
+            using: SymmetricKey(data: device.key), authenticating: Data("linku/1/phone/\(id)".utf8))
+        guard let bytes = sealed.combined else { throw LinkError("无法加密消息") }
+        box = bytes.base64URL
+    }
+
+    static func decode(_ data: Data, using device: Device, request: String) throws -> Response {
+        let invalid = LinkError("无法验证电脑回复")
+        guard let reply = try? JSONDecoder().decode(Reply.self, from: data),
+              let bytes = Data(base64URL: reply.box),
+              let sealed = try? AES.GCM.SealedBox(combined: bytes),
+              let text = try? AES.GCM.open(sealed, using: SymmetricKey(data: device.key),
+                                         authenticating: Data("linku/1/desktop/\(device.id)".utf8)),
+              let result = try? JSONDecoder().decode(Response.self, from: text),
+              result.request == request, UUID(uuidString: result.epoch) != nil,
+              (0...9_007_199_254_740_991).contains(result.time) else { throw invalid }
+        if let error = result.error { throw LinkError(error, status: result.status ?? 400) }
+        return result
+    }
+}

@@ -1,0 +1,47 @@
+name: iOS verification
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  iphone:
+    runs-on: macos-latest
+    timeout-minutes: 20
+    steps:
+      - name: Fetch the requested SHA-256 commit
+        run: |
+          git clone --depth 1 --branch "$GITHUB_REF_NAME" "https://github.com/$GITHUB_REPOSITORY.git" .
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+      - name: Check iPhone device build and start simulator
+        run: |
+          set -eo pipefail
+          xcodebuild -version
+          plutil -lint ios/linku.xcodeproj/project.pbxproj
+          phone=$(xcrun simctl list devices available -j | python3 -c '
+          import json,sys
+          systems=json.load(sys.stdin)["devices"]
+          print(next(d["udid"] for k in sorted(systems,reverse=True) if "iOS" in k for d in systems[k] if d["name"].startswith("iPhone")))')
+          echo "PHONE=$phone" >> "$GITHUB_ENV"
+          xcrun simctl boot "$phone"
+          xcodebuild -quiet -project ios/linku.xcodeproj -scheme linku -configuration Release -destination 'generic/platform=iOS' -derivedDataPath "$RUNNER_TEMP/ios" CODE_SIGNING_ALLOWED=NO build
+      - name: Launch linku on iPhone Simulator
+        run: |
+          set -eo pipefail
+          xcrun simctl bootstatus "$PHONE" -b
+          xcodebuild -quiet -project ios/linku.xcodeproj -scheme linku -configuration Debug -destination "platform=iOS Simulator,id=$PHONE" -derivedDataPath "$RUNNER_TEMP/ios" build
+          app="$RUNNER_TEMP/ios/Build/Products/Debug-iphonesimulator/linku.app"
+          xcrun simctl install "$PHONE" "$app"
+          xcrun simctl launch "$PHONE" io.github.guotuLuo.linku -AppleLanguages '(zh-Hans)' -AppleLocale zh_CN
+          sleep 4
+          xcrun simctl io "$PHONE" screenshot "$RUNNER_TEMP/pairing.png"
+          xcrun simctl terminate "$PHONE" io.github.guotuLuo.linku
+      - name: Save the fresh simulator screenshot
+        uses: actions/upload-artifact@v4
+        with:
+          name: iphone-simulator
+          path: ${{ runner.temp }}/pairing.png
+          retention-days: 3
+          if-no-files-found: error

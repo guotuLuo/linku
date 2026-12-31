@@ -1,0 +1,215 @@
+import SwiftUI
+import LocalAuthentication
+
+struct Workspace: View {
+    @EnvironmentObject private var store: Store
+    var body: some View {
+        NavigationStack(path: $store.path) {
+            TabView(selection: $store.tab) {
+                Sessions(pending: false)
+                    .tabItem { Label("会话", systemImage: "bubble.left.and.bubble.right") }
+                    .tag(Store.Tab.sessions)
+                Sessions(pending: true)
+                    .tabItem { Label("待处理", systemImage: "checklist") }
+                    .badge(store.records.filter(\.attention).count)
+                    .tag(Store.Tab.pending)
+                DeviceSettings()
+                    .tabItem { Label("设备", systemImage: "desktopcomputer") }
+                    .tag(Store.Tab.device)
+            }
+            .navigationBarTitleDisplayMode(.inline)
+            .navigationTitle(store.tab.rawValue)
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) { Wordmark() }
+                ToolbarItem(placement: .principal) { Color.clear.frame(width: 1, height: 1) }
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button { store.refresh() } label: {
+                        HStack(spacing: 6) {
+                            Circle().fill(store.online ? Color.green : Color.secondary).frame(width: 7, height: 7)
+                            Text(store.online ? "电脑在线" : (store.network != nil ? "离线" : "连接中"))
+                            Image(systemName: "arrow.clockwise")
+                        }.font(.footnote).foregroundStyle(.secondary)
+                    }.accessibilityLabel("刷新连接")
+                }
+            }
+            .navigationDestination(for: Store.Screen.self) { screen in
+                Conversation(screen: screen)
+            }
+        }
+    }
+}
+
+struct ConnectionWarning: View {
+    @EnvironmentObject private var store: Store
+    var body: some View {
+        if let reason = store.network {
+            Button { store.refresh() } label: {
+                Label(reason, systemImage: "wifi.exclamationmark")
+                    .font(.footnote).multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal).padding(.vertical, 12)
+                    .foregroundStyle(.orange).background(Color.orange.opacity(0.08))
+            }.buttonStyle(.plain)
+        }
+    }
+}
+
+private struct Sessions: View {
+    @EnvironmentObject private var store: Store
+    @State private var query = ""
+    let pending: Bool
+
+    private var sessions: [Session] {
+        let term = query.trimmingCharacters(in: .whitespaces)
+        return store.records.filter {
+            (!pending || $0.attention) && (term.isEmpty || ($0.title + " " + $0.subtitle).localizedCaseInsensitiveContains(term))
+        }
+    }
+
+    var body: some View {
+        let list = sessions
+        VStack(spacing: 0) {
+            ConnectionWarning()
+            HStack {
+                Text(pending ? "待处理" : "会话").font(.largeTitle.bold())
+                Spacer()
+                if !pending && store.canStart {
+                    NavigationLink(value: Store.Screen.compose) {
+                        Image(systemName: "square.and.pencil").font(.title2)
+                            .frame(width: 44, height: 44).contentShape(.rect)
+                    }.disabled(!store.online).accessibilityLabel("新建会话")
+                }
+            }.padding(.horizontal, 20).padding(.vertical, 6)
+            if !store.records.isEmpty && (!pending || store.records.contains(where: \.attention)) {
+                HStack {
+                    Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+                    TextField("搜索会话、项目或引擎", text: $query)
+                        .autocorrectionDisabled().textInputAutocapitalization(.never)
+                    if !query.isEmpty {
+                        Button { query = "" } label: { Image(systemName: "xmark.circle.fill") }
+                            .accessibilityLabel("清除").foregroundStyle(.secondary)
+                    }
+                }
+                .padding(.vertical, 9).padding(.horizontal, 12)
+                .background(Color(uiColor: .tertiarySystemFill), in: .rect(cornerRadius: 12))
+                .padding(.horizontal, 20).padding(.top, 5)
+            }
+            if store.overview == nil {
+                Spacer()
+                if store.network == nil { ProgressView() }
+                else { ContentUnavailableView("暂时无法连接", systemImage: "desktopcomputer.trianglebadge.exclamationmark") }
+                Spacer()
+            } else if list.isEmpty {
+                if !query.isEmpty { ContentUnavailableView.search(text: query) }
+                else if pending { ContentUnavailableView("没有待处理的请求", systemImage: "checkmark.circle") }
+                else {
+                    ContentUnavailableView("还没有会话", systemImage: "bubble.left.and.bubble.right",
+                        description: Text(store.canStart ? "点右上角新建会话" : "在电脑「设备配对」中选择允许访问的会话"))
+                }
+            } else {
+                List {
+                    group(pending ? "等待回应" : "进行中", list.filter(\.running))
+                    group(pending ? "需查看" : "最近", list.filter { !$0.running })
+                }
+                .listStyle(.insetGrouped).contentMargins(.top, 20, for: .scrollContent)
+                .scrollDismissesKeyboard(.immediately).scrollContentBackground(.hidden)
+                .refreshable { store.refresh() }
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .background(Backdrop())
+    }
+
+    @ViewBuilder
+    private func group(_ title: String, _ rows: [Session]) -> some View {
+        if !rows.isEmpty {
+            Section {
+                ForEach(rows) { session in
+                    NavigationLink(value: Store.Screen.conversation(session.id)) {
+                        HStack(spacing: 12) {
+                            EngineMark(engine: session.engine)
+                            VStack(alignment: .leading, spacing: 5) {
+                                HStack {
+                                    Text(session.title).font(.body.weight(.medium)).lineLimit(1)
+                                    Spacer(minLength: 2)
+                                    Text(session.date, format: Calendar.current.isDateInToday(session.date)
+                                         ? .dateTime.hour().minute() : .dateTime.month(.defaultDigits).day())
+                                        .font(.caption).foregroundStyle(.secondary).fixedSize()
+                                }
+                                HStack {
+                                    Text(session.subtitle).lineLimit(1).foregroundStyle(.secondary)
+                                    Spacer(minLength: 2)
+                                    Text(session.progress).foregroundStyle(session.attention ? Color.orange :
+                                        session.running ? Color.accentColor : Color.secondary).fixedSize()
+                                }.font(.caption)
+                            }
+                        }.padding(.vertical, 3)
+                    }
+                }
+            } header: { Text("\(title)  \(rows.count)").textCase(nil) }
+        }
+    }
+}
+
+private struct DeviceSettings: View {
+    @EnvironmentObject private var store: Store
+    @AppStorage("lockOnBackground") private var lock = false
+    @State private var remove = false
+    @State private var local = false
+
+    private func permissions(_ access: Access) -> String {
+        let values = [(access.start == true, "新建"), (access.reply, "续聊"), (access.stop, "停止"),
+                      (access.answer == true, "回答"), (access.approve, "审批"), (access.edit == true, "本轮编辑")]
+        let active = values.filter { $0.0 }.map { $0.1 }
+        return active.isEmpty ? "仅查看" : active.joined(separator: "、")
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            ConnectionWarning()
+            Text("设备").font(.largeTitle.bold()).frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 20).padding(.vertical, 6)
+            Form {
+                Section("当前连接") {
+                    LabeledContent("设备名称", value: store.overview?.name ?? "iPhone")
+                    LabeledContent("中转地址", value: store.device?.address ?? "—")
+                    if let view = store.overview {
+                        LabeledContent("有效期至") {
+                            Text(Date(timeIntervalSince1970: Double(view.expires) / 1000),
+                                 format: .dateTime.month().day().hour().minute())
+                        }
+                    }
+                }
+                if let view = store.overview {
+                    Section("电脑已授权") {
+                        LabeledContent("可见会话", value: "\(view.records.count)")
+                        LabeledContent("可用项目", value: view.projects.isEmpty ? "无" : view.projects.map(\.name).joined(separator: "、"))
+                        LabeledContent("可用操作", value: permissions(view.rights))
+                    }
+                }
+                Section {
+                    Toggle("返回 App 时验证身份", isOn: Binding(get: { lock }, set: { new in
+                        if new && !LAContext().canEvaluatePolicy(.deviceOwnerAuthentication, error: nil) {
+                            store.problem = "请先在 iPhone 上设置解锁密码。"
+                        } else { lock = new }
+                    }))
+                }
+                Section {
+                    Button(store.online ? "解除配对" : "清除本机连接", role: .destructive) {
+                        local = !store.online
+                        remove = true
+                    }.disabled(store.working)
+                }
+            }
+            .scrollContentBackground(.hidden).contentMargins(.top, 20, for: .scrollContent)
+        }
+        .background(Backdrop())
+        .confirmationDialog(local ? "清除本机连接？" : "解除与电脑的配对？", isPresented: $remove, titleVisibility: .visible) {
+            Button(local ? "清除本机连接" : "解除配对", role: .destructive) {
+                Task { await store.disconnect(onlyHere: local) }
+            }
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text(local ? "电脑离线，请稍后在电脑上撤销授权。" : "电脑上的会话和运行中的任务会保留。")
+        }
+    }
+}
