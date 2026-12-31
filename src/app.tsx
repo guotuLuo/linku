@@ -1,4 +1,7 @@
 import { WindowControls, syncFrameTheme } from './frame'
+import { TaskDesk, taskList } from './operations'
+import { ListChecks } from 'lucide-react'
+import { mergeFeed, useHistories } from './feed'
 import { Panel, WorkbenchLayout } from './panels'
 import { createRoot } from 'react-dom/client'
 import { useState, useEffect, useLayoutEffect, useRef, useCallback } from 'react'
@@ -69,6 +72,7 @@ import './settings.css'
 import './attachments.css'
 import './workspace.css'
 import './desk.css'
+import './operations.css'
 import { Handoff } from './usage'
 import { ExportThread } from './export'
 import type { DetailsMode, InitialChat } from './chat'
@@ -91,7 +95,7 @@ interface Route {
 type Nav = (page: Route['page'], id?: string | null, initial?: InitialChat) => void
 type Modal =
   | { type: 'editor'; agent: EditableAgent | null }
-  | { type: 'settings' | 'search' }
+  | { type: 'settings' | 'search' | 'desk' }
   | { type: 'delete'; id: string }
 type Open = (id: string) => void
 type Edit = (agent: EditableAgent | null) => void
@@ -614,8 +618,9 @@ function Workspace({
   const prefs = snapshot.preferences ?? defaultPreferences
   const showTeam = host ? prefs.teamUI : (snapshot.remote?.teamUI ?? true)
   // Limit personal search and navigation to the user's own sessions. Server permissions are separate.
-  const data = showTeam ? snapshot : { ...snapshot, agents: [], tickets: [] }
-  const homeProject = prefs.start === 'project' ? data.lastProjectId : undefined
+  const [split, setSplitId] = useState(''),
+    [pickSplit, chooseSplit] = useState(false)
+  const homeProject = prefs.start === 'project' ? snapshot.lastProjectId : undefined
   const [route, go] = useState<Route>(() =>
     host ? { page: 'private', initial: { projectId: homeProject } } : { page: showTeam ? 'team' : 'private' }
   )
@@ -633,12 +638,21 @@ function Workspace({
   const [menu, setMenu] = useState<(MenuAnchor & { id: string }) | null>(null)
   const dismissMenu = useCallback(() => setMenu(null), [])
   const [threadDialog, dialogFor] = useState<{ id: string; type: 'transfer' | 'export' }>()
+  const [usage, usageView] = useState(false)
+  const {
+    data: loaded,
+    waiting,
+    failed,
+  } = useHistories(
+    snapshot,
+    [route.id, split, threadDialog?.id, menu?.id],
+    modal?.type === 'search' || (modal?.type === 'settings' && usage)
+  )
+  const data = showTeam ? loaded : { ...loaded, agents: [], tickets: [] }
   const dialogThread = data.threads.find((t) => t.id === threadDialog?.id)
   const menuThread = menu && data.threads.find((t) => t.id === menu.id)
   const deleteThread = modal?.type === 'delete' && data.threads.find((t) => t.id === modal.id)
   const menuFor = (t: Thread) => (host ? (anchor: MenuAnchor) => setMenu({ ...anchor, id: t.id }) : undefined)
-  const [split, setSplitId] = useState(''),
-    [pickSplit, chooseSplit] = useState(false)
   const side = data.threads.find(
     (t) => t.id === split && t.id !== route.id && !t.archived && route.page === 'private'
   )
@@ -690,7 +704,9 @@ function Workspace({
     .filter((a) => a !== undefined)
   const close = () => setModal(null)
   const previousSelection = useRef<{ id: string; restore: () => void } | null>(null)
+  const flushProject = useRef<(() => Promise<void>) | null>(null)
   const nav: Nav = (page, id, initial) => {
+    if (page !== 'private') void flushProject.current?.()
     previousSelection.current = null
     dismissMenu()
     if (page !== 'private' || id === split) setSplit('')
@@ -741,13 +757,21 @@ function Workspace({
   const create = () => nav('private', null, { key: Date.now(), text: '' })
   const newProjectChat = (projectId: string) =>
     nav('private', null, {
-      ...(prefs.engine === 'auto' ? draft.current : {}),
+      ...(prefs.engine === 'auto' && !data.presets?.some((p) => p.projectId === projectId)
+        ? draft.current
+        : {}),
       text: '',
       key: Date.now(),
       projectId,
     })
   const changeFolder = (projectId?: string) =>
-    nav('private', null, { ...draft.current, key: Date.now(), projectId })
+    nav('private', null, {
+      ...(projectId && data.presets?.some((p) => p.projectId === projectId)
+        ? { text: draft.current?.text }
+        : draft.current),
+      key: Date.now(),
+      projectId,
+    })
   const perform: Perform = async (name, body) => {
     try {
       setWarning('')
@@ -760,8 +784,17 @@ function Workspace({
   // Persist the final project only once after rapid clicks or an inline rename.
   useEffect(() => {
     if (!host || !project || project.id === data.lastProjectId) return
-    const timer = window.setTimeout(() => void perform('select-project', { projectId: project.id }), 300)
-    return () => window.clearTimeout(timer)
+    const persist = async () => {
+      window.clearTimeout(timer)
+      flushProject.current = null
+      await perform('select-project', { projectId: project.id })
+    }
+    const timer = window.setTimeout(persist, 300)
+    flushProject.current = persist
+    return () => {
+      flushProject.current = null
+      window.clearTimeout(timer)
+    }
   }, [host, project?.id, data.lastProjectId])
   const chooseFolder = async () => {
     const result = await perform('add-project', {})
@@ -809,6 +842,7 @@ function Workspace({
   const threads = data.threads
     .filter((t) => !t.archived)
     .sort((a, b) => Number(!!b.pinned) - Number(!!a.pinned) || b.at - a.at)
+  const tasks = host ? taskList(data) : []
   const recent = threads.filter((t) => !t.projectId)
   useEffect(() => {
     if (route.page !== 'private' || thread?.archived) return
@@ -852,7 +886,7 @@ function Workspace({
         <span>{t.title}</span>
         {unread.includes(t.id) && <i className="unread" title="未读" />}
         {t.pinned && <Pin className="pinned" />}
-        {data.activity?.[t.id]?.approval ? (
+        {data.activity?.[t.id]?.approval || data.activity?.[t.id]?.input ? (
           <small className="needsAction">待确认</small>
         ) : last?.status === 'busy' ? (
           <LoaderCircle className="spin" />
@@ -883,6 +917,10 @@ function Workspace({
         e.preventDefault()
         setDrawer(false)
         setModal({ type: 'settings' })
+      }
+      if (host && e.key.toLowerCase() === 'j') {
+        e.preventDefault()
+        setModal({ type: 'desk' })
       }
       if (e.key.toLowerCase() === 'k') {
         e.preventDefault()
@@ -940,18 +978,23 @@ function Workspace({
       </>
     )
     mark = thread ? <EngineIcon name={thread.engine} /> : null
-    body = (
-      <PrivateChat
-        key={thread?.id || route.initial?.key || 'new'}
-        {...{ data, thread, perform, details, showDetails, filePath, setFilePath, pendingDrafts }}
-        draft={draft}
-        beside={setSplit}
-        chooseFolder={chooseFolder}
-        clearFolder={() => changeFolder()}
-        initial={route.initial}
-        open={(id, initial) => nav('private', id, initial)}
-      />
-    )
+    body =
+      thread && waiting(thread.id) ? (
+        <div className="center">
+          <LoaderCircle className="spin" />
+        </div>
+      ) : (
+        <PrivateChat
+          key={thread?.id || route.initial?.key || 'new'}
+          {...{ data, thread, perform, details, showDetails, filePath, setFilePath, pendingDrafts }}
+          draft={draft}
+          beside={setSplit}
+          chooseFolder={chooseFolder}
+          clearFolder={() => changeFolder()}
+          initial={route.initial}
+          open={(id, initial) => nav('private', id, initial)}
+        />
+      )
     if (project || (thread && (!host || thread.archived)))
       tools = (
         <div className="threadActions">
@@ -1091,6 +1134,17 @@ function Workspace({
             {!cs && item(<Inbox />, '收件箱', () => nav('inbox'), route.page === 'inbox', pending)}
           </nav>
         )}
+        {!!tasks.length && (
+          <nav>
+            {item(
+              <ListChecks />,
+              tasks[0].group === 0 ? '等我处理' : tasks[0].group === 1 ? '进行中' : '待验收',
+              () => setModal({ type: 'desk' }),
+              false,
+              tasks.filter((t) => t.group === tasks[0].group).length
+            )}
+          </nav>
+        )}
         <div className="navbody" ref={sideList}>
           {host && data.projects.length > 0 && (
             <section className="projectTree" aria-label="项目">
@@ -1159,7 +1213,10 @@ function Workspace({
             item(
               preview ? <Layers /> : <Headset />,
               preview ? '返回工作台' : '客服端预览',
-              switchRole,
+              async () => {
+                await flushProject.current?.()
+                switchRole()
+              },
               false
             )}
           {loggingOut && (
@@ -1273,6 +1330,7 @@ function Workspace({
             </div>
           )}
         </header>
+        {failed && <div className="warning">正在重新读取本机会话…</div>}
         {warning && (
           <button className="warning" onClick={() => setWarning('')}>
             {warning}
@@ -1281,7 +1339,7 @@ function Workspace({
         {route.page === 'private' ? (
           <div className={'panes' + (side ? ' divided' : '')}>
             {body}
-            {side && (
+            {side && !waiting(side.id) && (
               <div className="secondary">
                 <PrivateChat
                   key={side.id}
@@ -1340,11 +1398,21 @@ function Workspace({
           </nav>
         )}
       </main>
+      {host && modal?.type === 'desk' && (
+        <TaskDesk
+          {...{ data, save, close }}
+          rows={tasks}
+          open={(id, review) => {
+            close()
+            nav('private', id, { review: review ? Date.now() : undefined })
+          }}
+        />
+      )}
       {modal?.type === 'search' && <SearchPanel {...{ data, nav, close }} />}
-      {host && dialogThread && threadDialog?.type === 'export' && (
+      {host && dialogThread && !waiting(dialogThread.id) && threadDialog?.type === 'export' && (
         <ExportThread thread={dialogThread} close={() => dialogFor(undefined)} />
       )}
-      {host && dialogThread && threadDialog?.type === 'transfer' && (
+      {host && dialogThread && !waiting(dialogThread.id) && threadDialog?.type === 'transfer' && (
         <Handoff
           data={data}
           perform={perform}
@@ -1397,7 +1465,7 @@ function Workspace({
       )}
       {modal?.type === 'settings' && (
         <WorkbenchSettings
-          {...{ data, prefs, save, close }}
+          {...{ data, prefs, save, close, usageView }}
           openThread={(id) => {
             close()
             nav('private', id)
@@ -1445,11 +1513,29 @@ function App() {
     [preview, previewAs] = useState(false)
   const readId = useRef(0)
   const currentPreview = useRef(false)
+  const feed = useRef<{ epoch?: string; seq?: number }>({})
+  const listener = useRef<AbortController | null>(null)
   const refresh = useCallback(
-    async (view = preview) => {
+    async (view = preview, wait = false) => {
       if (view !== currentPreview.current) return
+      if (wait && listener.current) return
       const id = ++readId.current
       try {
+        if (hasHost() && !view) {
+          listener.current?.abort()
+          const ctl = (listener.current = new AbortController())
+          try {
+            const msg = await api('watch', { ...feed.current, wait }, false, ctl.signal)
+            if (id === readId.current) {
+              feed.current = { epoch: msg.epoch, seq: msg.seq }
+              setOffline(false)
+              setData((old) => (old ? mergeFeed(old, msg) : (msg.base ?? null)))
+            }
+          } finally {
+            if (listener.current === ctl) listener.current = null
+          }
+          return
+        }
         const next = await api('state', {}, view)
         if (id === readId.current) {
           setOffline(false)
@@ -1467,21 +1553,32 @@ function App() {
   )
   useEffect(() => {
     boot()
-      .then(setData)
+      .then((s) => {
+        if ('epoch' in s && typeof s.epoch === 'string') feed.current = { epoch: s.epoch, seq: s.seq }
+        setData(s)
+      })
       .catch((err) => setReason(err.message))
   }, [])
   const loaded = !!data,
     working = !!data?.running?.length
   useEffect(() => {
     if (!loaded) return
-    const timer = setInterval(() => refresh(), working ? 450 : 2200)
+    let done = false,
+      timer = 0
+    const watch = async () => {
+      await refresh(preview, true)
+      if (!done)
+        timer = window.setTimeout(watch, offline ? 1800 : hasHost() && !preview ? 65 : working ? 450 : 2200)
+    }
+    void watch()
     const focus = () => refresh()
     window.addEventListener('focus', focus)
     return () => {
-      clearInterval(timer)
+      done = true
+      clearTimeout(timer)
       window.removeEventListener('focus', focus)
     }
-  }, [refresh, loaded, working])
+  }, [refresh, loaded, working, offline, preview])
   const save: Save = async (name, body) => {
     const result = await api(name, body, preview)
     await refresh()
@@ -1504,6 +1601,8 @@ function App() {
         switchRole={async () => {
           try {
             const next = await api('state', {}, !preview)
+            listener.current?.abort()
+            feed.current = {}
             readId.current++
             currentPreview.current = !preview
             setData(next)

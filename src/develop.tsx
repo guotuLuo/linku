@@ -22,6 +22,11 @@ export function ReviewTurn({
     [confirm, ask] = useState(false)
   const [block, choose] = useState<{ file: string; hunk: number; action: 'accept' | 'reject' }>()
   const [waiting, wait] = useState(false)
+  const [source, scope] = useState<'turn' | 'session' | 'git'>('turn')
+  const [batch, collect] = useState<string[]>([]),
+    [multi, enable] = useState(false),
+    [split, compare] = useState(false)
+  const annotate = multi ? (s: string) => collect((old) => [...old, s]) : comment
   const turn = thread.pairs[index]
   const decide = async (d: NonNullable<typeof block>) => {
     if (waiting) return
@@ -36,27 +41,99 @@ export function ReviewTurn({
     wait(false)
   }
   useEffect(() => {
-    api('review', { id: thread.id, index }).then(set, (e) => fail(errorMessage(e)))
-  }, [thread.id, index])
+    let active = true
+    set(undefined)
+    choose(undefined)
+    select([])
+    ask(false)
+    fail('')
+    const call =
+      source === 'git'
+        ? api('changes', { projectId: thread.projectId! })
+        : api('review', { id: thread.id, index, scope: source === 'session' ? 'session' : undefined })
+    call.then(
+      (v) => {
+        if (active) set(v)
+      },
+      (e) => {
+        if (active) fail(errorMessage(e))
+      }
+    )
+    return () => {
+      active = false
+    }
+  }, [thread.id, index, source])
   return (
     <Dialog title={'第 ' + (index + 1) + ' 轮变更'} close={close}>
-      <section className="fields">
+      <section className="fields reviewBody">
+        <div className="spread">
+          <div className="segments">
+            {(['turn', 'session', 'git'] as const).map((s) => (
+              <button key={s} disabled={waiting} aria-pressed={source === s} onClick={() => scope(s)}>
+                {{ turn: '本轮', session: '整个会话', git: 'Git 未提交' }[s]}
+              </button>
+            ))}
+          </div>
+          <button className="outline" onClick={() => compare(!split)}>
+            {split ? '统一视图' : '左右对比'}
+          </button>
+        </div>
         <small>
-          本轮期间的文本变化，可能包含外部编辑。点击代码行添加批注。
-          {turn.review?.partial ? '扫描已达到上限。' : ''}
+          快照可能包含同期外部编辑。
+          {delta?.partial || (source === 'turn' && turn.review?.partial) ? '扫描不完整。' : ''}
         </small>
+        <div className="inline">
+          <label className="pinLine">
+            <input type="checkbox" checked={multi} onChange={(e) => enable(e.target.checked)} />
+            收集多条批注
+          </label>
+          {batch.length > 0 && (
+            <button
+              className="outline"
+              onClick={() => comment('请逐项处理以下审阅意见并验证。\n' + batch.join('\n'))}
+            >
+              带入输入框 · {batch.length}
+            </button>
+          )}
+        </div>
+        {batch.map((s, i) => (
+          <div className="spread" key={i}>
+            <small className="clip">{s}</small>
+            <button onClick={() => collect(batch.filter((_, n) => n !== i))}>移除</button>
+          </div>
+        ))}
+        {!!turn.tools?.length && (
+          <details>
+            <summary>本轮工具与测试 · {turn.tools.length}</summary>
+            {turn.tools.map((t) => (
+              <small key={t.id}>
+                {t.label} · {t.detail} · {t.status}
+                {t.exit != null ? ' (' + t.exit + ')' : ''}
+              </small>
+            ))}
+          </details>
+        )}
         <Banner error={error} />
         {delta?.files.map((file) => (
           <div key={file.name}>
-            <Patch
-              file={file}
-              comment={comment}
-              decide={(hunk, action) => {
-                const d = { file: file.name, hunk, action }
-                if (action === 'reject') choose(d)
-                else void decide(d)
-              }}
-            />
+            {split ? (
+              <SplitDiff file={file} comment={annotate} />
+            ) : (
+              <Patch
+                file={file}
+                comment={annotate}
+                batch={multi}
+                decide={
+                  source !== 'turn'
+                    ? undefined
+                    : (hunk, action) => {
+                        const d = { file: file.name, hunk, action }
+                        if (action === 'reject') choose(d)
+                        else void decide(d)
+                      }
+                }
+              />
+            )}
             {block?.file === file.name && (
               <div className="blockConfirm">
                 <small>将还原第 {block.hunk + 1} 块，其他变更保留。</small>
@@ -66,7 +143,7 @@ export function ReviewTurn({
                 </button>
               </div>
             )}
-            {!file.note && !file.parts?.some((p) => p.decision) && (
+            {source === 'turn' && !file.note && !file.parts?.some((p) => p.decision) && (
               <label className="pinLine">
                 <input
                   type="checkbox"
@@ -90,31 +167,129 @@ export function ReviewTurn({
       </section>
       <footer>
         <button onClick={() => (confirm ? ask(false) : close())}>取消</button>
-        <button
-          disabled={!selected.length}
-          className="primary"
-          onClick={async () => {
-            if (!confirm) return ask(true)
-            const result = await perform('review', {
-              id: thread.id,
-              index,
-              confirm: turn.review?.id,
-              restore: selected,
-            })
-            if (result) {
-              set(result)
-              select([])
-              ask(false)
-            } else close()
-          }}
-        >
-          {confirm ? '确认回退' : '回退所选'}
-        </button>
+        {source === 'turn' && (
+          <button
+            disabled={!selected.length}
+            className="primary"
+            onClick={async () => {
+              if (!confirm) return ask(true)
+              const result = await perform('review', {
+                id: thread.id,
+                index,
+                confirm: turn.review?.id,
+                restore: selected,
+              })
+              if (result) {
+                set(result)
+                select([])
+                ask(false)
+              } else close()
+            }}
+          >
+            {confirm ? '确认回退' : '回退所选'}
+          </button>
+        )}
       </footer>
     </Dialog>
   )
 }
 
+function SplitDiff({ file, comment }: { file: ChangeSet['files'][number]; comment: (text: string) => void }) {
+  const rows: { left?: string; right?: string; line?: number; old?: number; header?: string }[] = []
+  let before = 1,
+    after = 1
+  for (let i = 0; i < file.lines.length;) {
+    const s = file.lines[i],
+      match = s.match(/^@@ -(\d+)(?:,\d+)? \+(\d+)/)
+    if (match) {
+      before = +match[1]
+      after = +match[2]
+      rows.push({ header: s })
+      i++
+      continue
+    }
+    if (/^[+-]/.test(s)) {
+      const left: string[] = [],
+        right: string[] = []
+      while (i < file.lines.length && /^[+-]/.test(file.lines[i])) {
+        const line = file.lines[i++]
+        ;(line.startsWith('-') ? left : right).push(line.slice(1))
+      }
+      for (let j = 0; j < Math.max(left.length, right.length); j++)
+        rows.push({
+          left: left[j],
+          right: right[j],
+          line: j < right.length ? after++ : undefined,
+          old: j < left.length ? before++ : undefined,
+        })
+    } else {
+      rows.push({ left: s.slice(1), right: s.slice(1), line: after++, old: before++ })
+      i++
+    }
+  }
+  const [focus, pick] = useState<string>(),
+    [note, edit] = useState('')
+  return (
+    <details className="twoDiff" open>
+      <summary>
+        {file.name} <span className="ok">+{file.plus}</span> <span className="removed">−{file.minus}</span>
+      </summary>
+      <div>
+        <small>修改前</small>
+        <small>修改后</small>
+      </div>
+      {rows.map((r, i) =>
+        r.header ? (
+          <small key={i}>{r.header}</small>
+        ) : (
+          <div key={i}>
+            {(['left', 'right'] as const).map((k) => (
+              <button
+                key={k}
+                disabled={r[k] === undefined}
+                className={r.left !== r.right && r[k] != null ? k : ''}
+                onClick={() =>
+                  pick(
+                    '@' +
+                      file.name +
+                      ':' +
+                      (k === 'left' ? r.old + '（修改前）' : r.line) +
+                      '\n> ' +
+                      r[k]?.slice(0, 500)
+                  )
+                }
+              >
+                <i>{k === 'left' ? r.old : r.line}</i>
+                {r[k]}
+              </button>
+            ))}
+          </div>
+        )
+      )}
+      {focus && (
+        <form
+          onSubmit={(e) => {
+            e.preventDefault()
+            if (note.trim()) comment(focus + '\n' + note)
+            edit('')
+            pick(undefined)
+          }}
+        >
+          <small>{focus}</small>
+          <input
+            autoFocus
+            aria-label="对比批注"
+            value={note}
+            maxLength={1000}
+            onChange={(e) => edit(e.target.value)}
+          />
+          <button disabled={!note.trim()}>添加批注</button>
+        </form>
+      )}
+      <small>{file.note}</small>
+    </details>
+  )
+}
 export function DevPanel({
   project,
   close,
@@ -134,7 +309,9 @@ export function DevPanel({
     [cmd, type] = useState(''),
     [subject, edit] = useState(''),
     [running, wait] = useState(false)
-  const [action, confirm] = useState<'commit' | 'push' | 'worktree' | 'branch' | 'switch'>()
+  const [action, confirm] = useState<
+    'commit' | 'push' | 'worktree' | 'branch' | 'switch' | 'merge-tree' | 'clean-tree'
+  >()
   const [branches, loadBranches] = useState<string[]>([]),
     [current, select] = useState(''),
     [name, rename] = useState('')
@@ -176,13 +353,24 @@ export function DevPanel({
     }
   }, [tab, projectId])
   const git = async (
-    op: 'stage' | 'unstage' | 'commit' | 'worktree' | 'push' | 'switch' | 'branch',
+    op:
+      | 'stage'
+      | 'unstage'
+      | 'commit'
+      | 'worktree'
+      | 'push'
+      | 'switch'
+      | 'branch'
+      | 'merge-tree'
+      | 'clean-tree',
     arg?: string
   ) => {
     wait(true)
     fail('')
     try {
-      const r = await (['worktree', 'branch', 'switch'].includes(op) ? perform : api)('git', {
+      const r = await (
+        ['worktree', 'branch', 'switch', 'merge-tree', 'clean-tree'].includes(op) ? perform : api
+      )('git', {
         projectId,
         action: op,
         value: arg,
@@ -276,6 +464,8 @@ export function DevPanel({
                 <strong>
                   {
                     {
+                      'merge-tree': '快进合并到 ' + project.tree?.base + '？',
+                      'clean-tree': '移除已合并的干净工作树并归档会话？保留分支。',
                       switch: '切换到 ' + name + '？',
                       branch: '创建并切换到 ' + name + '？',
                       commit: '提交全部已暂存内容？',
@@ -298,6 +488,12 @@ export function DevPanel({
                 <button className="outline" onClick={() => confirm('worktree')}>
                   新建工作树
                 </button>
+                {project.tree && (
+                  <>
+                    <button onClick={() => confirm('merge-tree')}>合并到 {project.tree.base}</button>
+                    <button onClick={() => confirm('clean-tree')}>清理工作树</button>
+                  </>
+                )}
                 <span className="grow" />
                 <button onClick={() => confirm('push')}>推送</button>
                 <button className="primary" disabled={!subject.trim()} onClick={() => confirm('commit')}>

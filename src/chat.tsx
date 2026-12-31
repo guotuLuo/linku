@@ -6,6 +6,9 @@ import { commands, EngineContext, Notes } from './controls'
 import { DocumentInput, hasDocuments } from './document-input'
 import { BookOpen, ListTree, SquareSlash } from 'lucide-react'
 import { TaskPanel } from './tasks'
+import { QuestionCard, Plan } from './operations'
+import { preferred } from './profiles'
+import { api } from './api'
 import { Handoff, ContextMeter } from './usage'
 import { ArrowRightLeft } from 'lucide-react'
 import { DevPanel, ReviewTurn } from './develop'
@@ -65,6 +68,7 @@ export interface InitialChat {
   key?: number
   query?: string
   turn?: number
+  review?: number
   engine?: Engine
   projectId?: string
   text?: string
@@ -115,17 +119,19 @@ export function LiveStatus({ job, since }: { job?: Activity; since?: number }) {
   const elapsed = Math.max(0, Math.floor((now - start) / 1000))
   const label = !job
     ? '正在等待回复'
-    : job.approval
-      ? '等待你确认操作'
-      : {
-          starting: '正在启动',
-          connected: '正在连接模型',
-          thinking: '正在生成回复',
-          tool: '正在使用工具',
-          reconnecting: '正在重新连接',
-          retry: '连接中断，正在重试 ' + (job?.attempt || 1) + '/3',
-          formatting: '正在整理回复',
-        }[job.phase]
+    : job.input
+      ? '等待你回答'
+      : job.approval
+        ? '等待你确认操作'
+        : {
+            starting: '正在启动',
+            connected: '正在连接模型',
+            thinking: '正在生成回复',
+            tool: '正在使用工具',
+            reconnecting: '正在重新连接',
+            retry: '连接中断，正在重试 ' + (job?.attempt || 1) + '/3',
+            formatting: '正在整理回复',
+          }[job.phase]
   return (
     <div className={'liveStatus ' + (job?.phase === 'retry' ? 'reconnect' : '')} role="status">
       <i className="activityDots" aria-hidden="true">
@@ -199,6 +205,9 @@ function Exchange({
             <span>· &nbsp;{(p.duration / 1000).toFixed(1)} 秒</span>
           )}
         </div>
+        <Plan steps={p.steps} live={p.status === 'busy'} />
+        {p.imported && <small>来自本机客户端</small>}
+        {p.compacted && <small>上下文已压缩</small>}
         <ToolLog pair={p} />
         {p.status === 'busy' && job?.partial && <ModelAnswer text={job.partial} />}
         {p.status === 'busy' ? (
@@ -244,6 +253,7 @@ function Details({
   jump: (i: number) => void
 }) {
   const pair = thread.pairs.at(-1)
+  const [sync, setSync] = useState('')
   const [linking, setLinking] = useState(false)
   const [confirmLink, setConfirmLink] = useState(false)
   const native = thread.codexSession || thread.dshSession || thread.openSession
@@ -269,6 +279,22 @@ function Details({
         </button>
       </header>
       <div className="detailRows">
+        {(thread.sourceKey || native?.storage === 'native') && (
+          <div>
+            <button
+              disabled={linking || pair.status === 'busy' || !!thread.queue?.length}
+              onClick={async () => {
+                setLinking(true)
+                const result = await perform('sync', { id: thread.id })
+                setSync(result ? '新增 ' + result.added + ' 轮' : '')
+                setLinking(false)
+              }}
+            >
+              同步本机记录
+            </button>
+            <small>{sync}</small>
+          </div>
+        )}
         <div>
           本机引擎
           <Emblem name={thread.engine} />
@@ -441,9 +467,12 @@ export function PrivateChat({
   clearFolder,
 }: ChatProps) {
   const engines = data.engines
+  const suggested = initial?.projectId && data.presets?.find((x) => x.projectId === initial.projectId)
   const [selected, select] = useState(
     () =>
+      (suggested && suggested.locked && suggested.engine) ||
       initial?.engine ||
+      (suggested && suggested.engine) ||
       engines.find((e) => e.found && e.name === data.preferences?.engine)?.name ||
       engines.find((e) => e.found)?.name ||
       'Codex'
@@ -451,9 +480,12 @@ export function PrivateChat({
   const engine = thread?.engine || selected
   const last = thread?.pairs.at(-1)
   const project = data.projects?.find((p) => p.id === (thread?.projectId || initial?.projectId))
+  const saved = !thread ? preferred(data, engine, project?.id) : undefined
   const [choice, setChoice] = useState<ModelChoice>(
     () =>
+      (saved?.locked && saved) ||
       initial?.choice ||
+      saved ||
       (!last && thread?.preset) || {
         configId: thread ? thread.configId || 'default' : defaults(engine).configId,
         model: last?.model || '',
@@ -464,9 +496,9 @@ export function PrivateChat({
   )
   const [options, setReasoning] = useState<ReasoningOptions>({})
   const { efforts: supported, inherited } = options
-  const [effort, setEffort] = useState<Effort>(last?.effort || initial?.effort || 'default')
+  const [effort, setEffort] = useState<Effort>(last?.effort || initial?.effort || saved?.effort || 'default')
   // The mode is a local preference. Only a live grant from the host allows a follow-up edit.
-  const canWrite = !!project && data.canEditProjects !== false
+  const canWrite = !!project && !thread?.reviewOf && data.canEditProjects !== false
   const dshWindows = !!project && engine === 'DSH' && navigator.platform.startsWith('Win')
   const shellPaused = dshWindows && thread?.dshPowerShell === false
   const toggleShell = () => {
@@ -512,13 +544,48 @@ export function PrivateChat({
     text.trim() ||
     (attachments.length === 1 && attachments[0].type !== 'text' ? '请分析这张图片' : '请分析附件')
   const [transfer, moveTo] = useState<number>()
+  const [delegate, setDelegate] = useState<{ engine: Engine; text: string }>()
+  const [feedback, returnNote] = useState<string>()
+  const [conflict, showConflict] = useState(false)
+  const parent = data.threads.find((t) => t.id === thread?.reviewOf?.thread)
+  const mentions = message.match(/^@(Codex|OpenCode|DSH)(?:\s+([\s\S]+))?$/i)
+  const recipient = mentions && engines.find((e) => e.name.toLowerCase() === mentions[1].toLowerCase())
+  const activeWriter =
+    project &&
+    data.threads.find(
+      (t) =>
+        t.projectId === project.id &&
+        t.id !== thread?.id &&
+        t.pairs.at(-1)?.write &&
+        t.pairs.at(-1)?.status === 'busy'
+    )
   const [popup, display] = useState<'snippets' | 'notes' | 'context' | 'tasks' | 'summary'>()
   const [documents, importDocs] = useState<(File | Upload)[]>()
   const [commandIndex, highlight] = useState(0)
   const [ignored, ignore] = useState('')
-  const slash = /^\/[^\s/]{0,32}$/.test(text) && ignored !== text
+  const slash = /^[\/$][^\s/]{0,80}$/.test(text) && ignored !== text
+  const [skills, showSkills] = useState<{ name: string; text: string }[]>([])
+  useEffect(() => {
+    showSkills([])
+    if (!slash || !choice.configId || data.user.role !== 'host') return
+    let current = true
+    const hidden = preferred(data, engine, project?.id, choice.configId)?.hidden || []
+    void api('capabilities', { engine, configId: choice.configId, projectId: project?.id })
+      .then((x) => {
+        if (current)
+          showSkills(
+            x.skills
+              .filter((s) => !hidden.includes(s.name))
+              .map((s) => ({ name: s.name, text: '$' + s.name + ' ' }))
+          )
+      })
+      .catch(() => {})
+    return () => {
+      current = false
+    }
+  }, [slash, engine, choice.configId, project?.id, data.presets])
   const shortcuts = slash
-    ? [...(data.snippets || []), ...commands].filter((c) =>
+    ? [...(text.startsWith('$') ? [] : [...(data.snippets || []), ...commands]), ...skills].filter((c) =>
         c.name.toLowerCase().includes(text.slice(1).toLowerCase())
       )
     : []
@@ -529,6 +596,9 @@ export function PrivateChat({
   }
   const [reviewing, review] = useState<number>(),
     [dev, setDev] = useState(false)
+  useEffect(() => {
+    if (initial?.review && thread) review(thread.pairs.length - 1)
+  }, [initial?.review])
   const plan = !granted && projectMode === 'plan'
   const write = canWrite && (granted || projectMode === 'ask')
   const editScope = granted ? '本会话可编辑' : '每次询问'
@@ -565,6 +635,7 @@ export function PrivateChat({
     busy &&
     !!job?.canSteer &&
     !approval &&
+    !job?.input &&
     !!last?.write === write &&
     !!last?.plan === plan &&
     (last?.context !== false) === context
@@ -595,7 +666,7 @@ export function PrivateChat({
     const answer = el.querySelector<HTMLElement>('.exchange:last-child .answerLine')
     el.scrollTop = el.scrollHeight
     if (answer && answer.offsetHeight > el.clientHeight - 24) answer.scrollIntoView({ block: 'start' })
-  }, [last?.at, last?.status, job?.approval?.requestId])
+  }, [last?.at, last?.status, job?.approval?.requestId, job?.input?.requestId])
   useLayoutEffect(() => {
     if (initial?.turn !== undefined) history.jump(initial.turn)
   }, [initial])
@@ -630,6 +701,7 @@ export function PrivateChat({
     }
   }
   const queue = async (steer = false) => {
+    if (mentions) return setNotice('请等本轮完成后再预览并交给其他 Agent。')
     if (compacting) return setNotice('请等待原生上下文压缩完成')
     if (!thread || !ready || sending || editing) return
     if (steer && attachments.length) return setNotice('含附件的消息请按 Enter 排队')
@@ -742,9 +814,28 @@ export function PrivateChat({
     }
     setSending(false)
   }
-  const send = async (retry = false, decision?: EditDecision) => {
+  const send = async (retry = false, decision?: EditDecision, defer = false) => {
     if (!host || busy || editing || !found || !choice.configId || sending || attaching || (!retry && !ready))
       return
+    if (!retry && mentions) {
+      if (!mentions[2] || !recipient) return setNotice('请确认目标引擎可用，并在名称后输入任务。')
+      if (!recipient.found || attachments.length) return setNotice('请确认目标引擎可用，并移除未转交的附件。')
+      if (!thread) {
+        pickEngine(recipient.name)
+        setText(mentions[2])
+        return
+      }
+      const i = thread.pairs.map((p) => p.status).lastIndexOf('done')
+      if (i < 0) return setNotice('请先完成一轮会话。')
+      setDelegate({ engine: recipient.name, text: mentions[2] })
+      moveTo(i)
+      return
+    }
+    if (thread?.queue?.[0]?.waiting) return setNotice('请先处理等待项目空闲的消息。')
+    if (!retry && activeWriter && write && !defer && decision !== 'read') {
+      showConflict(true)
+      return
+    }
     if (retry && last?.imageCount && !last.attachments?.length) {
       setText(last.q)
       setNotice('请重新附加图片后发送')
@@ -770,6 +861,7 @@ export function PrivateChat({
         model: choice.model,
         configId: choice.configId,
         projectId: project?.id,
+        defer,
         write: write && decision !== 'read',
         plan,
         ...permission(decision ?? (preselected ? 'session' : undefined)),
@@ -799,8 +891,9 @@ export function PrivateChat({
       return
     }
     if (name !== engine) {
-      setChoice(defaults(name))
-      setEffort('default')
+      const preset = preferred(data, name, project?.id)
+      setChoice(preset || defaults(name))
+      setEffort(preset?.effort || 'default')
       setReasoning({})
     }
     select(name)
@@ -846,6 +939,104 @@ export function PrivateChat({
           : quick
   return (
     <div className="chatBody">
+      {conflict && project && (
+        <Dialog title="同一项目有任务正在编辑" close={() => showConflict(false)}>
+          <section className="fields">
+            <small>
+              {project.name} · {activeWriter?.title}
+            </small>
+            <button
+              className="outline"
+              disabled={sending}
+              onClick={() => {
+                showConflict(false)
+                void send(false, 'turn', true)
+              }}
+            >
+              排队 · 仅允许本次编辑
+            </button>
+            {project.git && (
+              <button
+                className="outline"
+                disabled={sending}
+                onClick={async () => {
+                  setSending(true)
+                  try {
+                    const r = await perform('git', {
+                      action: 'worktree',
+                      projectId: project.id,
+                      confirm: project.id,
+                    })
+                    if (!r?.id) return
+                    if (attachments.length) {
+                      for (const f of attachments) {
+                        const src = await perform('attachment', { id: f.id })
+                        if (
+                          !src ||
+                          !(await perform('draft-files', {
+                            key: draftKey(undefined, r.id),
+                            add: [{ name: f.name, type: f.type, data: src.data }],
+                          }))
+                        ) {
+                          setNotice('工作树已创建，附件未完整复制，原草稿已保留。')
+                          return
+                        }
+                      }
+                    }
+                    open(null, { projectId: r.id, key: Date.now(), text, choice, engine, effort: mode })
+                  } finally {
+                    setSending(false)
+                    showConflict(false)
+                  }
+                }}
+              >
+                从 HEAD 创建工作树并复制草稿
+              </button>
+            )}
+            <button
+              disabled={sending}
+              onClick={() => {
+                showConflict(false)
+                void send(false, 'read')
+              }}
+            >
+              只读运行
+            </button>
+          </section>
+        </Dialog>
+      )}
+      {feedback !== undefined && parent && (
+        <Dialog title={'反馈给 ' + parent.engine} close={() => returnNote(undefined)}>
+          <section className="fields">
+            <small>{parent.title} · 仅追加到输入框</small>
+            <textarea
+              rows={10}
+              value={feedback}
+              maxLength={4000}
+              onChange={(e) => returnNote(e.target.value)}
+            />
+            <small>{feedback.length} / 4000</small>
+            <button
+              className="primary"
+              disabled={!feedback.trim() || feedback.length > 4000}
+              onClick={() => {
+                const existing = pendingDrafts.get(parent.id) ?? data.drafts?.[draftKey(parent.id)] ?? ''
+                const next = [existing, feedback].filter(Boolean).join('\n')
+                if (next.length > 4000) {
+                  setNotice('原草稿与反馈超过 4000 字，请先精简。')
+                  returnNote(undefined)
+                  return
+                }
+                pendingDrafts.set(parent.id, next)
+                returnNote(undefined)
+                open(parent.id, { text: next })
+              }}
+            >
+              返回原会话
+            </button>
+          </section>
+        </Dialog>
+      )}
       {documents && (
         <DocumentInput
           inputs={documents}
@@ -902,12 +1093,17 @@ export function PrivateChat({
             data={data}
             thread={thread}
             index={transfer}
+            delegate={delegate}
             mode={popup === 'summary' ? 'summary' : 'agent'}
             close={() => {
               moveTo(undefined)
+              setDelegate(undefined)
               display(undefined)
             }}
-            open={open}
+            open={(id) => {
+              if (delegate) clear()
+              open(id)
+            }}
             perform={perform}
           />
         )}
@@ -976,6 +1172,23 @@ export function PrivateChat({
                               <ArrowRightLeft />
                             </button>
                           )}
+                          {thread.reviewOf && parent && p.status === 'done' && (
+                            <button
+                              className="text"
+                              onClick={() =>
+                                returnNote(
+                                  '来自 ' +
+                                    thread.engine +
+                                    ' 对「' +
+                                    parent.title +
+                                    '」的审阅意见，请核对并修改。\n' +
+                                    p.a
+                                )
+                              }
+                            >
+                              反馈给 {parent.engine}
+                            </button>
+                          )}
                           {p.plan && p.status === 'done' && p === last && canWrite && (
                             <button
                               className="text"
@@ -986,6 +1199,17 @@ export function PrivateChat({
                             >
                               <ListChecks />
                               按计划编码
+                            </button>
+                          )}
+                          {p.plan && p.status === 'done' && p === last && project && (
+                            <button
+                              className="text"
+                              onClick={() => {
+                                void changeMode('plan')
+                                comment('请调整上面的计划，要求如下。\n')
+                              }}
+                            >
+                              调整计划
                             </button>
                           )}
                           {p.review && (
@@ -1034,6 +1258,16 @@ export function PrivateChat({
         </div>
         {host ? (
           <div className="inputDock talkWidth" ref={composer}>
+            {thread && job?.input && last && (
+              <QuestionCard
+                key={job.input.requestId}
+                input={job.input}
+                send={(answers) =>
+                  perform('answer', { id: thread.id, at: last.at, requestId: job.input!.requestId, answers })
+                }
+              />
+            )}
+            {thread?.reviewOf && <small>只读审阅 · {parent?.title || '来源已移除'}</small>}
             {thread && approval && (
               <section className="approvalCard" aria-label="工具批准">
                 <div className="spread">
@@ -1077,7 +1311,10 @@ export function PrivateChat({
                     onMouseDown={(e) => e.preventDefault()}
                     onClick={() => insertCommand(c.text)}
                   >
-                    <strong>/{c.name}</strong>
+                    <strong>
+                      {text[0]}
+                      {c.name}
+                    </strong>
                     <span className="clip">{c.text}</span>
                   </button>
                 ))}

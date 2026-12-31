@@ -7,9 +7,15 @@ if (location.hash) history.replaceState(null, '', '/')
 if (key) sessionStorage.setItem('host', key)
 let token = pair ? '' : sessionStorage.getItem('host') || localStorage.getItem('device')
 
-export async function api<K extends Action>(name: K, body: Payload<K>, preview = false): Promise<Result<K>> {
+export async function api<K extends Action>(
+  name: K,
+  body: Payload<K>,
+  preview = false,
+  signal?: AbortSignal
+): Promise<Result<K>> {
   const res = await fetch('/api/' + name, {
     method: 'POST',
+    signal,
     keepalive: name === 'save-draft',
     credentials: 'same-origin',
     cache: 'no-store',
@@ -42,5 +48,7 @@ export async function corporateLogin() {
 export async function boot() {
   if (pair) await connect(pair)
   if (!token) throw new Error('等待配对')
-  return api('state', {})
+  if (!hasHost()) return api('state', {})
+  const first = await api('watch', {})
+  return { ...first.base!, epoch: first.epoch }
 }

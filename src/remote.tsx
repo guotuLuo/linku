@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { Plan, QuestionCard } from './operations'
 import { Bell, Smartphone } from 'lucide-react'
 import { Dialog, stamp, Banner } from './ui'
 import { ModelAnswer } from './answer'
@@ -15,7 +16,12 @@ export function Rights({ device, data, save }: { device: Device; data: Snapshot;
     set({ ...rights, ...p })
     notice('')
   }
-  const toggles = { reply: '只读续聊', stop: '停止任务', approve: '审批本轮工具请求' }
+  const toggles = {
+    reply: '只读续聊',
+    stop: '停止任务',
+    approve: '审批本轮工具请求',
+    answer: '回答 Agent 的交互问题',
+  }
   return (
     <details className="statBlock">
       <summary>任务授权 · {device.rights?.ids.length || 0}</summary>
@@ -42,7 +48,7 @@ export function Rights({ device, data, save }: { device: Device; data: Snapshot;
       <small>所选会话将同步最新一轮问答。允许审批时还会显示请求内容。</small>
       {(Object.keys(toggles) as Array<keyof typeof toggles>).map((k) => (
         <label key={k} className="pinLine">
-          <input type="checkbox" checked={rights[k]} onChange={(e) => change({ [k]: e.target.checked })} />
+          <input type="checkbox" checked={!!rights[k]} onChange={(e) => change({ [k]: e.target.checked })} />
           {toggles[k]}
         </label>
       ))}
@@ -149,7 +155,7 @@ export function RemoteDesk({ data, save }: { data: Snapshot; save: Save }) {
     <>
       <button className="text" onClick={() => show(true)}>
         <Smartphone />
-        任务 {desk.tasks.filter((t) => t.approval).length || ''}
+        任务 {desk.tasks.filter((t) => t.approval || t.input || t.paused).length || ''}
       </button>
       {open && (
         <Dialog title={t?.title || '远程任务'} close={() => show(false)}>
@@ -164,28 +170,38 @@ export function RemoteDesk({ data, save }: { data: Snapshot; save: Save }) {
                     {desk.notifications ? '关闭通知' : '开启通知'}
                   </button>
                 </div>
-                {desk.tasks.map((row) => (
-                  <button
-                    className="spread"
-                    key={row.id}
-                    onClick={() => {
-                      select(row.id)
-                      edit('')
-                      confirm('')
-                    }}
-                  >
-                    <span className="clip">{row.title}</span>
-                    <small>
-                      {row.approval
-                        ? '待审批'
-                        : row.status === 'busy'
-                          ? '运行中'
-                          : row.status === 'done'
-                            ? '已完成'
-                            : '已中止'}
-                    </small>
-                  </button>
-                ))}
+                {[...desk.tasks]
+                  .sort(
+                    (a, b) =>
+                      Number(!!(b.input || b.approval || b.paused)) -
+                      Number(!!(a.input || a.approval || a.paused))
+                  )
+                  .map((row) => (
+                    <button
+                      className="spread"
+                      key={row.id}
+                      onClick={() => {
+                        select(row.id)
+                        edit('')
+                        confirm('')
+                      }}
+                    >
+                      <span className="clip">{row.title}</span>
+                      <small>
+                        {row.input
+                          ? '待回答'
+                          : row.paused
+                            ? '队列暂停'
+                            : row.approval
+                              ? '待审批'
+                              : row.status === 'busy'
+                                ? '运行中'
+                                : row.status === 'done'
+                                  ? '已完成'
+                                  : '已中止'}
+                      </small>
+                    </button>
+                  ))}
                 {!desk.tasks.length && <small>请在电脑的「设备配对」中选择允许访问的任务。</small>}
                 <details>
                   <summary>切换工作台</summary>
@@ -237,6 +253,27 @@ export function RemoteDesk({ data, save }: { data: Snapshot; save: Save }) {
                   </small>
                 </div>
                 <strong>{t.question}</strong>
+                <Plan steps={t.steps} live={t.status === 'busy'} />
+                <small>
+                  {[
+                    t.queue ? '排队 ' + t.queue : '',
+                    t.paused ? '队列暂停，请在电脑处理' : '',
+                    t.changes ? '变更 ' + t.changes + ' 个文件' : '',
+                    t.failed ? '工具失败 ' + t.failed + ' 项' : '',
+                  ]
+                    .filter(Boolean)
+                    .join(' · ')}
+                </small>
+                {t.input && rights.answer && (
+                  <QuestionCard
+                    key={t.input.requestId}
+                    input={t.input}
+                    send={(answers) =>
+                      save('answer', { id: t.id, at: t.at, requestId: t.input!.requestId, answers })
+                    }
+                  />
+                )}
+
                 <div className="plainAnswer">{t.answer && <ModelAnswer text={t.answer} />}</div>
                 {t.approval && (
                   <>
@@ -265,7 +302,7 @@ export function RemoteDesk({ data, save }: { data: Snapshot; save: Save }) {
                     停止任务
                   </button>
                 )}
-                {rights.reply && t.status !== 'busy' && (
+                {rights.reply && !t.queue && t.status !== 'busy' && (
                   <>
                     <textarea
                       maxLength={4000}

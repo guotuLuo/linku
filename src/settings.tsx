@@ -28,6 +28,8 @@ import {
 import { Dialog, Banner, Switch } from './ui'
 import { ArchivedThreads, Pairing } from './dialogs'
 import { UsagePanel, EnginePanel } from './usage'
+import { Profiles } from './profiles'
+import { Blocks } from 'lucide-react'
 import { Accounts } from './providers'
 import { Admin } from './admin'
 
@@ -49,6 +51,13 @@ const pages = [
     icon: Cpu,
     group: 'Agent',
     keywords: 'Codex DSH DeepSeek OpenCode 本机 模型 版本 配置 检测 订阅 额度 关联目录',
+  },
+  {
+    id: 'profiles',
+    label: '模型与工具',
+    icon: Blocks,
+    group: 'Agent',
+    keywords: '模型 预设 项目 Skills MCP 工具 配置',
   },
   {
     id: 'usage',
@@ -100,14 +109,19 @@ function Row({ label, detail, children }: { label: string; detail?: string; chil
 }
 
 interface SettingsProps {
+  usageView: (enabled: boolean) => void
   data: Snapshot
   prefs: Preferences
   save: Save
   close: () => void
   openThread: (id: string) => void
 }
-export function Settings({ data, prefs, save, close, openThread }: SettingsProps) {
+export function Settings({ data, prefs, save, close, openThread, usageView }: SettingsProps) {
   const [page, select] = useState<Page>('general')
+  useEffect(() => {
+    usageView(page === 'usage')
+    return () => usageView(false)
+  }, [page, usageView])
   const [query, search] = useState('')
   const [menu, showMenu] = useState(false)
   const [name, rename] = useState(data.user.name)
@@ -399,6 +413,7 @@ export function Settings({ data, prefs, save, close, openThread }: SettingsProps
                 {data.canBrowse && <Accounts data={data} save={save} />}
               </>
             )}
+            {page === 'profiles' && <Profiles {...{ data, save }} />}
             {page === 'usage' && <UsagePanel data={data} />}
             {page === 'devices' && <Pairing data={data} save={save} team={prefs.teamUI} />}
             {page === 'admin' && prefs.teamUI && (

@@ -17,6 +17,7 @@ export function Handoff({
   thread,
   index,
   mode = 'agent',
+  delegate,
   open,
   close,
   perform,
@@ -26,6 +27,7 @@ export function Handoff({
   thread: Thread
   index: number
   mode?: 'agent' | 'summary' | 'project'
+  delegate?: { engine: Thread['engine']; text: string }
   open: (id: string) => void
   close: () => void
 }) {
@@ -33,7 +35,8 @@ export function Handoff({
     .filter((e) => e.found)
     .sort((a, b) => Number(a.name === thread.engine) - Number(b.name === thread.engine))
   const original = thread.pairs.at(-1)
-  const [to, choose] = useState(mode === 'agent' ? targets[0]?.name : thread.engine)
+  const [to, choose] = useState(delegate?.engine || (mode === 'agent' ? targets[0]?.name : thread.engine))
+  const [review, reviewOnly] = useState(!!delegate)
   const [choice, model] = useState(
     to === thread.engine
       ? {
@@ -45,7 +48,7 @@ export function Handoff({
       : defaults(to)
   )
   const [destination, place] = useState(
-    mode === 'summary'
+    mode === 'summary' || delegate
       ? thread.projectId || ''
       : mode === 'project' && !thread.projectId
         ? data.projects[0]?.id || ''
@@ -86,7 +89,18 @@ export function Handoff({
         .join('\n\n')
     )
   }
-  const [value, edit] = useState(() => (mode === 'summary' ? summarize(included) : build(included))),
+  const [value, edit] = useState(() =>
+      delegate
+        ? [
+            delegate.text,
+            '请只读审阅，列出具体问题和验证建议。',
+            build([index]).slice(0, 1800),
+            ...(turns[index]?.tools || []).slice(-6).map((t) => [t.label, t.status, t.exit].join(' ')),
+          ].join('\n')
+        : mode === 'summary'
+          ? summarize(included)
+          : build(included)
+    ),
     [edited, mark] = useState(false)
   return (
     <Dialog
@@ -119,10 +133,24 @@ export function Handoff({
             <ModelPicker key={to} engine={to} value={choice} onChange={model} disabled={pending} compact />
           )}
         </div>
+        {mode === 'agent' && (
+          <label className="pinLine">
+            <input
+              type="checkbox"
+              checked={review}
+              onChange={(e) => {
+                reviewOnly(e.target.checked)
+                if (e.target.checked) place(thread.projectId || '')
+              }}
+            />
+            只读审阅 · 完成后可反馈给 {thread.engine}
+          </label>
+        )}
         {!to && <small>请先连接其他引擎</small>}
         <div className="inline">
           <select
             className="dest"
+            disabled={review}
             aria-label="目标项目"
             value={destination}
             onChange={(e) => place(e.target.value)}
@@ -134,7 +162,7 @@ export function Handoff({
               </option>
             ))}
           </select>
-          {data.canBrowse && (
+          {data.canBrowse && !review && (
             <button
               disabled={pending}
               onClick={async () => {
@@ -286,6 +314,7 @@ export function Handoff({
               const res = await perform('handoff', {
                 id: thread.id,
                 engine: to,
+                reviewAt: review ? turns[index]?.at : undefined,
                 projectId: destination || undefined,
                 configId: choice.configId,
                 model: choice.model,
@@ -296,7 +325,10 @@ export function Handoff({
               if (res) {
                 close()
                 open(res.id)
-              } else wait(false)
+              } else {
+                fail('创建失败，请核对项目锁定和目标配置。')
+                wait(false)
+              }
             } catch (e) {
               fail(errorMessage(e))
               wait(false)

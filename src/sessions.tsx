@@ -156,6 +156,7 @@ export function Queue({
     }[thread.paused]
   return (
     <section className="queue" aria-label="消息队列">
+      {top.waiting && !thread.paused && <small>等待项目空闲后自动开始</small>}
       {items.map((item, index) => {
         const guide =
           canSteer &&
@@ -430,8 +431,12 @@ export function BranchActions({
   open: (id: string) => void
   beside: (id: string) => void
 }) {
-  const fork = async (side: boolean) => {
-    const r = await perform('fork', { id: thread.id, index, side })
+  const [pending, set] = useState(false)
+  const turn = thread.pairs[index]
+  const fork = async (side: boolean, native = false) => {
+    set(true)
+    const r = await perform('fork', { id: thread.id, index, side, native })
+    set(false)
     if (r) (side ? beside : open)(r.id)
   }
   return (
@@ -439,6 +444,18 @@ export function BranchActions({
       <button className="icon" title="从这里分叉" aria-label="从这里分叉" onClick={() => fork(false)}>
         <GitFork />
       </button>
+      {thread.codexSession &&
+        turn.context !== false &&
+        (turn.nativeTurn || (!turn.inherited && index === thread.pairs.length - 1)) && (
+          <button
+            className="text"
+            disabled={pending}
+            title="从此轮创建独立 Codex 会话，不回退文件"
+            onClick={() => fork(false, true)}
+          >
+            原生分支
+          </button>
+        )}
       <button className="icon" title="旁聊" aria-label="旁聊" onClick={() => fork(true)}>
         <MessagesSquare />
       </button>

@@ -56,6 +56,27 @@ export function useTurnHistory(
     return () => observer.disconnect()
   }, [root, first, prepend])
 
+  // Drop old rendered pages once the reader has returned to the live end.
+  // Keep complete text mounted while a search or selection depends on it.
+  useEffect(() => {
+    const view = root.current
+    if (!view || count - first <= pageSize * 3 || initial?.query || initial?.turn !== undefined) return
+    const trim = () => {
+      if (
+        view.scrollHeight - view.clientHeight - view.scrollTop > 32 ||
+        view.parentElement?.querySelector('.findTurns') ||
+        !window.getSelection()?.isCollapsed
+      )
+        return
+      const next = view.querySelector<HTMLElement>('[data-turn="' + (count - pageSize) + '"]')
+      if (!next || next.getBoundingClientRect().top > view.getBoundingClientRect().top - 480) return
+      const distance = view.scrollHeight - view.scrollTop
+      flushSync(() => setOffset(count - pageSize))
+      view.scrollTop = view.scrollHeight - distance
+    }
+    view.addEventListener('scroll', trim, { passive: true })
+    return () => view.removeEventListener('scroll', trim)
+  }, [first, count, root, initial])
   const jump = (index: number) => {
     if (index < first) prepend(0)
     root.current

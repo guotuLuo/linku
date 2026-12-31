@@ -199,7 +199,10 @@ async function checkPersonalSettings(page){
   await page.mouse.move(0,0)
   await page.evaluate(()=>document.fonts.ready.then(()=>true))
   await shot('settings-general')
-  assert.equal(await settings.locator('nav button').count(),5)
+  assert.equal(await settings.locator('nav button').count(),6)
+  await click('模型与工具')
+  await shown('检测连接')
+  await click('通用')
   assert.equal(await toggle('团队入口').getAttribute('aria-checked'),'false')
   assert.equal(await settings.locator('.prefRow').evaluateAll(rows=>new Set(rows.map(r=>r.lastElementChild.getBoundingClientRect().right)).size),1)
   await click('设备配对')
@@ -2800,6 +2803,106 @@ async function navigationUI(exe){
     console.log('First-frame selection, bounded history, scroll anchoring, rapid switching, drafts, outline and full search OK')
   }finally{await app.close();srv?.close()}
 }
+
+async function operationsUI(){
+  const folder=path.join(root,'profile-test'),skill=path.join(folder,'.agents','skills','work-sample')
+  fs.mkdirSync(skill,{recursive:true})
+  fs.writeFileSync(path.join(skill,'SKILL.md'),'test')
+  const calls=[],err=[]
+  const srv=await start({
+    dir:path.join(root,'desk-ops'),environment:{},chooseDirectory:async()=>folder,
+    installed:{Codex:{exe:'codex'},OpenCode:{exe:'opencode'},DSH:{exe:'dsh'}},
+    makeCatalog:()=>({
+      list:async name=>[{id:'default',label:name+' 账号',base:'test',models:[{id:'test'}]}],
+      select:async(name,id='default',model='')=>({id,model,base:'test',label:name+' 账号'}),
+    }),
+    runner:async(_,name,text,signal,o)=>{
+      calls.push({name,text,write:o.write})
+      if(calls.length===1){
+        o.progress({steps:[{step:'读取项目',status:'completed'},{step:'确认目标',status:'inProgress'}]})
+        const answer=await o.askUser([{id:'scope',question:'需要增加测试吗？',header:'测试范围',options:[{label:'补充测试',description:'覆盖边界条件'},{label:'暂时跳过',description:''}]}],signal)
+        assert.equal(answer[0],'补充测试')
+        o.progress({steps:[{step:'读取项目',status:'completed'},{step:'确认目标',status:'completed'}]})
+        return '计划已确认'
+      }
+      if(name==='OpenCode')return '建议检查空值'
+      if(o.write)for(const file of ['a.txt','b.txt'])fs.writeFileSync(path.join(folder,file),file+'\n')
+      return '项目完成'
+    }})
+  const browser=await chromium.launch({executablePath:process.env.CHROME_PATH||'C:/Program Files/Google/Chrome/Application/chrome.exe',headless:true,chromiumSandbox:true})
+  const page=await browser.newPage({viewport:{width:1280,height:850}})
+  const api=async(name,body={})=>{
+    const r=await fetch(srv.origin+'/api/'+name,{method:'POST',headers:{Authorization:'Bearer '+srv.url.split('#key=')[1],'Content-Type':'application/json'},body:JSON.stringify(body)})
+    assert.ok(r.ok);return r.json()
+  }
+  const {click,shot,shown}=ui(page)
+  page.setDefaultTimeout(5500)
+  page.on('pageerror',e=>err.push(e.message))
+  try{
+    const {id:projectId}=await api('add-project')
+    const {id}=await api('private',{engine:'Codex',projectId,question:'核对目标',plan:true})
+    await page.goto(srv.url)
+    await page.locator('.sidebar .thread').first().waitFor()
+    await page.keyboard.press('Control+j')
+    const desk=page.getByRole('dialog',{name:'任务中心'})
+    await desk.getByText('需要增加测试吗？').waitFor()
+    await shot('ops-questions')
+    await desk.getByRole('button',{name:/补充测试/}).click()
+    await desk.getByText('回答并继续').click()
+    await desk.getByText('标为已处理').waitFor()
+    await desk.locator('.taskTitle').click()
+    await shown('计划已确认')
+    const box=page.getByLabel('输入问题')
+    await box.fill('$work-s')
+    await page.locator('.cmdList button').first().click()
+    assert.equal(await box.inputValue(),'$work-sample ')
+    await box.fill('@OpenCode 帮我检查')
+    await box.press('Enter')
+    const dialog=page.getByRole('dialog',{name:'交给其他 Agent'})
+    assert.equal(await dialog.getByRole('checkbox',{name:/只读审阅/}).isChecked(),true)
+    await dialog.getByText('创建接力草稿').click()
+    await page.waitForFunction(()=>document.querySelector('[aria-label="输入问题"]')?.value.includes('请只读审阅'))
+    assert.equal(calls.length,1)
+    await box.press('Enter')
+    await click('反馈给 Codex')
+    await click('返回原会话')
+    await page.waitForFunction(()=>document.querySelector('[aria-label="输入问题"]')?.value.startsWith('来自 OpenCode'))
+    assert.equal(calls.length,2)
+    assert.equal(calls[1].write,false)
+    await box.fill('')
+    await api('private',{engine:'Codex',projectId,id,question:'实现变更',write:true,confirmWrite:projectId})
+    await click('本轮变更 2')
+    await click('整个会话')
+    await page.locator('.patch').first().waitFor()
+    await click('左右对比')
+    await page.locator('.twoDiff').first().waitFor()
+    await shot('ops-diff')
+    await click('统一视图')
+    await page.getByText('收集多条批注').click()
+    for(const item of await page.locator('.patch').all()){
+      await item.locator('.inserted').first().click()
+      await item.getByLabel('行内批注').fill('请完善')
+      await item.getByText('收集批注',{exact:true}).click()
+    }
+    await click('带入输入框 · 2')
+    assert.match(await box.inputValue(),/@a.txt/)
+    assert.match(await box.inputValue(),/@b.txt/)
+    await click('设置')
+    await click('模型与工具')
+    await page.getByLabel('应用范围').selectOption(projectId)
+    await shown('work-sample')
+    await shot('ops-profiles')
+    await click('保存配置')
+    await shown('已保存，新会话使用此配置')
+    assert.deepEqual(err,[])
+    console.log('Task desk, interactive plan, skills, read-only @review, feedback, multi-file batch, split diff and profiles OK')
+  }catch(e){
+    await shot('ops-error')
+    console.log(err)
+    throw e
+  }finally{await browser.close();srv.close()}
+}
+
 async function main(){
   try{
     const version=require('../package.json').version
@@ -2818,6 +2921,7 @@ async function main(){
     else if(process.argv.includes('--exe'))await testDesktop(exe)
     else if(process.argv.includes('--electron'))await testDesktop()
     else if(process.argv.includes('--permissions'))await permissionUI()
+    else if(process.argv.includes('--operations'))await operationsUI()
     else if(process.argv.includes('--desk'))await deskUI()
     else if(process.argv.includes('--attachments'))await attachmentUI()
     else {await attachmentUI();await permissionUI();await navigationUI();await testUI()}

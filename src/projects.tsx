@@ -215,7 +215,9 @@ export function Patch({
   file,
   comment,
   decide,
+  batch,
 }: {
+  batch?: boolean
   file: ChangedFile
   comment?: (s: string) => void
   decide?: (hunk: number, action: 'accept' | 'reject') => void
@@ -321,7 +323,7 @@ export function Patch({
                       <button type="button" onClick={() => select(undefined)}>
                         取消
                       </button>
-                      <button className="primary">添加到输入框</button>
+                      <button className="primary">{batch ? '收集批注' : '添加到输入框'}</button>
                     </div>
                   </form>
                 )}
