@@ -981,6 +981,9 @@ test('1.0 public inbox, internal drafting, approval, retries and revocation acro
   await own('agent', { ...share, agent: a.id, revision: 1, support: false })
   await until(() => outputs.length === 5)
   assert.equal(outputs.find((x) => x.id === '5').state, 'manual')
+  // The fixture receives a reply before the bridge has persisted its receipt.
+  // This restart tests a completed round trip, not a crash before acknowledgement.
+  await until(async () => (await own('admin')).bridge.waiting === 0)
   incoming = previous
   await restart()
   await until(async () => (await own('admin')).bridge.last)
