@@ -89,7 +89,13 @@ export type Progress = (
   update: Partial<Omit<Activity, 'at' | 'engine' | 'approval'>> & { tool?: Tool }
 ) => void
 export type Approve = (request: Approval) => Promise<boolean>
+export interface CodexWriter {
+  release: () => void
+  closed: Promise<void>
+}
 export interface SessionOptions {
+  viewOnly?: boolean
+  retain?: (writer: CodexWriter) => boolean
   store: string
   existing?: CodexSession
   linkOnly?: boolean

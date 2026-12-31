@@ -293,6 +293,7 @@ export interface Activity {
   steps?: PlanStep[]
   nativeTurn?: string
   canSteer?: boolean
+  writerDeadline?: number
   loop?: string
   at: number
   engine: Engine
@@ -454,6 +455,7 @@ export interface Snapshot {
   lastProjectId?: string
   canBrowse: boolean
   canUsePowerShell?: boolean
+  codexViews?: Record<string, 'held' | 'occupied'>
   canEditProjects?: boolean
   recentFolders?: RecentFolder[]
   recentDraft?: RecentFolder | null
@@ -487,6 +489,7 @@ export interface Api {
   capabilities: Endpoint<Selection & { projectId?: string; probe?: boolean }, Capabilities>
   preset: Endpoint<Preset & { remove?: boolean }>
   state: Endpoint<Empty, Snapshot>
+  'codex-views': Endpoint<{ ids: string[] }>
   watch: Endpoint<{ seq?: number; epoch?: string; wait?: boolean }, Feed>
   turns: Endpoint<{ ids?: string[] }, { threads: Thread[] }>
   claim: Endpoint<{ code: string }, { token: string }>
@@ -627,7 +630,7 @@ export interface Api {
   'revoke-edit': Endpoint<ById>
   'approve-tool': Endpoint<ById & { requestId: string; allow: boolean }>
   'remove-thread': Endpoint<ById>
-  stop: Endpoint<ById>
+  stop: Endpoint<ById & { waitingAt?: number }>
 }
 export type Action = keyof Api
 export type Payload<K extends Action> = Api[K]['request']

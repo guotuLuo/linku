@@ -694,6 +694,47 @@ function Workspace({
   const [dark, setDark] = useState(document.documentElement.dataset.theme === 'dark')
   const agent = data.agents.find((a) => a.id === route.id)
   const thread = data.threads.find((t) => t.id === route.id)
+  // Keep both visible panes connected across Alt+Tab. Search, history loading and
+  // background jobs must never count as viewing a conversation.
+  const viewed =
+    host && data.codexViews && route.page === 'private'
+      ? [thread, side]
+          .flatMap((t) =>
+            t &&
+            t.engine === 'Codex' &&
+            !t.archived &&
+            (t.codexSession?.storage === 'native' || data.running.includes(t.id))
+              ? [t.id]
+              : []
+          )
+          .join(',')
+      : ''
+  const hadViews = useRef(false)
+  useEffect(() => {
+    if (!viewed && !hadViews.current) return
+    const ctl = new AbortController()
+    const sync = () => {
+      hadViews.current = !!viewed
+      void api('codex-views', { ids: viewed ? viewed.split(',') : [] }, false, ctl.signal).catch(() => {})
+    }
+    const timer = window.setTimeout(sync, viewed ? 100 : 0)
+    const pulse = viewed ? window.setInterval(sync, 8000) : undefined
+    return () => {
+      ctl.abort()
+      window.clearTimeout(timer)
+      window.clearInterval(pulse)
+    }
+  }, [viewed])
+  useEffect(() => {
+    const release = () => {
+      if (hadViews.current) void api('codex-views', { ids: [] }).catch(() => {})
+    }
+    window.addEventListener('pagehide', release)
+    return () => {
+      window.removeEventListener('pagehide', release)
+      release()
+    }
+  }, [])
   const project = data.projects.find((p) => p.id === (thread?.projectId || route.initial?.projectId))
   const inbox = data.tickets.filter((t): t is InboxTicket => t.inbox === true)
   const ticket = inbox.find((t) => t.id === route.id)

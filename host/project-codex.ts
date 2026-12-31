@@ -127,12 +127,17 @@ function projectTurn(
 ): Promise<string> {
   return new Promise((resolve, reject) => {
     const prior = session?.existing
+    if (session?.viewOnly && (!prior || prior.storage !== 'native' || session.fork || write)) {
+      reject(Error('仅可查看已关联的本机 Codex 会话'))
+      return
+    }
     const recentInstruction = recentDir
       ? '这是独立会话。本轮已允许文件编辑，仅在用户要求时读写文件，使用 apply_patch 在当前工作目录内完成，保留无关改动。完成后说明文件路径。'
       : '当前独立会话是只读模式，禁止写文件和执行命令。'
     // Dynamic tools are registered once on thread/start and stored by Codex.
     const reader = (!chatOnly || !!recentDir) && (!prior || prior.projectTools === true)
-    const disableShell = chatOnly || (reader && !write && process.platform === 'win32' && !!runtime)
+    const disableShell =
+      session?.viewOnly || chatOnly || (reader && !write && process.platform === 'win32' && !!runtime)
     let beforeTurn: Counts | undefined
     const args = [
       ...(config.profile && !runtime ? ['--profile', config.profile] : []),
@@ -162,6 +167,8 @@ function projectTurn(
     let writerTimer: ReturnType<typeof setTimeout> | undefined
     let nextResumeId = 2
     let writerAttempts = 0
+    let writerDeadline = 0
+    let writerTimeout: ReturnType<typeof setTimeout> | undefined
     let forkThrough = session?.fork?.lastTurnId
     let projectReply: ((response: Notification['result']) => void) | undefined
     const request = (method: string, params: object) =>
@@ -178,6 +185,20 @@ function projectTurn(
       if (!closed && child.stdin.writable) child.stdin.write(JSON.stringify(obj) + '\n')
     }
     const call = (id: number, method: string, params: object) => send({ id, method, params })
+    const exited = new Promise<void>((done) => {
+      // A subprocess may inherit the pipes. The writer belongs to the app-server
+      // process itself, so do not wait for every inherited descriptor to close.
+      child.once('exit', () => done())
+      child.once('close', () => done())
+    })
+    const release = () => {
+      child.stdin.end()
+      const grace = setTimeout(() => {
+        if (child.exitCode === null) child.kill()
+      }, 1300)
+      grace.unref()
+      void exited.then(() => clearTimeout(grace))
+    }
     const finish = (error: string | null, text = '', blocked = false) => {
       if (closed) return
       closed = true
@@ -186,21 +207,27 @@ function projectTurn(
       for (const finishSteer of steering.values()) finishSteer(false)
       clearTimeout(timer)
       clearTimeout(writerTimer)
+      clearTimeout(writerTimeout)
       signal?.removeEventListener('abort', cancel)
-      child.stdin.end()
-      const grace = setTimeout(() => {
-        if (child.exitCode === null) child.kill()
-      }, 1300)
-      grace.unref()
-      if (error) reject(blocked ? Object.assign(Error(error), { code: 'CODEX_WRITER_BUSY' }) : Error(error))
-      else resolve(text.slice(0, 30000))
+      const held =
+        !error && !!threadId && !runtime && !session?.fork && session?.retain?.({ release, closed: exited })
+      if (!held) release()
+      const settle = () => {
+        if (error) reject(blocked ? Object.assign(Error(error), { code: 'CODEX_WRITER_BUSY' }) : Error(error))
+        else resolve(text.slice(0, 30000))
+      }
+      if (session?.viewOnly && !held) void exited.then(settle)
+      else settle()
     }
     const interrupt = (reason: string) => {
       if (threadId && turnId) call(5, 'turn/interrupt', { threadId, turnId })
       finish(reason, '', !threadId && writerAttempts > 0)
     }
     const cancel = () => interrupt('已停止')
-    const timer = setTimeout(() => finish('Codex 任务已超时，请重试。'), chatOnly ? 150000 : 600000)
+    const timer = setTimeout(
+      () => finish('Codex 任务已超时，请重试。'),
+      session?.viewOnly ? 12000 : chatOnly ? 150000 : 600000
+    )
     let startupFailure = ''
     createInterface({ input: child.stderr }).on('line', (line) => {
       if (!threadId) startupFailure = codexStartupError(line) || startupFailure
@@ -362,6 +389,10 @@ function projectTurn(
           finish('Codex 登录已过期，请在本机 Codex 更新登录后重试。')
           return
         }
+        if (session?.viewOnly) {
+          send({ id: msg.id, error: { code: -32601, message: 'No tools during preview' } })
+          return
+        }
         review(msg).catch(() => send({ id: msg.id, result: { decision: 'decline' } }))
         return
       }
@@ -390,10 +421,23 @@ function projectTurn(
             msg.error.code === -32600 &&
             text.trim() === 'thread ' + prior.id + ' already has an active writer'
           ) {
-            const delays = [250, 550, 1000, 1800]
-            const wait = delays[writerAttempts] ?? (session?.waitForWriter && writerAttempts < 23 ? 2400 : 0)
-            if (wait) {
-              progress({ phase: 'waitingWriter' })
+            const busy = () =>
+              finish(
+                session?.compact || session?.linkOnly
+                  ? '其他 Codex 客户端正占用原会话。请释放后重试。'
+                  : '其他 Codex 客户端正占用原会话，消息尚未发送。',
+                '',
+                true
+              )
+            if (session?.viewOnly) return busy()
+            if (!writerDeadline) {
+              writerDeadline = Date.now() + (session?.waitForWriter ? 75000 : 4200)
+              writerTimeout = setTimeout(busy, Math.max(1, writerDeadline - Date.now()))
+            }
+            const delay = [250, 550, 1000, 1800][writerAttempts] ?? (session?.waitForWriter ? 2000 : 0)
+            const wait = Math.min(delay, writerDeadline - Date.now() - 100)
+            if (wait > 0) {
+              progress({ phase: 'waitingWriter', writerDeadline })
               nextResumeId = 10000 + writerAttempts++
               writerTimer = setTimeout(() => {
                 writerTimer = undefined
@@ -402,14 +446,7 @@ function projectTurn(
               }, wait)
               return
             }
-            finish(
-              session?.compact || session?.linkOnly
-                ? '其他 Codex 客户端正占用原会话。请退出占用它的客户端后重试。'
-                : '其他 Codex 客户端正占用原会话，消息尚未发送。',
-              '',
-              true
-            )
-            return
+            return busy()
           }
           finish(
             describeFailure(text, network) ||
@@ -453,6 +490,18 @@ function projectTurn(
             return
           }
         }
+        if (session?.viewOnly && prior) {
+          // No turn, project assignment, name, prompt or permission grant when just viewing.
+          resumeParams = {
+            threadId: prior.id,
+            excludeTurns: true,
+            sandbox: 'read-only',
+            approvalPolicy: 'on-request',
+            config: { 'features.shell_tool': false, 'features.goals': false, 'features.multi_agent': false },
+          }
+          call(2, 'thread/resume', resumeParams)
+          return
+        }
         const params = {
           cwd: project.dir,
           ...(prior
@@ -493,6 +542,8 @@ function projectTurn(
         if (prior && !session?.fork) resumeParams = params
         call(2, session?.fork ? 'thread/fork' : prior ? 'thread/resume' : 'thread/start', params)
       } else if (msg.id === 2) {
+        clearTimeout(writerTimeout)
+        if (writerDeadline) timer.refresh()
         threadId = r?.thread?.id
         if (session?.fork && prior) {
           if (
@@ -516,6 +567,10 @@ function projectTurn(
         }
         if (!threadId || (prior && threadId !== prior.id) || (session && r?.thread?.ephemeral)) {
           finish('Codex 没有返回预期的会话，已停止发送。')
+          return
+        }
+        if (session?.viewOnly) {
+          finish(null)
           return
         }
         if (session && !runtime && !chatOnly) {

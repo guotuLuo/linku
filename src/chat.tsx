@@ -113,7 +113,15 @@ const quick: Prompt[] = [
   [FileText, '整理要点', '请将以下内容整理成简明的要点和待办事项。\n'],
   [Braces, '解释代码', '请解释下面代码的作用，并指出可能的边界情况。\n'],
 ]
-export function LiveStatus({ job, since }: { job?: Activity; since?: number }) {
+export function LiveStatus({
+  job,
+  since,
+  stopWaiting,
+}: {
+  job?: Activity
+  since?: number
+  stopWaiting?: () => void
+}) {
   const [now, setNow] = useState(Date.now)
   const start = job?.at || since || now
   useEffect(() => {
@@ -121,6 +129,9 @@ export function LiveStatus({ job, since }: { job?: Activity; since?: number }) {
     return () => clearInterval(timer)
   }, [])
   const elapsed = Math.max(0, Math.floor((now - start) / 1000))
+  const waiting = job?.phase === 'waitingWriter'
+  const remaining =
+    waiting && job.writerDeadline ? Math.max(0, Math.ceil((job.writerDeadline - now) / 1000)) : undefined
   const label = !job
     ? '正在等待回复'
     : job.input
@@ -130,7 +141,7 @@ export function LiveStatus({ job, since }: { job?: Activity; since?: number }) {
         : {
             starting: '正在启动',
             connected: '正在连接模型',
-            waitingWriter: '正在等其他 Codex 客户端释放会话',
+            waitingWriter: '等待其他 Codex 客户端释放会话',
             thinking: '正在生成回复',
             tool: '正在使用工具',
             reconnecting: '正在重新连接',
@@ -145,15 +156,21 @@ export function LiveStatus({ job, since }: { job?: Activity; since?: number }) {
         <i />
       </i>
       <span>{label}</span>
-      <span className="timer">{elapsed} 秒</span>
-      {job?.network === 'windows' && (
+      <span className="timer">{remaining === undefined ? elapsed : '剩余 ' + remaining} 秒</span>
+      {waiting && stopWaiting && (
+        <button className="retry" onClick={stopWaiting}>
+          停止等待
+        </button>
+      )}
+      {!waiting && job?.network === 'windows' && (
         <span className="routeNote">
           <Globe2 />
           系统代理
         </span>
       )}
       {job?.loop && <small>{job.loop}</small>}
-      {elapsed >= 24 && job?.phase !== 'retry' && <small>等待时间较长，可以停止后重试。</small>}
+      {waiting && elapsed >= 5 && <small>切换页面后可能延迟释放，消息尚未发送。</small>}
+      {!waiting && elapsed >= 24 && job?.phase !== 'retry' && <small>等待时间较长，可以停止后重试。</small>}
     </div>
   )
 }
@@ -166,6 +183,8 @@ function Exchange({
   last,
   retry,
   recover,
+  stopWaiting,
+  held,
   job,
   canRetry,
   actions,
@@ -178,6 +197,8 @@ function Exchange({
   last: boolean
   retry: () => void
   recover?: () => void
+  stopWaiting?: () => void
+  held?: boolean
   job?: Activity
   actions?: React.ReactNode
   canRetry: boolean
@@ -218,16 +239,20 @@ function Exchange({
         <ToolLog pair={p} />
         {p.status === 'busy' && job?.partial && <ModelAnswer text={job.partial} />}
         {p.status === 'busy' ? (
-          <LiveStatus job={job} since={p.at} />
+          <LiveStatus job={job} since={p.at} stopWaiting={stopWaiting} />
         ) : p.status === 'error' ? (
           <div className={'failedTurn ' + (stopped ? 'stopped' : '')}>
             {stopped ? <CircleSlash /> : <AlertCircle />}
             <span>
-              {stopped
-                ? '已停止生成'
-                : engine === 'Codex' && unsentCodexTurn(p) && !p.resumeBlocked
-                  ? '上次未能续接 Codex 会话，消息尚未发送。'
-                  : p.a}
+              {p.resumeBlocked && last && held
+                ? '原会话已连接，消息尚未发送。'
+                : stopped
+                  ? p.resumeBlocked
+                    ? '已停止等待，消息未发送'
+                    : '已停止生成'
+                  : engine === 'Codex' && unsentCodexTurn(p) && !p.resumeBlocked
+                    ? '上次未能续接 Codex 会话，消息尚未发送。'
+                    : p.a}
             </span>
             {actions}
             {last && canRetry && (
@@ -235,14 +260,10 @@ function Exchange({
                 <button
                   className="retry"
                   onClick={retry}
-                  title={
-                    p.resumeBlocked
-                      ? '退出占用此会话的 Codex 客户端后自动续接，最多等 50 秒，可随时停止'
-                      : undefined
-                  }
+                  title={p.resumeBlocked && !held ? '释放后自动续接，最多等 75 秒，可随时停止' : undefined}
                 >
                   <RotateCw />
-                  {p.resumeBlocked ? '等待原会话' : recover ? '重试原会话' : '重试'}
+                  {p.resumeBlocked ? (held ? '继续发送' : '等待原会话') : recover ? '重试原会话' : '重试'}
                 </button>
                 {recover && (
                   <button
@@ -681,6 +702,7 @@ export function PrivateChat({
   const host = data.user.role === 'host'
   const found = engines.some((e) => e.name === engine && e.found)
   const job = thread ? data.activity[thread.id] : undefined
+  const writerState = thread && data.codexViews?.[thread.id]
   const approval = job?.approval
   const canSteer =
     busy &&
@@ -1228,6 +1250,12 @@ export function PrivateChat({
                     engine={engine}
                     last={p === last}
                     job={job}
+                    held={writerState === 'held'}
+                    stopWaiting={
+                      host && job?.phase === 'waitingWriter'
+                        ? () => void perform('stop', { id: thread.id, waitingAt: job.at })
+                        : undefined
+                    }
                     canRetry={host && found && !sending && !editing && !busy && !job}
                     retry={() => send(true)}
                     recover={
@@ -1971,6 +1999,20 @@ export function PrivateChat({
                     仅自己可见
                   </span>
                 )
+              )}
+              {!busy && writerState && (
+                <span
+                  className="writerState"
+                  data-writer={writerState}
+                  title={
+                    writerState === 'held'
+                      ? 'linku 持有原会话，切换会话后释放'
+                      : '其他 Codex 客户端持有原会话，释放后可继续发送'
+                  }
+                >
+                  <LockKeyhole />
+                  {writerState === 'held' ? '已连接' : '其他客户端占用'}
+                </span>
               )}
               {shellPaused && (
                 <button

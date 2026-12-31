@@ -16,6 +16,7 @@ import {
 } from './review'
 import { readHistory, keyOf } from './history'
 import { linkDsh } from './dsh'
+import { codexViews } from './codex-views'
 import http from 'node:http'
 import path from 'node:path'
 import fs from 'node:fs'
@@ -53,6 +54,7 @@ import {
 } from '../shared/contracts'
 import type {
   Workspace,
+  Config,
   StoredAgent,
   StoredDevice,
   Installed,
@@ -294,6 +296,41 @@ async function start({
     jobs = new Map<string, Job>()
   let origin: string,
     closing = false
+  const viewEnabled = !!desktopDir && enabled('Codex') && policy.history !== false && !!installed.Codex
+  const viewThread = (key: string) =>
+    state.threads.find((t) => t.id === key && t.engine === 'Codex' && !t.archived)
+  const views = codexViews(
+    async (key, signal, retain) => {
+      const t = viewThread(key)
+      const existing = t?.codexSession
+      if (!viewEnabled || !t || existing?.storage !== 'native') return
+      const config = await chooseConfig('Codex', { configId: t.configId, model: t.pairs.at(-1)?.model })
+      if (signal.aborted || closing || jobs.has(key) || viewThread(key)?.codexSession !== existing) return
+      const project = state.projects.find((p) => p.id === t.projectId)
+      if ((t.projectId && !project) || project?.retired) return
+      if (project) checkedFolder(project.dir)
+      applyPreset('Codex', config, project?.id)
+      await runner(installed.Codex, 'Codex', '', signal, {
+        config,
+        project,
+        write: false,
+        session: {
+          existing,
+          store: dir,
+          title: t.title,
+          viewOnly: true,
+          retain,
+          bind() {
+            throw Error('查看时不能重绑会话')
+          },
+        },
+      })
+    },
+    (key) => closing || jobs.has(key),
+    () => {
+      structural = ++state.seq
+    }
+  )
   function disconnectTask(id: string) {
     for (const d of state.devices) if (d.rights) d.rights.ids = d.rights.ids.filter((key) => key !== id)
   }
@@ -481,6 +518,7 @@ async function start({
       lastProjectId: host ? state.lastProjectId : undefined,
       canBrowse: host && !!chooseDirectory,
       canUsePowerShell: host && policy.terminal !== false,
+      codexViews: host && viewEnabled ? views.status() : undefined,
       recentFolders: host && recentFolders.length ? recentFolders : undefined,
       recentDraft: host && recentFolders.length ? state.recentDraft : undefined,
       canEditProjects: host && policy.writes !== false,
@@ -591,6 +629,12 @@ async function start({
       if (writer) writers.add(writer.id)
       if (before) ctl.baseline = before
       try {
+        if (engine === 'Codex' && options.session && !options.session.fork) {
+          const closingWriter = views.release(key)
+          if (closingWriter) await closingWriter
+          if (ctl.signal.aborted || closing) throw Error('已停止')
+          options.session.retain = (writer) => !closing && !!viewThread(key) && views.retain(key, writer)
+        }
         return await runner(installed[engine], engine, prompt, ctl.signal, {
           progress,
           effort,
@@ -644,6 +688,23 @@ async function start({
       state.seq++
       setImmediate(drainWaiting)
     }
+  }
+  function applyPreset(engine: Engine, config: Config, projectId?: string) {
+    const projectPreset = projectId ? state.presets?.find((v) => v.projectId === projectId) : undefined
+    const matchesPreset = (v: NonNullable<Workspace['presets']>[number]) =>
+      v.engine === engine && v.configId === config.id
+    requireThat(
+      !projectPreset?.locked ||
+        (matchesPreset(projectPreset) &&
+          (projectPreset.model || projectPreset.base || '') === (config.model || config.base || '')),
+      '此项目已锁定引擎、账号和模型，请先在设置中调整。'
+    )
+    const preset =
+      projectPreset && matchesPreset(projectPreset)
+        ? projectPreset
+        : state.presets?.find((v) => !v.projectId && matchesPreset(v))
+    config.disabled = preset?.disabled
+    return preset
   }
   async function chooseConfig(engine: Engine, b: RequestBody) {
     const { configId, model, serviceTier } = b
@@ -771,6 +832,18 @@ async function start({
     const ticket = state.tickets.find((t) => t.id === b.id)
     const thread = state.threads.find((t) => t.id === b.id)
     if (api === 'state') return snapshot(user)
+    if (api === 'codex-views') {
+      requireThat(host && viewEnabled && !closing)
+      const ids = b.ids
+      requireThat(
+        Array.isArray(ids) && ids.length <= 2 && ids.every((id) => typeof id === 'string'),
+        '无效会话',
+        422
+      )
+      // The renderer sends only local pane IDs. Never trust a native thread ID, cwd or account from it.
+      views.select(ids.filter((id) => viewThread(id)))
+      return {}
+    }
     if (api === 'turns') {
       requireThat(host)
       const ids = b.ids
@@ -2034,7 +2107,10 @@ async function start({
           '原工作树已清理，请转为新会话',
           409
         )
-      if (b.archived === true) requireThat(!jobs.has(thread.id), '请等待本轮结束后归档', 409)
+      if (b.archived === true) {
+        requireThat(!jobs.has(thread.id), '请等待本轮结束后归档', 409)
+        views.release(thread.id)
+      }
       if (b.dshPowerShell !== undefined) {
         requireThat(
           (thread.projectId || recentTarget(thread)) &&
@@ -2324,20 +2400,7 @@ async function start({
           '此项目正在编辑或维护，请稍后再试',
           409
         )
-      const projectPreset = scopedProject && state.presets?.find((v) => v.projectId === scopedProject.id)
-      const matchesPreset = (v: NonNullable<Workspace['presets']>[number]) =>
-        v.engine === b.engine && v.configId === config.id
-      requireThat(
-        !projectPreset?.locked ||
-          (matchesPreset(projectPreset) &&
-            (projectPreset.model || projectPreset.base || '') === (config.model || config.base || '')),
-        '此项目已锁定引擎、账号和模型，请先在设置中调整。'
-      )
-      const preset =
-        projectPreset && matchesPreset(projectPreset)
-          ? projectPreset
-          : state.presets?.find((v) => !v.projectId && matchesPreset(v))
-      config.disabled = preset?.disabled
+      const preset = applyPreset(b.engine, config, scopedProject?.id)
       // Older clients sent image data URLs directly. Keep that wire format separate from saved files.
       const images = b.images ?? []
       requireThat(
@@ -2674,10 +2737,16 @@ async function start({
       return { id: t.id }
     } else if (api === 'stop') {
       requireThat(host)
-      jobs.get(clean(b.id, 96))?.abort()
+      const job = jobs.get(clean(b.id, 96))
+      if (
+        b.waitingAt === undefined ||
+        (job?.progress.phase === 'waitingWriter' && b.waitingAt === job.progress.at)
+      )
+        job?.abort()
       return {}
     } else if (api === 'remove-thread') {
       requireThat(host && thread && !jobs.has(thread.id))
+      views.release(thread.id)
       disconnectTask(thread.id)
       state.threads = state.threads.filter((t) => t.id !== thread.id)
       for (const p of thread.pairs) discardReview(dir, p)
@@ -2802,7 +2871,7 @@ async function start({
       if (api === 'approve-tool' || (api === 'remote-action' && body.action === 'decide'))
         event += body.allow === true ? '-allow' : '-deny'
       if (api === 'respond' && body.hold === true) event = 'manual'
-      if (['live-review', 'watch', 'turns'].includes(api)) event = ''
+      if (['live-review', 'watch', 'turns', 'codex-views'].includes(api)) event = ''
       if (api === 'review' && body.restore) event = 'restore'
       if (api === 'private' && body.write === true && body.plan !== true) event = 'private-write'
       if ((api === 'private' || (api === 'queue' && body.action === 'resume')) && body.rememberWrite === true)
@@ -2890,6 +2959,7 @@ async function start({
     url: origin + '/#key=' + ownerKey,
     close() {
       closing = true
+      views.select([])
       relay.close()
       terminal.close()
       for (const j of jobs.values()) j.abort()

@@ -192,7 +192,9 @@ button.copyAction[data-result=failed],.blockTools button.copyAction[data-result=
 .failedTurn span{flex:0 1 auto;line-height:1.75}
 .failedTurn.stopped,.liveStatus{color:var(--muted)}
 .failedTurn>svg{width:16px;height:16px}
-.failedTurn .retry{padding:3px 9px;min-height:26px;font-size:12px;gap:5px;color:var(--text);border:1px solid var(--edge)}
+.footnote .writerState{margin-left:auto;white-space:nowrap}
+.footnote .writerState[data-writer=occupied]{color:var(--warn)}
+.failedTurn .retry,.liveStatus .retry{padding:3px 9px;min-height:26px;font-size:12px;gap:5px;color:var(--text);border:1px solid var(--edge)}
 .retry svg,.routeNote svg{width:13px;height:13px}
 .liveStatus.reconnect{color:var(--warn)}
 .liveStatus .timer,.routeNote{font-size:12px;font-variant-numeric:tabular-nums}

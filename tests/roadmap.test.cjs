@@ -1775,6 +1775,112 @@ test('Codex app-server plan, interactive answer and bounded native fork use real
   assert.equal(binding.id, 'fork')
 })
 
+test('Only visible desktop threads can hold native Codex writers and do not create turns or jobs', async (t) => {
+  const attached = [],
+    released = [],
+    sends = []
+  const done = Promise.withResolvers()
+  const close = Promise.withResolvers()
+  const { own, pair, restart } = await fixture(
+    t,
+    async (_, engine, prompt, signal, options) => {
+      const s = options.session
+      if (s.viewOnly) {
+        assert.equal(prompt, '')
+        assert.equal(options.write, false)
+        const id = s.existing.id
+        attached.push(id)
+        const exit = Promise.withResolvers()
+        assert.equal(
+          s.retain({
+            closed: exit.promise,
+            release() {
+              released.push(id)
+              if (id === 'first') close.promise.then(exit.resolve)
+              else exit.resolve()
+            },
+          }),
+          true
+        )
+        return ''
+      }
+      sends.push(prompt)
+      if (!s.existing) s.bind({ id: prompt, scope: 'fixture', storage: 'native' })
+      if (prompt === 'continue') await done.promise
+      return 'ok'
+    },
+    { desktopDir: tmp(t) }
+  )
+  const create = async (question) => {
+    const { id } = await own('private', { ...plain, question })
+    await until(async () => !(await own('state')).running.length)
+    return id
+  }
+  const a = await create('first'),
+    b = await create('second')
+  const panes = (...ids) => own('codex-views', { ids })
+  const mobile = await pair('mobile', 'phone')
+  await assert.rejects(mobile('codex-views', { ids: [a] }), /403/)
+  await assert.rejects(panes(a, b, a), /422/)
+  assert.equal((await mobile('state')).codexViews, undefined)
+  await panes('first', 'second')
+  assert.deepEqual(attached, [])
+  await panes(a, b)
+  const ready = async () => (await own('state')).codexViews
+  await until(async () => (await ready())[b] === 'held')
+  await panes(b, a)
+  assert.deepEqual(await ready(), { [a]: 'held', [b]: 'held' })
+  assert.deepEqual(attached, ['first', 'second'])
+  assert.deepEqual((await own('state')).running, [])
+  assert.equal((await getThread(own, a)).pairs.length, 1)
+  await panes(a)
+  assert.deepEqual(released, ['second'])
+  await own('private', { ...plain, id: a, question: 'continue' })
+  assert.deepEqual(released, ['second', 'first'])
+  assert.deepEqual(sends, ['first', 'second'])
+  close.resolve()
+  await until(() => sends.length === 3)
+  await panes()
+  assert.deepEqual((await own('state')).running, [a])
+  done.resolve()
+  await until(async () => !(await own('state')).running.length)
+  await panes(b)
+  await until(async () => (await ready())[b] === 'held')
+  await restart()
+  assert.deepEqual(released, ['second', 'first', 'second'])
+  assert.deepEqual(await ready(), {})
+  assert.equal((await getThread(own, a)).pairs.length, 2)
+  assert.deepEqual(sends, ['first', 'second', 'continue'])
+})
+
+test('Codex drops a late idle connection after switching away, even if the pane reopens immediately', async () => {
+  const { codexViews } = require('../build/host/codex-views.js')
+  const pending = [],
+    released = []
+  const views = codexViews(
+    async (id, signal, retain) => {
+      const gate = Promise.withResolvers()
+      pending.push({ signal, retain, gate })
+      await gate.promise
+    },
+    () => false,
+    () => {}
+  )
+  const writer = { closed: new Promise(() => {}), release: () => released.push(true) }
+  views.select(['a'])
+  views.select([])
+  views.select(['a'])
+  assert.equal(pending[0].signal.aborted, true)
+  assert.equal(pending[0].retain(writer), false)
+  pending[0].gate.resolve()
+  await until(() => pending.length === 2)
+  assert.equal(pending[1].retain(writer), true)
+  pending[1].gate.resolve()
+  views.select([])
+  assert.equal(released.length, 1)
+  assert.deepEqual(views.status(), {})
+})
+
 test('Codex writer conflicts retry only resume, never replay a turn, and stop promptly', async (t) => {
   const { projectTurn } = require('../build/host/project-codex.js')
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'bb-codex-writer-'))
@@ -1805,7 +1911,7 @@ test('Codex writer conflicts retry only resume, never replay a turn, and stop pr
       '})',
     ].join('\n')
   )
-  const attempt = (name) => {
+  const attempt = (name, viewOnly = false) => {
     const ctrl = new AbortController()
     return projectTurn(
       { exe: process.execPath },
@@ -1824,7 +1930,8 @@ test('Codex writer conflicts retry only resume, never replay a turn, and stop pr
         session: {
           store: root,
           title: 'test',
-          existing: { id: 'held' },
+          existing: { id: 'held', storage: 'native' },
+          viewOnly,
           bind() {
             throw Error('unexpected rebind')
           },
@@ -1834,6 +1941,8 @@ test('Codex writer conflicts retry only resume, never replay a turn, and stop pr
     )
   }
   const methods = (name) => fs.readFileSync(path.join(root, name), 'utf8').trim().split('\n')
+  assert.equal(await attempt('view', true), '')
+  assert.deepEqual(methods('view'), ['thread/resume'])
   assert.equal(await attempt('short'), 'OK')
   assert.deepEqual(methods('short'), ['thread/resume', 'thread/resume', 'turn/start'])
   await assert.rejects(attempt('auth'), /登录已失效/)

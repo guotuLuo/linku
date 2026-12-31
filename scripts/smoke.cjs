@@ -1274,7 +1274,7 @@ async function checkWriter(page,home,observed,legacy){
   const parent=()=>state().threads.find(t=>t.id===original.id)
   const {id:threadId,scope,storage}=original.codexSession
   const dir=storage==='native'?home:path.join(root,'store','codex-sessions',scope)
-  const cli=require('../build/host/agents.js').detect().Codex.exe
+  const cli=process.env.TEST_CODEX_EXE||require('../build/host/agents.js').detect().Codex.exe
   const proc=spawn(cli,['app-server','--disable','plugins','--disable','apps'],{
     cwd:root,windowsHide:true,stdio:['pipe','pipe','ignore'],
     env:{...process.env,CODEX_HOME:dir,CODEX_SQLITE_HOME:dir}
@@ -1282,18 +1282,19 @@ async function checkWriter(page,home,observed,legacy){
   const closed=new Promise(resolve=>proc.once('close',resolve))
   const lines=require('node:readline').createInterface({input:proc.stdout})[Symbol.asyncIterator]()
   const write=msg=>proc.stdin.write(JSON.stringify(msg)+'\n')
-  const call=async(id,method,params)=>{
+  const call=async(id,method,params,allowBusy=false)=>{
     write({id,method,params})
     while(true){
       const {value,done}=await lines.next()
       assert.ok(!done,'fixture stopped before '+method)
       const msg=JSON.parse(value)
       if(msg.id!==id)continue
+      if(allowBusy&&msg.error?.code===-32600&&msg.error.message==='thread '+threadId+' already has an active writer')return null
       assert.ok(!msg.error,method+': '+msg.error?.message)
       return msg.result
     }
   }
-  const timer=setTimeout(()=>proc.kill(),45000)
+  const timer=setTimeout(()=>proc.kill(),115000)
   const {click,shot}=ui(page)
   const input=page.getByLabel('输入问题')
   const blocked='这是尚未发出的消息'
@@ -1301,7 +1302,27 @@ async function checkWriter(page,home,observed,legacy){
     await call(1,'initialize',{clientInfo:{name:'fixture_viewer',version:'1.0.0'},capabilities:{experimentalApi:true}})
     write({method:'initialized',params:{}})
     assert.equal((await call(2,'thread/read',{threadId,includeTurns:true})).thread.turns.length,1)
-    assert.equal((await call(3,'thread/resume',{threadId,excludeTurns:true})).thread.status.type,'idle')
+    let resume,rid=3
+    if(storage==='native'){
+      const held=page.locator('[data-writer=held]')
+      await held.waitFor({timeout:10000})
+      assert.equal(await call(rid++,'thread/resume',{threadId,excludeTurns:true},true),null)
+      assert.equal(observed.length,1)
+      await shot('codex-writer-held')
+      await click('开始新会话')
+      await held.waitFor({state:'detached'})
+      const left=Date.now()
+      while(!resume && Date.now()-left<5000){
+        await page.waitForTimeout(100)
+        resume=await call(rid++,'thread/resume',{threadId,excludeTurns:true},true)
+      }
+      assert.ok(resume,'linku did not release its idle writer')
+      console.log('Second app-server read history, detected native writer and acquired it',Date.now()-left,'ms after switching out')
+      await page.locator('.recentThreads .thread').filter({hasText:original.title}).first().click()
+      await page.locator('[data-writer=occupied]').waitFor({timeout:10000})
+      assert.equal(observed.length,1)
+    }else resume=await call(rid++,'thread/resume',{threadId,excludeTurns:true})
+    assert.equal(resume.thread.status.type,'idle')
     await input.fill(blocked)
     await click('发送')
     await page.locator('.liveStatus').filter({hasText:'释放会话'}).waitFor()
@@ -1320,6 +1341,11 @@ async function checkWriter(page,home,observed,legacy){
     assert.ok(parent().pairs.at(-1).resumeBlocked)
     assert.equal(observed.length,1)
     await shot('codex-writer')
+    await click('等待原会话')
+    await page.locator('.liveStatus .timer').filter({hasText:/剩余 7\d 秒/}).waitFor()
+    await click('停止等待')
+    await page.locator('.failedTurn').filter({hasText:'已停止等待'}).waitFor()
+    assert.equal(observed.length,1)
     await input.fill('保留原会话草稿')
     await click('分支续聊')
     await page.locator('.recentThreads .thread.selected').filter({hasText:'分支 · '}).waitFor({timeout:15000})
@@ -1337,9 +1363,19 @@ async function checkWriter(page,home,observed,legacy){
     assert.equal(await input.inputValue(),'保留原会话草稿')
     await click('等待原会话')
     await page.locator('.liveStatus').filter({hasText:'释放会话'}).waitFor()
-    proc.stdin.end()
-    await closed
-    await page.locator('.exchange').nth(1).locator('.prose').waitFor({timeout:12000})
+    const start=Date.now()
+    if(process.argv.includes('--viewer-switch')){
+      await call(rid++,'thread/unsubscribe',{threadId})
+      await page.waitForTimeout(5200)
+      await shot('codex-writer-wait')
+      assert.equal(observed.length,2)
+    }else{
+      proc.stdin.end()
+      await closed
+    }
+    await page.locator('.exchange').nth(1).locator('.prose').waitFor({timeout:80000})
+    if(storage==='native')await page.locator('[data-writer=held]').waitFor()
+    console.log('Original session resumed after',Date.now()-start,'ms')
     assert.equal(observed.length,3)
     assert.ok(observed[2].previous && !observed[2].branch)
     assert.equal(parent().codexSession.id,threadId)

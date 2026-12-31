@@ -16,7 +16,7 @@ export async function api<K extends Action>(
   const res = await fetch('/api/' + name, {
     method: 'POST',
     signal,
-    keepalive: name === 'save-draft',
+    keepalive: name === 'save-draft' || name === 'codex-views',
     credentials: 'same-origin',
     cache: 'no-store',
     headers: {
