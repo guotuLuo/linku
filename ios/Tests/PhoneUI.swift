@@ -86,15 +86,28 @@ final class PhoneUI: XCTestCase {
         let confirmPoint = app.coordinate(withNormalizedOffset: .zero)
             .withOffset(CGVector(dx: app.frame.width - 48, dy: rowY))
         tap(app.buttons["保存到文件"].firstMatch)
-        try await Task.sleep(for: .seconds(3))
-        _ = try await fixture("export")
-        let action = app.buttons.matching(NSPredicate(format: "label IN %@", ["存储", "保存", "Save", "完成", "Done"])).firstMatch
-        if action.waitForExistence(timeout: 3), action.isHittable {
-            action.tap()
-        } else {
-            confirmPoint.tap()
+        let action = app.buttons.matching(NSPredicate(format: "label IN %@", ["存储", "保存", "Save"])).firstMatch
+        let deadline = Date().addingTimeInterval(65)
+        var confirmed = false
+        while Date() < deadline {
+            try await Task.sleep(for: .milliseconds(850))
+            if action.exists, action.isHittable, action.isEnabled, abs(action.frame.midY - rowY) < 24 {
+                _ = try await fixture("export")
+                action.tap()
+                confirmed = true
+                break
+            }
+            if try await fixture("picker-ready") == "ready" {
+                try await Task.sleep(for: .milliseconds(500))
+                confirmPoint.tap()
+                confirmed = true
+                break
+            }
         }
-        XCTAssertTrue(app.staticTexts["已保存到「文件」"].waitForExistence(timeout: 18), "File export did not finish")
+        guard confirmed else { return XCTFail("Files picker never became ready") }
+        guard app.staticTexts["已保存到「文件」"].waitForExistence(timeout: 25) else {
+            return XCTFail("File export did not finish")
+        }
         tap(app.buttons["返回"].firstMatch)
         tap(app.segmentedControls.buttons["终端"])
         let input = app.descendants(matching: .any)["shell-command"].firstMatch
@@ -112,6 +125,7 @@ final class PhoneUI: XCTestCase {
         let prompt = app.alerts["结束终端？"]
         XCTAssertTrue(prompt.waitForExistence(timeout: 15), "Missing terminal stop alert")
         tap(prompt.buttons["取消"])
+        XCTAssertTrue(prompt.waitForNonExistence(timeout: 10))
         XCTAssertTrue(result.waitForExistence(timeout: 12), "Cancel must preserve terminal output")
         tap(stop)
         tap(prompt.buttons["结束终端"])

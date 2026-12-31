@@ -175,6 +175,28 @@ async function verify() {
           res.end('ok')
           return
         }
+        // iOS 26 may show a blank document service or the Locations list
+        // before entering On My iPhone. Only the ready picker has a filled
+        // blue confirmation button in the navigation row. The simulator
+        // capture is isolated from the pairing flow and no user data is used.
+        if (req.method === 'GET' && name === 'picker-ready' && !captures.has('preview')) {
+          const file = path.join(RUNNER_TEMP, 'export.png')
+          execFileSync('xcrun', ['simctl', 'io', PHONE, 'screenshot', file], { stdio: 'ignore' })
+          require('sharp')(file)
+            .resize(200, 430, { fit: 'fill' })
+            .extract({ top: 40, left: 155, width: 41, height: 29 })
+            .removeAlpha()
+            .raw()
+            .toBuffer()
+            .then((rgb) => {
+              let blue = 0
+              for (let i = 0; i < rgb.length; i += 3)
+                if (rgb[i + 2] > 180 && rgb[i] < 120 && rgb[i + 1] < 165) blue++
+              res.end(blue > 220 ? 'ready' : 'loading')
+            })
+            .catch(() => res.end('loading'))
+          return
+        }
         if (req.method === 'GET' && captures.delete(name)) {
           execFileSync('xcrun', ['simctl', 'io', PHONE, 'screenshot', path.join(RUNNER_TEMP, name + '.png')])
           res.end('ok')
