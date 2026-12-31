@@ -3,12 +3,37 @@
 const { _electron } = require('playwright-core')
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
+const http = require('node:http')
 const os = require('node:os')
 const path = require('node:path')
 const { seed } = require('../build/host/data')
 const { version } = require('../package.json')
 
-async function verify(root) {
+async function verify(root, provider, requests) {
+  const home = path.join(root, 'codex')
+  fs.mkdirSync(home)
+  fs.writeFileSync(
+    path.join(home, 'config.toml'),
+    [
+      'model = "codex-sol"',
+      'model_provider = "test"',
+      '[model_providers.test]',
+      'name = "test"',
+      'env_key = "DEMO_MODEL_KEY"',
+      'base_url = "http://127.0.0.1:' + provider.address().port + '/v1"',
+    ].join('\n')
+  )
+  fs.writeFileSync(path.join(home, '.env'), 'DEMO_MODEL_KEY=demo-local-fixture')
+  fs.writeFileSync(
+    path.join(home, 'other.config.toml'),
+    [
+      'model = "other-base"',
+      'model_provider = "other"',
+      '[model_providers.other]',
+      'env_key = "SECOND_MODEL_KEY"',
+      'base_url = "http://127.0.0.1:' + provider.address().port + '/v1"',
+    ].join('\n')
+  )
   const workspace = seed()
   const directory = path.join(root, 'store')
   const shots = process.env.LINKU_SCREENSHOTS
@@ -73,6 +98,9 @@ async function verify(root) {
       ...process.env,
       BULLBEAR_TEST_HIDDEN: '1',
       BULLBEAR_DATA: root,
+      BULLBEAR_CODEX: process.execPath,
+      SECOND_MODEL_KEY: 'alternate-fixture',
+      CODEX_HOME: home,
       BULLBEAR_PORT: '0',
       BULLBEAR_PUBLIC_URL: '',
     },
@@ -123,10 +151,13 @@ async function verify(root) {
       const brand = await page.locator('.brandHome img').boundingBox()
       if (process.platform === 'darwin') assert.ok(brand.x >= 66, 'Keep traffic lights unobscured')
       assert.equal(brand.width, brand.height, 'App icon must remain square')
-      assert.ok(await page.locator('.brand').evaluate((bar) => {
-        const label = bar.querySelector('.brandHome span')
-        return label.scrollWidth <= label.clientWidth && bar.scrollWidth <= bar.clientWidth
-      }), 'Show a full wordmark or just the icon')
+      assert.ok(
+        await page.locator('.brand').evaluate((bar) => {
+          const label = bar.querySelector('.brandHome span')
+          return label.scrollWidth <= label.clientWidth && bar.scrollWidth <= bar.clientWidth
+        }),
+        'Show a full wordmark or just the icon'
+      )
     }
     await button('设置').waitFor()
     await theme('light')
@@ -134,6 +165,27 @@ async function verify(root) {
     await page.locator('.startChat').waitFor()
     await check()
     await shot('welcome')
+    assert.equal(requests.length, 0)
+    await button('选择配置和模型').click()
+    const option = (model) => page.locator('.modelOptions button[title="' + model + '"]')
+    await option('codex-pro').waitFor()
+    assert.equal(await page.locator('.modelOptions button[title]').count(), 3)
+    await shot('models')
+    await page.locator('.profileStrip button').filter({ hasText: 'other' }).click()
+    await option('alternate-model').waitFor()
+    assert.equal(await option('codex-pro').count(), 0)
+    await page.locator('.profileStrip button').first().click()
+    await option('codex-pro').waitFor()
+    await button('重新读取本机配置').click()
+    await page.waitForFunction(() => !document.querySelector('.pickerHeader button').disabled)
+    assert.deepEqual(requests, ['main', 'alternate', 'main'])
+    const lookup = page.getByLabel('搜索模型或输入模型 ID')
+    await lookup.fill('pro')
+    await lookup.press('ArrowDown')
+    await page.keyboard.press('Enter')
+    assert.match(await button('选择配置和模型').innerText(), /codex-pro/)
+    await page.locator('.modelPopup').waitFor({ state: 'hidden' })
+    console.log('Codex model list, profile isolation, refresh, search and keyboard selection passed')
     const thread = page.locator('.thread').filter({ hasText: '修复消息队列重复执行' }).first()
     if (!(await thread.isVisible())) await button('linku 的会话').click()
     await thread.click()
@@ -176,7 +228,22 @@ async function verify(root) {
   }
 }
 const root = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'linku-appearance-')))
-verify(root)
+const requests = []
+const provider = http.createServer((req, res) => {
+  const token = req.headers.authorization
+  const alt = token === 'Bearer alternate-fixture'
+  if (req.url !== '/v1/models' || (token !== 'Bearer demo-local-fixture' && !alt)) {
+    res.writeHead(403).end()
+    return
+  }
+  requests.push(alt ? 'alternate' : 'main')
+  const models = alt ? ['other-base', 'alternate-model'] : ['codex-sol', 'codex-pro', 'codex-mini']
+  res.setHeader('Content-Type', 'application/json')
+  res.end(JSON.stringify({ data: models.map((id) => ({ id })) }))
+})
+new Promise((resolve, reject) => provider.once('error', reject).listen(0, '127.0.0.1', resolve))
+  .then(() => verify(root, provider, requests))
+  .finally(() => provider.close())
   .catch((err) => {
     console.error(err)
     process.exitCode = 1

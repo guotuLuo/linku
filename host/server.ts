@@ -569,7 +569,17 @@ async function start({
       ) {
         requireThat(rights.models && enabled(engine) && installed[engine])
         requireThat(!projectId || state.projects.some((p) => p.id === projectId && !p.retired))
-        const list = await models.list(engine)
+        let list = await models.list(engine)
+        // The phone can ask for its bound account's models. It cannot provide
+        // a provider URL, a secret, or a different CODEX_HOME.
+        if (req.op === 'models' && engine === 'Codex') {
+          const id = selection.configId || 'default'
+          const row = list.find((r) => r.id === id)
+          if (row?.directory === 'api' && (!policy.configs || policy.configs.includes('Codex:' + id))) {
+            const result = await models.refresh(id, true).catch(() => null)
+            if (result) list = list.map((r) => r === row ? result : r)
+          }
+        }
         recheck()
         const locked = projectId ? state.presets?.find((p) => p.projectId === projectId && p.locked) : undefined
         const menu = phoneModels(engine, list, thread, locked || preset, org.permits)
@@ -2027,13 +2037,29 @@ async function start({
     }
     if (api === 'catalog') {
       requireThat(host && isEngine(b.engine))
-      if (b.refresh === true) models.clear(b.engine)
-      return { rows: await models.list(b.engine) }
+      const source = models
+      if (b.refresh === true) source.clear(b.engine)
+      let notice: string | undefined
+      if (b.discover !== undefined) {
+        requireThat(b.engine === 'Codex' && typeof b.discover === 'string')
+        const id = clean(b.discover, 190)
+        requireThat(!policy.configs || policy.configs.includes('Codex:' + id))
+        try {
+          await source.refresh(id, !b.refresh)
+        } catch (e) {
+          notice = errorMessage(e)
+        }
+        requireThat(models === source, '配置已变化，请刷新', 409)
+      }
+      return { rows: await source.list(b.engine), notice }
     }
     if (api === 'subscription') {
       requireThat(host)
       try {
-        return await models.refresh(clean(b.configId, 190))
+        const id = clean(b.configId, 190)
+        requireThat(!policy.configs || policy.configs.includes('Codex:' + id))
+        requireThat((await models.list('Codex')).some((r) => r.id === id && r.native))
+        return await models.refresh(id)
       } catch (e) {
         invalid(errorMessage(e), 422)
       }

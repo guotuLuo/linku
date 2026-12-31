@@ -186,6 +186,40 @@ export function ModelPicker({
       inherited: chosen?.configuredEffort ?? selected?.defaultEffort,
     })
   }, [selected, chosen, onReasoning])
+  // Render local choices immediately. Discovery starts only for the active
+  // profile of an open picker, never for every account on session switches.
+  const [refreshKey, refreshDirectory] = useState(0)
+  const handled = useRef(0)
+  const directory = row.directory
+  useEffect(() => {
+    if (!show || engine !== 'Codex' || !directory || loading) return
+    const refresh = refreshKey !== handled.current
+    handled.current = refreshKey
+    if (!refresh && (directory === 'file' || (directory === 'codex' && row.models.length > 1))) return
+    setBusy(true)
+    setError('')
+    let disposed = false
+    api('catalog', { engine, discover: row.id, refresh })
+      .then(({ rows: next, notice }) => {
+        if (disposed) return
+        setRows(next)
+        setError(notice ?? '')
+        if (accounts) {
+          const cache = catalogs.get(accounts)
+          if (cache) cache.Codex = next
+        }
+      })
+      .catch((e) => {
+        if (!disposed) setError(errorMessage(e))
+      })
+      .finally(() => {
+        if (!disposed) setBusy(false)
+      })
+    return () => {
+      disposed = true
+      setBusy(false)
+    }
+  }, [show, engine, row.id, directory, loading, refreshKey])
   useDismissLayer(container, show, () => setShow(false))
   useEffect(() => {
     if (!show) return
@@ -290,7 +324,13 @@ export function ModelPicker({
               <EngineIcon name={engine} />
               {engine}
             </span>
-            <small>配置与模型</small>
+            <small aria-live="polite">
+              {busy
+                ? '正在获取模型…'
+                : row.directory === 'api' && row.checkedAt
+                  ? row.models.length + ' 个可用模型'
+                  : '配置与模型'}
+            </small>
             <div className="expand" />
             <button
               type="button"
@@ -298,9 +338,9 @@ export function ModelPicker({
               title="重新读取本机配置"
               aria-label="重新读取本机配置"
               disabled={busy || loading}
-              onClick={() => reload(true)}
+              onClick={() => (engine === 'Codex' && directory ? refreshDirectory((k) => k + 1) : reload(true))}
             >
-              <RefreshCw className={loading ? 'spin' : ''} />
+              <RefreshCw className={loading || busy ? 'spin' : ''} />
             </button>
           </div>
           <div className="profileStrip">
@@ -325,7 +365,7 @@ export function ModelPicker({
               </button>
             ))}
           </div>
-          {row.native && (
+          {row.native && directory !== 'file' && (
             <div className="quotaStrip">
               {row.plan && <Quota row={row} />}
               <button className="quotaRead" type="button" onClick={inspect} disabled={busy || loading}>

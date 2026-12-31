@@ -9,6 +9,13 @@ import * as jsonc from 'jsonc-parser'
 import { desktopSettings, dshRuntime, harnessSettings } from './dsh'
 import { codexStartupError, routeFor } from './codex-run'
 import { prepareCodex } from './codex-runtime'
+import {
+  directoryKind,
+  readDirectory,
+  type CodexProvider,
+  type FetchDirectory,
+  type ProviderModel,
+} from './codex-directory'
 import { version } from '../package.json'
 import {
   isEffort,
@@ -26,22 +33,13 @@ interface LocalConfig {
   model_reasoning_effort?: unknown
   service_tier?: unknown
   model_provider?: string
-  model_providers?: Record<string, unknown>
+  openai_base_url?: string
+  model_catalog_json?: string
+  model_providers?: Record<string, CodexProvider>
   provider?: Record<string, { models?: Record<string, unknown> }>
 }
 interface ModelCache {
-  models?: {
-    slug?: string
-    visibility?: string
-    hidden?: boolean
-    input_modalities?: unknown
-    context_window?: unknown
-    supported_reasoning_levels?: unknown
-    default_reasoning_level?: unknown
-    service_tiers?: unknown
-    additional_speed_tiers?: unknown
-    default_service_tier?: unknown
-  }[]
+  models?: ProviderModel[]
 }
 interface Subscription {
   defaultModel?: string
@@ -55,6 +53,7 @@ interface AccountReply {
   id: number
   error?: unknown
   result?: {
+    nextCursor?: string | null
     data?: {
       hidden?: boolean
       id?: string
@@ -75,8 +74,7 @@ interface AccountReply {
 const execute = promisify(execFile)
 const modelName = (s: unknown): s is string =>
   typeof s === 'string' && /^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,149}$/.test(s)
-const providerName = (s: unknown): s is string =>
-  typeof s === 'string' && /^[A-Za-z0-9_][\w.-]{0,89}$/.test(s)
+const providerName = (s: unknown): s is string => typeof s === 'string' && /^[A-Za-z0-9_][\w.-]{0,89}$/.test(s)
 function read<T extends object>(f: string, parse: (s: string) => unknown): Partial<T> {
   try {
     if (fs.statSync(f).size < 6e6) {
@@ -131,17 +129,47 @@ function add(
 function codexHome() {
   return path.resolve(process.env.CODEX_HOME || path.join(os.homedir(), '.codex'))
 }
-function codexEntries(accounts: Project[]) {
+function settings(home: string, profile?: string) {
+  const config = read<LocalConfig>(path.join(home, 'config.toml'), toml.parse)
+  if (!profile) return config
+  const layer = read<LocalConfig>(path.join(home, profile + '.config.toml'), toml.parse)
+  return { ...config, ...layer, model_providers: { ...config.model_providers, ...layer.model_providers } }
+}
+
+function includeModels(target: Pick<ModelRow, 'models'>, source?: ProviderModel[]) {
+  if (!Array.isArray(source)) return
+  for (const x of source) {
+    if (!x || x.visibility === 'hide' || x.hidden === true) continue
+    const id = x.slug || x.id || x.model
+    if (typeof id !== 'string' || /^(?:sk-|Bearer[ ._-])/i.test(id)) continue
+    add(target, id, x.supported_reasoning_levels ?? x.supportedReasoningEfforts, {
+      ...media(x.input_modalities, x.context_window),
+      ...capabilities(
+        x.service_tiers,
+        x.additional_speed_tiers,
+        x.default_reasoning_level,
+        x.default_service_tier
+      ),
+    })
+  }
+}
+
+function codexEntries(accounts: Project[], env = process.env) {
   const result: LocalModel[] = []
   for (const account of [{ id: 'default', name: '本机 Codex', dir: codexHome() }, ...accounts]) {
-    const cfg = read<LocalConfig>(path.join(account.dir, 'config.toml'), toml.parse)
+    const cfg = settings(account.dir)
     const cache = read<ModelCache>(path.join(account.dir, 'models_cache.json'), JSON.parse)
     const push = (suffix: string, label: string, config: LocalConfig, extra: Partial<LocalModel>) => {
       const provider = config.model_provider || 'openai'
-      const native = provider === 'openai'
+      const directory =
+        typeof config.model_catalog_json === 'string' && config.model_catalog_json
+          ? 'file'
+          : directoryKind(config, account.dir, env)
+      const native = provider === 'openai' && directory !== 'api'
       const id = account.id + suffix
       const item = entry(id, label, config.model, {
         native,
+        directory,
         scope: account.id,
         home: account.dir,
         provider: providerName(config.model_provider) ? config.model_provider : undefined,
@@ -149,19 +177,10 @@ function codexEntries(accounts: Project[]) {
       })
       if (isEffort(config.model_reasoning_effort)) item.configuredEffort = config.model_reasoning_effort
       if (native) item.configuredTier = speed(config.service_tier)
-      if (native && Array.isArray(cache.models))
-        for (const x of cache.models) {
-          if (x?.visibility !== 'hide' && x?.hidden !== true)
-            add(item, x?.slug, x?.supported_reasoning_levels, {
-              ...media(x.input_modalities, x.context_window),
-              ...capabilities(
-                x?.service_tiers,
-                x?.additional_speed_tiers,
-                x?.default_reasoning_level,
-                x?.default_service_tier
-              ),
-            })
-        }
+      if (directory === 'file') {
+        const file = path.resolve(account.dir, config.model_catalog_json!)
+        includeModels(item, read<ModelCache>(file, JSON.parse).models)
+      } else if (native) includeModels(item, cache.models)
       add(item, item.base)
       result.push(item)
     }
@@ -173,15 +192,14 @@ function codexEntries(accounts: Project[]) {
     for (const f of names.filter((n) => n.endsWith('.config.toml'))) {
       const profile = f.slice(0, -12)
       if (!providerName(profile)) continue
-      const p = read<LocalConfig>(path.join(account.dir, f), toml.parse)
-      push(':profile:' + profile, account.name + ' · ' + profile, { ...cfg, ...p }, { profile })
+      push(':profile:' + profile, account.name + ' · ' + profile, settings(account.dir, profile), { profile })
     }
     for (const provider of Object.keys(cfg.model_providers || {})) {
       if (!providerName(provider) || provider === cfg.model_provider || provider === 'openai') continue
       push(
         ':provider:' + provider,
         account.name + ' · ' + provider,
-        { model_provider: provider },
+        { model_provider: provider, model_providers: cfg.model_providers },
         { provider, required: true }
       )
     }
@@ -250,8 +268,7 @@ async function dshEntries(spec: Executable | null) {
         profile: 'desktop',
         required: !active,
       })
-      for (const m of p.models)
-        add(row, m?.id, undefined, media(m?.input ?? p.defaultInput, m?.contextWindow))
+      for (const m of p.models) add(row, m?.id, undefined, media(m?.input ?? p.defaultInput, m?.contextWindow))
       add(row, row.base)
       if (active) desktop.unshift(row)
       else if (row.models.length) desktop.push(row)
@@ -333,6 +350,7 @@ function inspectAccount(spec: Executable | null, cfg: LocalModel): Promise<Subsc
     createInterface({ input: child.stderr }).on('line', (line) => {
       startupFailure = codexStartupError(line) || startupFailure
     })
+    const cursors = new Set<string>()
     const output: Subscription = { models: [], plan: '', limits: [] }
     let ended = false,
       models = false,
@@ -392,6 +410,11 @@ function inspectAccount(spec: Executable | null, cfg: LocalModel): Promise<Subsc
             ),
           })
         }
+        const next = r?.nextCursor
+        if (next && !cursors.has(next) && cursors.size < 50) {
+          cursors.add(next)
+          return send(2, 'model/list', { limit: 100, cursor: next })
+        }
         models = true
       } else if (m.id === 3) {
         const a = r?.account
@@ -426,6 +449,7 @@ function safeRow(r: LocalModel): ModelRow {
     base,
     required,
     native,
+    directory,
     plan,
     limits,
     checkedAt,
@@ -439,6 +463,7 @@ function safeRow(r: LocalModel): ModelRow {
     base,
     required,
     native,
+    directory,
     plan,
     limits,
     checkedAt,
@@ -446,15 +471,33 @@ function safeRow(r: LocalModel): ModelRow {
     configuredTier,
   }
 }
-function catalog(installed: Installed, accounts: Project[]) {
+function catalog(installed: Installed, accounts: Project[], request?: FetchDirectory) {
+  const env = installed.Codex ? localEnvironment(installed.Codex) : process.env
   const cache = new Map<Engine, Promise<LocalModel[]>>(),
-    pending = new Map<string, Promise<void>>()
+    pending = new WeakMap<LocalModel, Promise<void>>(),
+    versions = new WeakMap<LocalModel, string>()
+  // Account switchers can replace auth.json without changing the profile ID.
+  // Compare file metadata before reusing results, never cache the key itself.
+  function versionOf(r: LocalModel) {
+    const files = ['config.toml', 'auth.json', '.env']
+    if (r.profile) files.push(r.profile + '.config.toml')
+    return files
+      .map((name) => {
+        try {
+          const stat = fs.statSync(path.join(r.home!, name), { bigint: true })
+          return [stat.ino, stat.size, stat.mtimeNs, stat.ctimeNs].join('/')
+        } catch {
+          return '-'
+        }
+      })
+      .join('|')
+  }
   function rows(engine: Engine) {
     let current = cache.get(engine)
     if (!current) {
       const load =
         engine === 'Codex'
-          ? codexEntries(accounts)
+          ? codexEntries(accounts, env)
           : engine === 'OpenCode'
             ? openCodeEntries(installed.OpenCode)
             : dshEntries(installed.DSH)
@@ -470,24 +513,45 @@ function catalog(installed: Installed, accounts: Project[]) {
     async list(engine: Engine) {
       return (await rows(engine)).map(safeRow)
     },
-    async refresh(id: string) {
-      const target = (await rows('Codex')).find((r) => r.id === id)
-      if (!target?.native) throw Error('配置不可用')
-      if (!pending.has(id)) {
-        pending.set(
-          id,
-          inspectAccount(installed.Codex, target)
-            .then((data) => {
-              if (data.models.length) target.models = data.models
-              if (!target.base && data.defaultModel) target.base = data.defaultModel
-              target.plan = data.plan
-              target.limits = data.limits
-              target.checkedAt = Date.now()
-            })
-            .finally(() => pending.delete(id))
-        )
+    async refresh(id: string, cached = false) {
+      let row = (await rows('Codex')).find((r) => r.id === id)
+      if (row?.checkedAt && versions.get(row) !== versionOf(row)) {
+        cache.delete('Codex')
+        row = (await rows('Codex')).find((r) => r.id === id)
       }
-      await pending.get(id)
+      const target = row
+      if (!target || !target.home || !target.directory) throw Error('配置不可用')
+      if (target.directory === 'file' || (cached && target.checkedAt && Date.now() - target.checkedAt < 300000))
+        return safeRow(target)
+      const update = async () => {
+        const version = versionOf(target)
+        if (target.directory === 'api') {
+          const home = target.home!
+          const config = settings(home, target.profile)
+          if (target.required) config.model_provider = target.provider
+          if (config.model_provider !== target.provider || directoryKind(config, home, env) !== 'api')
+            throw Error('Codex 配置已变化，请重新读取本机配置')
+          const found: Pick<ModelRow, 'models'> = { models: [] }
+          includeModels(found, await readDirectory(config, home, env, request))
+          if (!found.models.length) throw Error('此密钥没有返回可选模型，可直接输入模型 ID')
+          if (version !== versionOf(target)) throw Error('密钥或配置已变化，请刷新')
+          target.models = found.models
+        } else {
+          const data = await inspectAccount(installed.Codex, target)
+          if (data.models.length) target.models = data.models
+          if (!target.base && data.defaultModel) target.base = data.defaultModel
+          target.plan = data.plan
+          target.limits = data.limits
+        }
+        versions.set(target, version)
+        target.checkedAt = Date.now()
+      }
+      if (!pending.has(target))
+        pending.set(
+          target,
+          update().finally(() => pending.delete(target))
+        )
+      await pending.get(target)
       return safeRow(target)
     },
     async select(engine: Engine, id = 'default', model = '', serviceTier?: ServiceTier): Promise<Config> {

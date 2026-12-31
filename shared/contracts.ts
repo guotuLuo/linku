@@ -161,6 +161,7 @@ export interface ModelRow {
   configuredTier?: ServiceTier
   required?: boolean
   native?: boolean
+  directory?: 'api' | 'file' | 'codex'
   plan?: string
   limits?: Limit[]
   checkedAt?: number
@@ -534,7 +535,7 @@ export interface Api {
   ask: Endpoint<{ agent: string; question: string }, ById & { status: TicketState }>
   draft: Endpoint<ById & Selection & { revision: number }>
   respond: Endpoint<ById & { revision: number; hold?: boolean; reply?: string }>
-  catalog: Endpoint<{ engine: Engine; refresh?: boolean }, { rows: ModelRow[] }>
+  catalog: Endpoint<{ engine: Engine; refresh?: boolean; discover?: string }, { rows: ModelRow[]; notice?: string }>
   diagnose: Endpoint<Empty, { name: Engine; version: string; profiles: number; models: number }[]>
   handoff: Endpoint<
     ById & Selection & { reviewAt?: number; text: string; projectId?: string; confirm: boolean },

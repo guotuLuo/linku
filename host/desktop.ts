@@ -1,6 +1,7 @@
-import { app, BrowserWindow, Menu, dialog, session, safeStorage, powerMonitor } from 'electron'
+import { app, BrowserWindow, Menu, dialog, session, safeStorage, powerMonitor, net } from 'electron'
 import path from 'node:path'
 import { start } from './server'
+import { catalog } from './catalog'
 import { preparePath } from './agents'
 import { macMenuTemplate } from './mac-menu'
 import type { ChooseDirectory } from './types'
@@ -102,6 +103,8 @@ else {
         port: Number(process.env.BULLBEAR_PORT || 0),
         publicUrl: process.env.BULLBEAR_PUBLIC_URL,
         chooseDirectory,
+        // Chromium follows macOS and Windows system proxies, including PAC.
+        makeCatalog: (installed, accounts) => catalog(installed, accounts, (url, options) => net.fetch(url, options)),
         vault: safeStorage.isEncryptionAvailable() ? safeStorage : undefined,
       })
       powerMonitor.on('resume', () => server?.resumePhone())
