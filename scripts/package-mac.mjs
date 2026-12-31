@@ -79,6 +79,9 @@ for(const doc of ['ENTERPRISE.md','policy.example.json'])await fs.copyFile(doc,j
 for(const file of ['LICENSE'])await fs.copyFile(file,join(dest,'LICENSE'))
 await fs.copyFile('node_modules/electron/dist/LICENSE',join(dest,'LICENSE-Electron.txt'))
 await fs.copyFile('node_modules/electron/dist/LICENSES.chromium.html',join(dest,'LICENSES.chromium.html'))
+for(const face of ['inter','noto-sans-sc']) {
+  await fs.copyFile('node_modules/@fontsource-variable/'+face+'/LICENSE',join(dest,'LICENSE-'+face+'.txt'))
+}
 for(const name of ['fflate','pdfjs-dist','highlight.js','react','react-dom','scheduler','qrcode','lucide-react','dijkstrajs','pngjs','encode-utf8','markdown-it','linkify-it','entities','mdurl','punycode.js','uc.micro','smol-toml','jsonc-parser','yaml','jose','diff','web-push','asn1.js','bn.js','inherits','minimalistic-assert','safer-buffer','http_ece','https-proxy-agent','agent-base','debug','ms','jws','jwa','buffer-equal-constant-time','ecdsa-sig-formatter','safe-buffer','minimist']) {
   const dir='node_modules/'+name
   const file=(await fs.readdir(dir).catch(()=>[])).find(f=>/^licen[sc]e/i.test(f))
