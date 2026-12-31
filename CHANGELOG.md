@@ -4,6 +4,12 @@
 
 点击版本号查看对应的 Windows x64 压缩包、校验值和代码差异。
 
+## [v1.3.2](https://github.com/guotuLuo/BullBear/releases/tag/v1.3.2) · 在「最近」里直接写文件
+
+- 桌面版的 Codex、DSH 和 OpenCode 新旧会话都可以直接创建和修改文件。默认写到桌面下的 `BullBear`，遇到同名 Git 仓库或已打开的项目时使用 `BullBear 文件`。
+- 点输入框下方的「可编辑」可切到桌面、其他文件夹或只读。保留原会话和上下文，无需新建项目。排队中的消息沿用原目录。
+- 保留项目原有的授权方式。Codex 需要额外确认时会显示单次文件改动。手机、团队入口及临时浏览器入口不增加写权限。
+
 ## [v1.3.1](https://github.com/guotuLuo/BullBear/releases/tag/v1.3.1) · 修复 Codex 查看后无法续聊
 
 - 在 Codex 中查看会话后，如果其他客户端仍占用写入权，BullBear 会先自动尝试重连原会话。只重试连接，不重复发送问题。

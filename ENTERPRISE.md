@@ -1,4 +1,4 @@
-# BullBear 1.3.1 企业接入与验收
+# BullBear 1.3.2 企业接入与验收
 
 手机端回答 Agent 的交互问题需要逐设备授权，旧版授权不自动增加此权限。禁用远程审批时，同时禁用远程回答交互问题。项目锁定仅约束工作台选择的引擎、配置与模型，不检查供应商后台路由。部署方仍需通过网络和引擎策略限制外发。
 
@@ -45,7 +45,7 @@ BULLBEAR_POLICY_FILE 指向 UTF-8 JSON 文件。未知字段、错误类型或�
 | pairing、mobile | 启用配对及本人手机。关闭 pairing 同时禁用旧配对，SSO 仍可单独使用 |
 | remoteApprovals、pushNotifications | 允许手机审批、Web Push。仍需逐设备授权或订阅 |
 | sharing、customer | 开放团队提问和客服访问。关闭时不允许相关接入 |
-| writes、terminal、gitPush | 允许工作台发起项目编辑、使用本机终端、使用 Git 推送按钮。writes 关闭会禁用后两者 |
+| writes、terminal、gitPush | 允许工作台发起项目和「最近」会话的文件编辑、使用本机终端、使用 Git 推送按钮。writes 关闭会禁用后两者 |
 | handoff、history | 允许创建接力草稿、导入原生历史 |
 | engines | 允许发起本机模型请求的引擎数组，可选 Codex、OpenCode、DSH。空数组全部禁用 |
 | configs、models | 可选精确允许列表，格式为「引擎:配置 ID」和「引擎:模型 ID」。例如 ["DSH:default"]。配置 models 后须显式选择允许的模型 |
