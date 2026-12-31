@@ -69,7 +69,7 @@ export function ThreadMenu({
     const outside = (e: Event) => {
       if (!menu.contains(e.target as Node)) dismiss()
     }
-    // WebView2 may deliver the scroll that revealed the row after contextmenu.
+    // The browser may deliver the scroll that revealed the row after contextmenu.
     const dismissIfMoved = () => {
       const current = trigger.getBoundingClientRect()
       if (!trigger.isConnected || current.top !== rect.top || current.left !== rect.left) dismiss()

@@ -6,7 +6,7 @@ const assert=require('node:assert/strict')
 const {execFileSync,spawn}=require('node:child_process')
 const out=path.resolve('tmp')
 fs.mkdirSync(out,{recursive:true})
-const root=fs.mkdtempSync(path.join(out,'bullbear-check-'))
+const root=fs.realpathSync.native(fs.mkdtempSync(path.join(require('node:os').tmpdir(),'bullbear-check-')))
 function ui(page){
   const button=(name)=>page.getByRole('button',{name,exact:true})
   const click=async name=>button(name).first().click()
@@ -1055,50 +1055,39 @@ async function testUI(){
   }finally{await browser.close();srv.close()}
 }
 async function windowsApp(exe){
-  // Only the isolated test instance exposes a temporary CDP port on loopback.
-  const env={...process.env,BULLBEAR_TEST_HIDDEN:'1',BULLBEAR_DATA:root,BULLBEAR_PORT:'0',
-    BULLBEAR_PUBLIC_URL:'',BULLBEAR_WEBVIEW2:'1',WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS:'--remote-debugging-port=0'}
-  if(process.argv.includes('--normal-exe'))delete env.BULLBEAR_WEBVIEW2
-  const interactive=process.argv.includes('--folder-picker')
-  if(interactive)delete env.BULLBEAR_TEST_HIDDEN
-  const options={cwd:path.dirname(exe),windowsHide:!interactive,env}
-  const desktop=process.argv.includes('--node-desktop')
-  const directNode=process.argv.includes('--node-entry')
-  const command=directNode?process.execPath:desktop?(process.env.ComSpec||'cmd.exe'):exe
-  const args=directNode?[path.join(path.dirname(exe),'runtime','windows.cjs'),'--desktop']:desktop?['/d','/c','linku-Desktop.cmd']:[]
-  const proc=spawn(command,args,options)
-  const exited=new Promise((resolve,reject)=>{
-    proc.once('exit',resolve)
-    proc.once('error',reject)
-  })
-  proc.stderr.on('data',s=>process.stderr.write(s))
-  const portFile=path.join(root,'WebView2','EBWebView','DevToolsActivePort')
-  let browser,page
-  const close=async()=>{
-    const timeout=setTimeout(()=>proc.kill(),6500)
-    try{
-      if(page)await page.evaluate(()=>window.close()).catch(()=>{})
-      if(browser)await browser.close()
-      assert.equal(await exited,0,'Desktop process did not close normally')
-    }finally{clearTimeout(timeout)}
-  }
+  const env={...process.env,BULLBEAR_TEST_HIDDEN:'1',BULLBEAR_DATA:root,BULLBEAR_PORT:'0',BULLBEAR_PUBLIC_URL:''}
+  const cwd=path.dirname(exe)
+  const app=await _electron.launch({executablePath:exe,args:[],cwd,env,chromiumSandbox:true,timeout:18000})
   try{
-    const until=Date.now()+16000
-    while(!fs.existsSync(portFile)&&proc.exitCode===null&&Date.now()<until){
-      await new Promise(resolve=>setTimeout(resolve,100))
-    }
-    assert.ok(fs.existsSync(portFile),'Windows desktop did not initialize WebView2')
-    const [port,endpoint]=fs.readFileSync(portFile,'utf8').trim().split(/\r?\n/)
-    browser=await chromium.connectOverCDP('ws://127.0.0.1:'+port+endpoint,{timeout:5000})
-    const context=browser.contexts()[0]
-    page=context.pages()[0]||await context.waitForEvent('page',{timeout:5000})
+    const page=await app.firstWindow({timeout:10000})
     await page.getByRole('button',{name:'新建个人会话',exact:true}).first().waitFor({timeout:6000})
-    if(!interactive)execFileSync(command,args,{...options,timeout:7000})
-    assert.equal(proc.exitCode,null)
-    return {pid:proc.pid,firstWindow:async()=>page,close,activate:()=>execFileSync(command,args,{...options,timeout:7000})}
-  }catch(e){await close().catch(()=>{});throw e}
+    await page.locator('html.native').waitFor()
+    const activate=()=>execFileSync(exe,[],{env,cwd,windowsHide:true,timeout:7000})
+    activate()
+    assert.equal(app.process().exitCode,null)
+    const host=await app.evaluate(({BrowserWindow,app})=>{
+      const win=BrowserWindow.getAllWindows()[0]
+      const {sandbox,contextIsolation,nodeIntegration,webSecurity}=win.webContents.getLastWebPreferences()
+      win.setOpacity(0)
+      win.setSkipTaskbar(true)
+      win.setIgnoreMouseEvents(true)
+      win.webContents.setBackgroundThrottling(false)
+      win.showInactive()
+      return {pid:process.pid,version:app.getVersion(),sandbox,contextIsolation,nodeIntegration,webSecurity}
+    })
+    const {pid,...settings}=host
+    assert.deepEqual(settings,{version:require('../package.json').version,sandbox:true,contextIsolation:true,nodeIntegration:false,webSecurity:true})
+    return {pid,activate,firstWindow:async()=>page,close:()=>app.close(),evaluate:(fn,arg)=>app.evaluate(fn,arg)}
+  }catch(e){await app.close();throw e}
 }
-// Measure the real Windows dialog, which is outside WebView2. Use only the test process.
+async function windowAction(app,action){
+  await app.evaluate(({BrowserWindow},action)=>new Promise((resolve,reject)=>{
+    const win=BrowserWindow.getAllWindows()[0]
+    const timeout=setTimeout(()=>reject(Error('Window did not '+action)),4000)
+    win.once(action,()=>{clearTimeout(timeout);resolve()})
+    win[action]()
+  }),action)
+}
 async function testFolderLayout(exe){
   const probe=path.join(root,'PickerBounds.exe')
   execFileSync(path.join(process.env.SystemRoot,'Microsoft.NET/Framework64/v4.0.30319/csc.exe'),
@@ -1108,20 +1097,19 @@ async function testFolderLayout(exe){
   try{
     const page=await app.firstWindow()
     page.setDefaultTimeout(7000)
-    const {click,button}=ui(page)
+    const {click}=ui(page)
     const check=async(label,api,...options)=>{
-      const response=page.waitForResponse(r=>r.url().endsWith('/api/'+api))
-      await click(label)
-      execFileSync(probe,[String(app.pid),...options],{windowsHide:true,stdio:'inherit',timeout:9000})
-      assert.equal((await (await response).json()).cancelled,true)
+      const [response]=await Promise.all([
+        page.waitForResponse(r=>r.url().endsWith('/api/'+api)),
+        click(label).then(()=>execFileSync(probe,[String(app.pid),...options],{windowsHide:true,stdio:'inherit',timeout:9000}))
+      ])
+      assert.equal((await response.json()).cancelled,true)
     }
     await check('打开文件夹','add-project','offset')
     await check('打开文件夹','add-project')
-    await click('最大化')
-    await button('向下还原').waitFor()
+    await windowAction(app,'maximize')
     await check('打开文件夹','add-project')
-    await click('向下还原')
-    await button('最大化').waitFor()
+    await windowAction(app,'unmaximize')
     await click('设置')
     await click('引擎与账号')
     await page.getByLabel('配置名称').fill('目录测试')
@@ -1129,7 +1117,7 @@ async function testFolderLayout(exe){
     console.log('Windows native project and account pickers centered, cancellation OK')
   }finally{await app.close()}
 }
-// Opt-in, interactive smoke test. The Windows shell dialog runs outside WebView2.
+// Stub only the OS chooser. The menu, server and main-process handler stay real.
 async function testFolderPicker(exe){
   const project=path.join(root,'本地项目 示例')
   fs.mkdirSync(project)
@@ -1139,22 +1127,27 @@ async function testFolderPicker(exe){
     const {click}=ui(page)
     const pick=async(label,api)=>{
       const [response]=await Promise.all([
-        page.waitForResponse(r=>r.url().endsWith('/api/'+api),{timeout:360000}),
+        page.waitForResponse(r=>r.url().endsWith('/api/'+api),{timeout:15000}),
         click(label)
       ])
       assert.equal(response.status(),200)
       return response.json()
     }
-    console.log('请选择测试目录',project)
+    await app.evaluate(({dialog},project)=>{
+      const selected=[project,null,null]
+      dialog.showOpenDialog=async(owner,options)=>{
+        if(!owner||!options.properties.includes('openDirectory'))throw Error('Expected an owned folder picker')
+        const dir=selected.shift()
+        return {canceled:!dir,filePaths:dir?[dir]:[]}
+      }
+    },project)
     const chosen=await pick('打开文件夹','add-project')
     assert.ok(chosen.id,'Expected folder selection, received '+JSON.stringify(chosen))
     await page.locator('.folderFoot').getByText(path.basename(project),{exact:true}).waitFor()
-    console.log('请取消项目目录选择')
     assert.equal((await pick('打开文件夹','add-project')).cancelled,true)
     await click('设置')
     await click('引擎与账号')
     await page.getByLabel('配置名称').fill('目录测试')
-    console.log('请取消账号目录选择')
     assert.equal((await pick('关联目录','add-account')).cancelled,true)
     const state=JSON.parse(fs.readFileSync(path.join(root,'store','workspace.json'),'utf8'))
     assert.deepEqual(state.projects.map(p=>p.dir),[fs.realpathSync.native(project)])
@@ -1222,7 +1215,7 @@ async function verifyCodexHistory(home,project){
     assert.deepEqual(questions(a),['你是谁','再说两句'])
     assert.deepEqual(questions(b),['查看项目','读取测试文件'])
     assert.deepEqual(chat.pairs.slice(0,2).map(p=>p.usage.total),[7,7])
-    if(process.argv.includes('--node-entry')||process.argv.includes('--installed'))assert.equal(first.storage,'native')
+    if(process.argv.includes('--installed'))assert.equal(first.storage,'native')
   }finally{
     proc.stdin.end()
     await closed
@@ -1234,8 +1227,6 @@ async function checkStoredLink(exe,engine){
   const key=engine==='Codex'?'codexSession':'dshSession'
   const old=read()
   if(old[key].storage!=='local')return
-  fs.rmSync(path.join(root,'WebView2','EBWebView','DevToolsActivePort'),{force:true})
-  process.argv.push('--node-entry')
   const app=await windowsApp(exe)
   try{
     const page=await app.firstWindow()
@@ -1264,7 +1255,7 @@ async function checkStoredLink(exe,engine){
   }catch(e){
     await ui(await app.firstWindow()).shot('windows-link-error')
     throw e
-  }finally{await app.close();process.argv.pop()}
+  }finally{await app.close()}
 }
 // Hold a real Codex writer open like the desktop viewer. Never use the signed-in profile.
 async function checkWriter(page,home,observed,legacy){
@@ -1556,7 +1547,6 @@ async function codexLoopback(exe){
           const data=JSON.parse(fs.readFileSync(ws,'utf8'))
           for(const t of data.threads)for(const p of t.pairs)delete p.nativeTurn
           fs.writeFileSync(ws,JSON.stringify(data))
-          fs.rmSync(path.join(root,'WebView2','EBWebView','DevToolsActivePort'),{force:true})
           app=await windowsApp(exe)
           page=await app.firstWindow()
           page.setDefaultTimeout(6000)
@@ -1659,7 +1649,6 @@ async function codexLoopback(exe){
       for(const [i,q] of ['你是谁','再说两句','单轮消息','查看项目','读取测试文件'].entries()){
         if(i===1){
           await app.close()
-          fs.rmSync(path.join(root,'WebView2','EBWebView','DevToolsActivePort'),{force:true})
           app=await windowsApp(exe)
           page=await app.firstWindow()
           page.setDefaultTimeout(6000)
@@ -1692,7 +1681,7 @@ async function codexLoopback(exe){
         if(i===1){
           await threadAction(page,'会话详情')
           await ui(page).button('复制 Codex 会话 ID').waitFor()
-          await ui(page).shot('codex-session'+(process.argv.includes('--normal-exe')?'':'-node'))
+          await ui(page).shot('codex-session')
           await click('关闭详情')
         }
       }
@@ -1783,7 +1772,6 @@ async function dshResumeWrite(exe,actions){
     const portable=portableLauncher(require('../package.json').version)
     assert.ok(fs.readFileSync(portable).equals(fs.readFileSync(exe)),'Expected identical launchers for this comparison')
     for(const [phase,target] of [['portable',portable],['installed',exe]]){
-      fs.rmSync(path.join(root,'WebView2','EBWebView','DevToolsActivePort'),{force:true})
       const app=await windowsApp(target)
       const page=await app.firstWindow()
       page.setDefaultTimeout(13000)
@@ -1916,7 +1904,7 @@ async function dshLoopback(exe){
       return
     }
     if(process.argv.includes('--dsh-resume-write')){
-      assert.ok(process.argv.includes('--installed')&&process.argv.includes('--normal-exe'))
+      assert.ok(process.argv.includes('--installed'))
       await dshResumeWrite(exe,actions)
       assert.equal(received.length,7)
       return
@@ -2503,7 +2491,7 @@ async function testDesktop(target,loopback=false,repository=path.join(root,'demo
         await ui(page).button('复制 DSH 会话 ID').waitFor()
         const dshNative=await page.locator('.detailRows').getByText('已关联 DSH').isVisible()
         console.log('Packaged DSH external home',dshNative?'native':'local')
-        if(process.argv.includes('--node-entry')||process.argv.includes('--installed'))assert.ok(dshNative)
+        if(process.argv.includes('--installed'))assert.ok(dshNative)
         await capture('windows-dsh-project')
         await click('关闭详情')
         console.log('Packaged DSH: grant during run and two FIFO follow-ups completed automatically')
@@ -2561,58 +2549,45 @@ async function testDesktop(target,loopback=false,repository=path.join(root,'demo
     }
     await click('引擎与账号')
     const detectedCount=await page.locator('.ok').count()
-    if(target&&process.argv.includes('--frame')){
-      const closed=page.waitForEvent('close',{timeout:5500})
-      await click('关闭窗口').catch(e=>{if(!page.isClosed())throw e})
-      await closed
-    }
-    console.log(process.argv.includes('--node-desktop')?'Node desktop launch and duplicate activation OK. Detected engines:':target?'Windows EXE launch and duplicate activation OK. Detected engines:':'Electron launch OK. Detected engines:',detectedCount)
+    console.log(target?'Windows EXE launch and duplicate activation OK. Detected engines:':'Electron launch OK. Detected engines:',detectedCount)
   }finally{await app.close()}
 }
 async function verifyCaption(app,page){
-  const {click,button}=ui(page)
-  await page.locator('html.native.webview').waitFor()
+  const {click}=ui(page)
   const geometry=()=>page.evaluate(()=>{
     const bar=document.querySelector('.toolbar'),brand=document.querySelector('.brand')
-    const controls=document.querySelector('#root > .windowControls')
     return {width:innerWidth,height:innerHeight,alignment:bar.clientHeight+1===brand.offsetHeight,
       drag:getComputedStyle(bar).getPropertyValue('app-region'),
       interactive:[...bar.querySelectorAll('button')].filter(b=>b.offsetWidth>0).every(b=>
-        getComputedStyle(b).getPropertyValue('app-region')==='no-drag'&&b.getBoundingClientRect().right<=controls.getBoundingClientRect().left),
-      controls:controls.querySelectorAll('button').length}
+        getComputedStyle(b).getPropertyValue('app-region')==='no-drag'&&b.getBoundingClientRect().right<=innerWidth-138)}
   })
   const base=await geometry()
   assert.equal(base.drag,'drag')
-  assert.ok(base.alignment&&base.interactive)
-  assert.equal(base.controls,3)
+  assert.ok(base.alignment&&base.interactive,JSON.stringify(base))
   for(let n=0;n<2;n++){
-    await click('最大化')
-    await button('向下还原').waitFor()
+    await windowAction(app,'maximize')
     await page.waitForFunction(()=>Math.abs(innerWidth-screen.availWidth)<=1&&Math.abs(innerHeight-screen.availHeight)<=1)
     const full=await geometry()
     assert.ok(full.alignment&&full.interactive)
-    await click('向下还原')
-    await button('最大化').waitFor()
+    await windowAction(app,'unmaximize')
     await page.waitForFunction(([w,h])=>innerWidth===w&&innerHeight===h,[base.width,base.height])
     assert.deepEqual(await geometry(),base)
   }
-  await click('最小化')
-  await page.waitForTimeout(300)
+  await windowAction(app,'minimize')
   app.activate()
   await page.waitForFunction(()=>document.visibilityState==='visible')
+  assert.equal(await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].isMinimized()),false)
   assert.deepEqual(await geometry(),base)
   await click('设置')
-  await page.locator('dialog .windowControls').waitFor()
   assert.ok(await page.evaluate(()=>{
     const header=document.querySelector('.settingsHeader')
     const exit=header.querySelector('.settingsExit')
     return getComputedStyle(header).getPropertyValue('app-region')==='drag'&&
       getComputedStyle(exit).getPropertyValue('app-region')==='no-drag'&&
-      exit.getBoundingClientRect().right<=document.querySelector('dialog .windowControls').getBoundingClientRect().left
+      exit.getBoundingClientRect().right<=innerWidth-138
   }))
-  assert.equal(await page.locator('.windowControls:visible').count(),1)
   await click('关闭')
-  console.log('Integrated window: draggable header, controls, maximize/restore twice, minimize/reactivate and modal layout OK')
+  console.log('Integrated window: draggable header, maximize/restore twice, minimize/reactivate and modal layout OK')
 }
 async function testPortable(exe){
   const proc=spawn(process.env.ComSpec||'cmd.exe',['/d','/c','linku-Web.cmd'],{
@@ -2641,7 +2616,7 @@ async function testPortable(exe){
     page.setDefaultTimeout(5000)
     const {click,shot,shown}=ui(page)
     await page.goto(url)
-    assert.equal(await page.locator('.windowControls, html.native').count(),0)
+    assert.equal(await page.locator('html.native').count(),0)
     await page.locator('.startChat h1').getByText('聊点什么').waitFor()
     await click('新建个人会话')
     await click('选择引擎')
@@ -2670,6 +2645,7 @@ async function testPortable(exe){
   }
 }
 function portableLauncher(version){
+  if(process.env.BULLBEAR_TEST_PORTABLE)return path.resolve(process.env.BULLBEAR_TEST_PORTABLE,'linku.exe')
   const suffix=process.env.BULLBEAR_VERSIONED==='1'?version+'-':''
   return path.resolve('release/linku-'+suffix+'win-x64/linku.exe')
 }
@@ -3186,7 +3162,6 @@ async function main(){
     else if(process.argv.includes('--attachments'))await attachmentUI()
     else {await attachmentUI();await permissionUI();await navigationUI();await testUI()}
   }finally{
-    // Allow the WebView2 browser process to release its profile handles after Form.Close.
     await fs.promises.rm(root,{recursive:true,force:true,maxRetries:8,retryDelay:150})
   }
 }

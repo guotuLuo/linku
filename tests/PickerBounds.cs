@@ -43,7 +43,7 @@ internal static class PickerBounds
         SetProcessDPIAware();
         int pid = Int32.Parse(args[0]);
         var app = Process.GetProcessById(pid);
-        if (app.ProcessName != "linku") throw new InvalidOperationException("Expected a test linku EXE");
+        if (app.ProcessName != "linku.Host") { Console.Error.WriteLine("Unexpected host " + app.ProcessName); return 7; }
         IntPtr dialog = IntPtr.Zero, owner = IntPtr.Zero;
         var watch = Stopwatch.StartNew();
         while (dialog == IntPtr.Zero && watch.ElapsedMilliseconds < 6000) {

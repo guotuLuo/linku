@@ -250,7 +250,9 @@ export interface Approval {
   reason?: string
 }
 export type EditDecision = 'turn' | 'session' | 'read'
+export const exportFormats = ['md', 'pdf', 'png'] as const
 export const fileLimits = {
+  exportBytes: 32 * 1024 * 1024,
   count: 8,
   text: 128000,
   images: 4,

@@ -1,4 +1,3 @@
-import { WindowControls } from './frame'
 import { useEffect, useRef, useState } from 'react'
 import {
   BookOpen,
@@ -304,7 +303,6 @@ export function Dialog({
         </header>
       )}
       {children}
-      <WindowControls modal />
     </dialog>
   )
 }

@@ -317,17 +317,7 @@ dialog .pick option{background-color:var(--paper)}
 :root.native .brand,:root.native .toolbar{height:48px;min-height:48px}
 :root.native .toolbar{padding-right:max(148px,calc(100vw - env(titlebar-area-width,100vw) + 10px))}
 :root.native .toolbar::after{content:"";flex:none;width:1px;height:15px;background:var(--edge);margin-left:3px}
-:root.native .toolbar :is(button,input,a,select,[contenteditable=true]),.windowControls,.windowControls button{app-region:no-drag;-webkit-app-region:no-drag}
-:root.webview:not(.maximized) .windowControls{right:4px;border-top-right-radius:10px}
-.windowControls{position:fixed;top:0;right:0;display:flex;z-index:50;overflow:hidden;color:var(--text);user-select:none}
-.windowControls button{flex:none;justify-content:center;width:46px;height:47px;border:0;border-radius:0;cursor:default;padding:0;color:inherit}
-.windowControls svg{width:12px;height:12px;stroke:currentColor;stroke-width:1;fill:none}
-.windowControls button:focus-visible{outline-offset:-4px}
-.windowControls button:hover{background:var(--hover);color:var(--ink)}
-.windowControls button:active{background:var(--selection)}
-.windowControls button:last-child:hover{background:#c42b1c;color:white}
-.windowControls button:last-child:active{background:#a62318}
-:root:has(dialog[open]) #root>.windowControls{display:none}
+:root.native .toolbar :is(button,input,a,select,[contenteditable=true]){app-region:no-drag;-webkit-app-region:no-drag}
 @media(max-width:960px){:root.native .toolbar{gap:5px;padding-left:6px}:root.native .toolbar .threadPath{max-width:30%}}
 
 /* macOS keeps the traffic lights over the top-left corner of the sidebar. The

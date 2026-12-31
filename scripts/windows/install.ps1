@@ -9,7 +9,9 @@ $ErrorActionPreference = 'Stop'
 $sourceDir = (Resolve-Path -LiteralPath $Source).Path.TrimEnd('\')
 $sourceExe = Join-Path $sourceDir 'linku.exe'
 $version = (Get-Item -LiteralPath $sourceExe).VersionInfo.ProductVersion
-if ($version -notmatch '^\d+\.\d+\.\d+$' -or !(Test-Path -LiteralPath (Join-Path $sourceDir 'runtime\windows.cjs') -PathType Leaf)) {
+if ($version -notmatch '^\d+\.\d+\.\d+$' -or
+    !(Test-Path -LiteralPath (Join-Path $sourceDir 'runtime\linku.Host.exe') -PathType Leaf) -or
+    !(Test-Path -LiteralPath (Join-Path $sourceDir 'runtime\resources\app.asar') -PathType Leaf)) {
     throw 'Select an unpacked linku Windows release.'
 }
 $base = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'Programs\linku'
@@ -60,7 +62,7 @@ if ($existing) {
 # Only install program files. The application, its workspace file and the runtime
 # must never be mixed with the customer data next to a portable release.
 $files = @(Get-ChildItem -LiteralPath $sourceDir -File -Force | Where-Object {
-    $_.Name -match '^(linku\.exe|linku-(Desktop|Web)\.cmd|WebView2Loader\.dll|Microsoft\.Web\.WebView2\.(Core|WinForms)\.dll|LICENSE-[\w.-]+\.txt|README\.md|ENTERPRISE\.md|policy\.example\.json|Install-linku\.ps1)$'
+    $_.Name -match '^(linku\.exe|linku-(Desktop|Web)\.cmd|LICENSE-[\w.-]+\.txt|README\.md|ENTERPRISE\.md|policy\.example\.json|Install-linku\.ps1)$'
 })
 $runtime = Join-Path $sourceDir 'runtime'
 Assert-PlainDirectory $runtime

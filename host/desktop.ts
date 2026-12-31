@@ -4,16 +4,19 @@ import { start } from './server'
 import { preparePath } from './agents'
 import { macMenuTemplate } from './mac-menu'
 import type { ChooseDirectory } from './types'
+import { exportFormats, fileLimits } from '../shared/contracts'
 
 let main: BrowserWindow | undefined, server: Awaited<ReturnType<typeof start>> | undefined
+const partition = 'bullbear-app'
 const isMac = process.platform === 'darwin'
-const testDir = process.env.BULLBEAR_DATA
+const profile = process.env.BULLBEAR_DATA
+const hidden = process.env.BULLBEAR_TEST_HIDDEN === '1'
 // Keep the Windows profile used by the pre-linku desktop client. macOS never had
 // that directory, so it starts with its own private Application Support folder.
 app.setPath(
   'userData',
-  testDir
-    ? path.resolve(testDir)
+  profile
+    ? path.resolve(profile)
     : path.join(app.getPath('appData'), process.platform === 'win32' ? 'BullBear' : 'linku')
 )
 app.setName('linku')
@@ -67,18 +70,15 @@ async function createWindow() {
       contextIsolation: true,
       webSecurity: true,
       devTools: !app.isPackaged,
-      partition: 'bullbear-app',
-      offscreen: process.env.BULLBEAR_TEST_HIDDEN === '1',
+      partition,
+      offscreen: hidden && !app.isPackaged,
     },
   })
   main.on('closed', () => (main = undefined))
-  main.webContents.session.setPermissionRequestHandler((_c, p, cb) =>
-    cb(p === 'clipboard-sanitized-write')
-  )
   main.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
   main.webContents.on('will-navigate', (e) => e.preventDefault())
   main.once('ready-to-show', () => {
-    if (process.env.BULLBEAR_TEST_HIDDEN !== '1') main?.show()
+    if (!hidden) main?.show()
   })
   await main.loadURL(server!.url)
 }
@@ -95,24 +95,45 @@ else {
     .whenReady()
     .then(async () => {
       installMenu()
-      if (isMac && !app.isPackaged)
-        app.dock?.setIcon(path.join(__dirname, 'web/icon-512.png'))
+      if (isMac && !app.isPackaged) app.dock?.setIcon(path.join(__dirname, 'web/icon-512.png'))
       server = await start({
         dir: path.join(app.getPath('userData'), 'store'),
-        desktopDir:
-          process.env.BULLBEAR_TEST_HIDDEN === '1'
-            ? path.join(app.getPath('userData'), 'test-desktop')
-            : app.getPath('desktop'),
+        desktopDir: hidden ? path.join(app.getPath('userData'), 'test-desktop') : app.getPath('desktop'),
         port: Number(process.env.BULLBEAR_PORT || 0),
         publicUrl: process.env.BULLBEAR_PUBLIC_URL,
         chooseDirectory,
       })
-      session.defaultSession.setPermissionRequestHandler((_contents, _permission, cb) => cb(false))
-      session.defaultSession.setPermissionCheckHandler(() => false)
+      const desktop = session.fromPartition(partition)
+      const blobPrefix = 'blob:' + server.origin + '/'
+      desktop.setPermissionRequestHandler((_c, permission, reply) =>
+        reply(permission === 'clipboard-sanitized-write')
+      )
+      desktop.setPermissionCheckHandler((_c, permission) => permission === 'clipboard-sanitized-write')
+      // The web client and both desktops export the same local Blob. Only the OS
+      // save dialog can choose a destination on the desktop.
+      desktop.on('will-download', (event, file, source) => {
+        const name = file.getFilename()
+        const ext = path.extname(name).slice(1)
+        if (
+          source !== main?.webContents ||
+          !file.getURL().startsWith(blobPrefix) ||
+          !exportFormats.some((format) => format === ext) ||
+          path.basename(name) !== name ||
+          file.getTotalBytes() > fileLimits.exportBytes
+        ) {
+          event.preventDefault()
+          return
+        }
+        file.setSaveDialogOptions({
+          title: '导出会话',
+          defaultPath: name,
+          filters: [{ name: ext.toUpperCase(), extensions: [ext] }],
+        })
+      })
       await createWindow()
     })
     .catch((err) => {
-      if (process.env.BULLBEAR_TEST_HIDDEN !== '1') dialog.showErrorBox('linku 启动失败', err.message)
+      if (!hidden) dialog.showErrorBox('linku 启动失败', err.message)
       console.error(err.message)
       app.quit()
     })

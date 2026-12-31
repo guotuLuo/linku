@@ -1,42 +1,10 @@
 import { useState } from 'react'
 import { Download } from 'lucide-react'
 import { Dialog, Banner } from './ui'
-import { type Thread, errorMessage } from '../shared/contracts'
+import { type Thread, errorMessage, exportFormats, fileLimits } from '../shared/contracts'
 
-type LocalView = {
-  postMessage: (message: string) => void
-  addEventListener: (event: 'message', fn: (message: MessageEvent) => void) => void
-  removeEventListener: (event: 'message', fn: (message: MessageEvent) => void) => void
-}
-async function save(file: Blob, name: string) {
-  const host = window as Window & { __linkuFrame?: boolean; chrome?: { webview?: LocalView } }
-  const view = host.__linkuFrame && host.chrome?.webview
-  if (view) {
-    if (file.size > 32 * 1024 * 1024) throw Error('导出文件过大，请选择 Markdown')
-    const data = await new Promise<string>((resolve, reject) => {
-      const reader = new FileReader()
-      reader.onload = () => resolve(String(reader.result).split(',')[1])
-      reader.onerror = () => reject(Error('导出文件读取失败'))
-      reader.readAsDataURL(file)
-    })
-    const prefix = 'export:' + crypto.randomUUID() + ':'
-    const dot = name.lastIndexOf('.')
-    return new Promise<void>((resolve, reject) => {
-      const complete = (event: MessageEvent) => {
-        if (typeof event.data !== 'string' || !event.data.startsWith(prefix)) return
-        view.removeEventListener('message', complete)
-        if (event.data === prefix + 'error') reject(Error('无法保存，请检查文件名、扩展名和目录权限'))
-        else resolve()
-      }
-      view.addEventListener('message', complete)
-      try {
-        view.postMessage(prefix + name.slice(dot + 1) + ':' + name.slice(0, dot) + ':' + data)
-      } catch (e) {
-        view.removeEventListener('message', complete)
-        reject(e)
-      }
-    })
-  }
+function save(file: Blob, name: string) {
+  if (file.size > fileLimits.exportBytes) throw Error('导出文件过大，请选择 Markdown')
   const url = URL.createObjectURL(file),
     a = document.createElement('a')
   a.href = url
@@ -174,7 +142,7 @@ export function ExportThread({ thread, close }: { thread: Thread; close: () => v
         </small>
         <Banner error={error} />
         <div className="transferParts">
-          {['md', 'pdf', 'png'].map((kind, i) => (
+          {exportFormats.map((kind, i) => (
             <button
               key={kind}
               disabled={busy}
@@ -182,7 +150,7 @@ export function ExportThread({ thread, close }: { thread: Thread; close: () => v
                 set(true)
                 try {
                   const result = await render(thread, kind)
-                  await save(
+                  save(
                     result,
                     (thread.title.replace(/[\\/:*?"<>|\x00-\x1f]/g, '-').slice(0, 80) || 'linku') +
                       '.' +

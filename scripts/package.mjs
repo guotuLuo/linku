@@ -19,7 +19,7 @@ await fs.cp('build/host/web',join(stage,'web'),{recursive:true})
 // The CommonJS JSONC parser resolves its implementation modules dynamically.
 await fs.cp('node_modules/jsonc-parser',join(stage,'node_modules/jsonc-parser'),{recursive:true})
 await build({
-  entryPoints:['host/desktop.ts','host/web.ts','host/windows.ts'],external:['electron','jsonc-parser'],
+  entryPoints:['host/desktop.ts','host/web.ts'],external:['electron','jsonc-parser'],
   bundle:true,platform:'node',target:'node22',format:'cjs',outdir:stage,
   outExtension:{'.js':'.cjs'},legalComments:'eof'
 })
@@ -39,10 +39,6 @@ const metadata={
 await rcedit(desktop,metadata)
 await createPackage(stage,join(runtime,'resources/app.asar'))
 await launcher(dest,metadata)
-// A system Node process cannot read Electron ASAR paths. Reuse the same built artifacts.
-for (const name of ['web','node_modules/jsonc-parser','windows.cjs']) {
-  await fs.cp(join(stage,name),join(runtime,name),{recursive:true})
-}
 // Keep the full offline instructions in the file the Windows installer already copies.
 await fs.copyFile('docs/guide.md',join(dest,'README.md'))
 for (const doc of ['ENTERPRISE.md','policy.example.json']) await fs.copyFile(doc,join(dest,doc))

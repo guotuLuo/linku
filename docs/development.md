@@ -29,7 +29,7 @@ BULLBEAR_DATA="$(mktemp -d)" npm start
 | `src/app.tsx`、`src/chat.tsx` | React 工作台、项目会话和输入框 |
 | `shared/contracts.ts` | 前后端共用的通信类型 |
 | `host/server.ts`、`host/types.ts` | 本机服务和主机私有类型 |
-| `host/desktop.ts`、`host/windows.ts`、`host/web.ts` | Electron、WebView2、浏览器入口 |
+| `host/desktop.ts`、`host/web.ts` | Electron 桌面入口和独立浏览器入口 |
 | `host/mac-menu.ts` | macOS 应用菜单（编辑、窗口和退出命令） |
 | `src/platform.ts` | 界面的平台判断与快捷键文案 |
 | `scripts/windows/` | Windows 启动器、系统文件夹选择器和安装脚本 |
@@ -54,7 +54,7 @@ BULLBEAR_DATA="$(mktemp -d)" npm start
 
 ## Windows 打包
 
-使用空的版本目录。打包依赖系统 .NET Framework 4.x 编译器，首次构建需要从 NuGet 获取固定版本的 WebView2 SDK。构建脚本会核对 SDK 的 SHA-256。
+使用空的版本目录。打包通过系统 .NET Framework 4.x 编译器生成 `linku.exe`。它负责工作区定位、旧版互斥、窗口唤回和原生对话框居中。桌面界面和本机服务均在内置 Electron 中运行。
 
 ```powershell
 $env:BULLBEAR_VERSIONED = '1'
@@ -63,19 +63,19 @@ npm run dist
 
 输出目录为 `release/linku-<版本号>-win-x64`。只压缩该目录。不要把同级的工作区、快捷方式、`portable-root.txt`、测试截图或个人配置放进发布包。安装或升级前先看[工作区与备份](guide.md#工作区与备份)。
 
-打包后在同一个 PowerShell 窗口中运行以下命令。保留 `BULLBEAR_VERSIONED=1`，验证脚本才会使用刚生成的版本目录。
+打包后在同一个 PowerShell 窗口中运行以下命令。保留 `BULLBEAR_VERSIONED=1`，验证脚本才会使用刚生成的版本目录。加 `--installed` 可验证当前用户安装的同一版本。要验证另一个解压位置，将 `BULLBEAR_TEST_PORTABLE` 设为包含 `linku.exe` 的目录。所有桌面测试均使用临时工作区。
 
 | 命令 | 检查内容 |
 | --- | --- |
-| `npm run smoke -- --exe` | WebView2 窗口与重复启动 |
+| `npm run smoke -- --exe` | Electron 窗口与重复启动 |
 | `npm run smoke -- --web-exe` | 便携浏览器入口 |
-| `npm run smoke -- --exe --node-desktop` | 本机 Node.js 入口 |
-| `npm run smoke -- --exe --normal-exe --frame` | 标题栏、最大化、还原、最小化、设置和用量布局 |
-| `npm run smoke -- --exe --normal-exe --folder-picker` | 交互选择指定的测试目录，再依次取消项目与账号目录选择 |
-| `npm run smoke -- --exe --normal-exe --codex-loopback` | 本机模拟对话、项目列目录和跨轮读取。可加 `--queue-steer`、`--attachments` 或 `--native-compact --export-dialog` 验证相应路径 |
-| `npm run smoke -- --exe --dsh-loopback` | 隔离的 DSH 模型切换与两轮本机收发。可加 `--normal-exe --attachments` 验证图片、权限和原生历史 |
+| `npm run smoke -- --exe --frame` | 标题栏、最大化、还原、最小化、设置和用量布局 |
+| `npm run smoke -- --exe --folder-picker` | 模拟系统选择结果，验证中文目录和取消操作 |
+| `npm run smoke -- --exe --folder-layout` | 实测系统目录框在普通、移位和最大化窗口中的位置 |
+| `npm run smoke -- --exe --codex-loopback` | 本机模拟对话、项目列目录和跨轮读取。可加 `--queue-steer`、`--attachments` 或 `--native-compact --export-dialog` 验证相应路径 |
+| `npm run smoke -- --exe --dsh-loopback` | 隔离的 DSH 模型切换与两轮本机收发。可加 `--attachments` 验证图片、权限和原生历史 |
 
-需要真实配置的选项请单独使用。`--exe --dsh-desktop` 读取本机 DSH 模型列表，`--exe --account` 查询当前 Codex 账号的方案和额度。`--exe --normal-exe --live-codex` 会在临时工作区向当前 Codex 账号实际发送一次「你是谁」，消耗模型额度并将截图保存在 `tmp/`。默认验证不执行这一步。
+需要真实配置的选项请单独使用。`--exe --dsh-desktop` 读取本机 DSH 模型列表，`--exe --account` 查询当前 Codex 账号的方案和额度。`--exe --live-codex` 会在临时工作区向当前 Codex 账号实际发送一次「你是谁」，消耗模型额度并将截图保存在 `tmp/`。默认验证不执行这一步。
 
 ## macOS 打包
 

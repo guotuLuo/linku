@@ -7,40 +7,13 @@ using System.Security.Principal;
 using System.Text;
 using System.Threading;
 using System.Windows.Forms;
-using Microsoft.Win32;
+using System.Runtime.InteropServices;
 
 internal static class Launcher
 {
-    internal static readonly string Root = AppDomain.CurrentDomain.BaseDirectory;
-    internal static readonly string Host = Path.Combine(Root, "runtime", "linku.Host.exe");
-    internal static readonly bool Hidden = Environment.GetEnvironmentVariable("BULLBEAR_TEST_HIDDEN") == "1";
-
-    // Only use an installed runtime or an explicit absolute path. Do not search the
-    // working directory (Explorer can set it to an unrelated, writable folder).
-    private static string InstalledNode()
-    {
-        if (!File.Exists(Path.Combine(Root, "runtime", "windows.cjs"))) return null;
-        string explicitPath = Environment.GetEnvironmentVariable("BULLBEAR_NODE");
-        if (!String.IsNullOrWhiteSpace(explicitPath)) return ValidNode(explicitPath);
-        foreach (string key in new [] { @"HKEY_LOCAL_MACHINE\SOFTWARE\Node.js", @"HKEY_CURRENT_USER\SOFTWARE\Node.js" }) {
-            try {
-                var dir = Registry.GetValue(key, "InstallPath", null) as string;
-                if (String.IsNullOrWhiteSpace(dir)) continue;
-                string node = ValidNode(Path.Combine(dir, "node.exe"));
-                if (node != null) return node;
-            } catch (System.Security.SecurityException) {} catch (UnauthorizedAccessException) {}
-        }
-        return ValidNode(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "nodejs", "node.exe"));
-    }
-
-    private static string ValidNode(string file)
-    {
-        try {
-            if (file.Length < 4 || file[1] != ':' || (file[2] != '\\' && file[2] != '/')) return null;
-            if (!String.Equals(Path.GetFileName(file), "node.exe", StringComparison.OrdinalIgnoreCase) || !File.Exists(file)) return null;
-            return FileVersionInfo.GetVersionInfo(file).FileMajorPart >= 22 ? Path.GetFullPath(file) : null;
-        } catch (Exception) { return null; }
-    }
+    private static readonly string Root = AppDomain.CurrentDomain.BaseDirectory;
+    private static readonly string Host = Path.Combine(Root, "runtime", "linku.Host.exe");
+    private static readonly bool Hidden = Environment.GetEnvironmentVariable("BULLBEAR_TEST_HIDDEN") == "1";
 
     // A real create is necessary here. Directory existence does not imply write access.
     private static bool CanWrite(string directory)
@@ -127,55 +100,109 @@ internal static class Launcher
         }
     }
 
+    [DllImport("user32.dll")] private static extern bool IsIconic(IntPtr handle);
+    [DllImport("user32.dll")] private static extern bool ShowWindowAsync(IntPtr handle, int cmd);
+    [DllImport("user32.dll")] private static extern bool SetForegroundWindow(IntPtr handle);
+
+    // Explorer otherwise opens at the upper left. Only observe native dialogs
+    // shown by this Electron process, never other applications or a user's drag.
+    private delegate void WinEvent(IntPtr hook, uint kind, IntPtr window, int obj, int child, uint thread, uint time);
+    [DllImport("user32.dll")] private static extern IntPtr SetWinEventHook(uint min, uint max, IntPtr module,
+        WinEvent callback, uint process, uint thread, uint flags);
+    [DllImport("user32.dll")] private static extern bool UnhookWinEvent(IntPtr hook);
+    [DllImport("user32.dll")] private static extern IntPtr GetWindow(IntPtr window, int cmd);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern int GetClassName(IntPtr window, StringBuilder name, int max);
+    [StructLayout(LayoutKind.Sequential)]
+    private struct Rect { public int Left, Top, Right, Bottom; }
+    [DllImport("user32.dll")] private static extern bool GetWindowRect(IntPtr window, out Rect rect);
+    [DllImport("user32.dll")] private static extern bool SetWindowPos(IntPtr window, IntPtr after,
+        int x, int y, int width, int height, int flags);
+
+    private static void CenterDialog(IntPtr hook, uint kind, IntPtr window, int obj, int child, uint thread, uint time)
+    {
+        if (obj != 0 || child != 0 || window == IntPtr.Zero) return;
+        var name = new StringBuilder(32);
+        GetClassName(window, name, name.Capacity);
+        if (name.ToString() != "#32770") return;
+        var owner = GetWindow(window, 4); // GW_OWNER
+        Rect parent, box;
+        if (owner == IntPtr.Zero || !GetWindowRect(owner, out parent) || !GetWindowRect(window, out box)) return;
+        var work = Screen.FromHandle(owner).WorkingArea;
+        int width = box.Right - box.Left, height = box.Bottom - box.Top;
+        int x = Math.Max(work.Left, Math.Min(parent.Left + (parent.Right - parent.Left - width) / 2, work.Right - width));
+        int y = Math.Max(work.Top, Math.Min(parent.Top + (parent.Bottom - parent.Top - height) / 2, work.Bottom - height));
+        SetWindowPos(window, IntPtr.Zero, x, y, 0, 0, 1 | 4 | 0x10); // move only
+    }
+
+    private static int Run(string profile, EventWaitHandle activate, string[] args)
+    {
+        var info = new ProcessStartInfo(Host) { UseShellExecute = false, WorkingDirectory = Root };
+        info.EnvironmentVariables.Remove("ELECTRON_RUN_AS_NODE");
+        info.EnvironmentVariables["BULLBEAR_DATA"] = profile;
+        // Only Playwright's disposable test workspace may request debug ports.
+        if (Hidden && Path.GetFileName(profile).StartsWith("bullbear-check-", StringComparison.Ordinal)
+            && args.Length == 2 && args[0] == "--inspect=0" && args[1] == "--remote-debugging-port=0")
+            info.Arguments = "--inspect=0 --remote-debugging-port=0";
+
+        using (var child = Process.Start(info)) {
+            var wake = ThreadPool.RegisterWaitForSingleObject(activate, (state, timedOut) => {
+                try {
+                    child.Refresh();
+                    var window = child.MainWindowHandle;
+                    if (window == IntPtr.Zero) return;
+                    if (IsIconic(window)) ShowWindowAsync(window, 9);
+                    SetForegroundWindow(window);
+                } catch (InvalidOperationException) { /* Already closing. */ }
+            }, null, Timeout.Infinite, false);
+            // Out-of-process WinEvents are delivered on the registering thread's message loop.
+            using (var loop = new Control()) {
+                loop.CreateControl();
+                WinEvent center = CenterDialog;
+                const uint show = 0x8002; // EVENT_OBJECT_SHOW
+                var hook = SetWinEventHook(show, show, IntPtr.Zero, center, (uint)child.Id, 0, 0);
+                child.Exited += (sender, e) => loop.BeginInvoke((Action)Application.ExitThread);
+                child.EnableRaisingEvents = true;
+                Application.Run();
+                if (hook != IntPtr.Zero) UnhookWinEvent(hook);
+                GC.KeepAlive(center);
+            }
+            wake.Unregister(null);
+            return child.ExitCode;
+        }
+    }
+
     [STAThread]
     private static int Main(string[] args)
     {
         try {
-            bool nodeWindow = args.Length == 1 && args[0] == "--node-window";
-            if (nodeWindow && (!Console.IsInputRedirected || !Console.IsOutputRedirected))
-                throw new InvalidOperationException("请从 linku-Desktop.cmd 打开工作台。");
             if (!File.Exists(Host) || !File.Exists(Path.Combine(Root, "runtime", "resources", "app.asar")))
                 throw new InvalidOperationException("程序文件不完整。请解压整个压缩包后再打开 linku.exe。");
-            bool portable;
+            bool portable, first;
             string profile = Profile(out portable);
-            string node = nodeWindow ? null : InstalledNode();
-            if (!nodeWindow && node == null && !portable && Environment.GetEnvironmentVariable("BULLBEAR_WEBVIEW2") != "1") {
-                // The Chromium broker can fail before Electron loads desktop.ts.
-                var info = new ProcessStartInfo(Host) { UseShellExecute = false, WorkingDirectory = Root };
-                info.EnvironmentVariables.Remove("ELECTRON_RUN_AS_NODE");
-                info.EnvironmentVariables["BULLBEAR_DATA"] = profile;
-                using (var child = Process.Start(info)) {
-                    if (!child.WaitForExit(6000)) return 0;
-                    if (child.ExitCode != unchecked((int)0x80000003)) return child.ExitCode;
-                }
-            }
-
             string id;
             using (var hash = SHA256.Create())
                 id = BitConverter.ToString(hash.ComputeHash(Encoding.UTF8.GetBytes(profile.ToUpperInvariant())));
-            bool first;
+            // Keep the lock shared with older installations during upgrades.
             using (var signal = new EventWaitHandle(false, EventResetMode.AutoReset,
                 @"Local\BullBear.Activate." + id, out first)) {
                 if (!first) { signal.Set(); return 0; }
                 if (portable) ImportOnce(profile);
-                Application.EnableVisualStyles();
-                Application.SetCompatibleTextRenderingDefault(false);
-                using (var window = new Workbench(profile, signal, nodeWindow, node)) {
-                    Application.Run(window);
-                    return window.ExitCode;
-                }
+                int code = Run(profile, signal, args);
+                if (code != 0) Report("桌面进程已退出。请检查程序和工作区权限。若从解压目录启动，请运行 Install-linku.ps1 -UpdateShortcut 后使用工作台快捷方式。", code);
+                return code;
             }
         } catch (Exception ex) {
             Report(ex is InvalidOperationException ? ex.Message :
-                "无法启动，请检查程序文件及工作区的写入权限。", ex);
+                "无法启动，请检查程序文件及工作区的写入权限。", ex.HResult);
             return 1;
         }
     }
 
-    internal static void Report(string message, Exception ex)
+    private static void Report(string message, int code)
     {
-        string code = ex == null ? "" : "\r\n0x" + ex.HResult.ToString("X8");
-        if (Hidden) Console.Error.WriteLine(message + code);
-        else MessageBox.Show(message + code, "linku 启动失败", MessageBoxButtons.OK, MessageBoxIcon.Error);
+        string detail = message + "\r\n0x" + code.ToString("X8");
+        if (Hidden) Console.Error.WriteLine(detail);
+        else MessageBox.Show(detail, "linku 启动失败", MessageBoxButtons.OK, MessageBoxIcon.Error);
     }
 }

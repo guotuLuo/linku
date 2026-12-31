@@ -4,6 +4,12 @@
 
 点击版本号查看对应的 Windows x64 或 macOS 压缩包、校验值和代码差异。
 
+## [v1.5.2](https://github.com/guotuLuo/linku/releases/tag/v1.5.2) · Windows 桌面版统一使用 Electron
+
+- 双击 `linku.exe` 和通过快捷方式打开时都使用内置 Electron，移除 WebView2 回退、系统 Node.js 桌面入口和重复的网页资源。独立浏览器入口 `linku-Web.cmd` 仍可手动运行。
+- 保留原工作区和版本间的窗口唤回。打开文件夹时对话框随主窗口居中，导出 Markdown、PDF 或 PNG 时使用系统保存框。
+- 本次提供 Windows x64 安装包。若在解压目录启动遇到 `0x80000003`，请按安装说明使用当前用户的安装目录。macOS 版本可在[发布列表](https://github.com/guotuLuo/linku/releases)按平台查找。
+
 ## [v1.5.1](https://github.com/guotuLuo/linku/releases/tag/v1.5.1) · Codex 会话占用与 DSH 脚本执行
 
 - 桌面版打开本机 Codex 原会话时连接并保留写入权。切走空闲会话即可交还，分屏各自管理，不修改 Codex 全局配置。

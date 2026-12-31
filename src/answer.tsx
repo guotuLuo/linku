@@ -17,7 +17,7 @@ async function writeText(text: string, button: HTMLButtonElement) {
       return true
     }
   } catch {
-    // A WebView may only support copying a local selection.
+    // Some browsers only support copying a local selection.
   }
   if (!button.isConnected) return false
   const field = document.createElement('textarea')

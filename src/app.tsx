@@ -1,4 +1,3 @@
-import { WindowControls, syncFrameTheme } from './frame'
 import { isMac, shortcut } from './platform'
 import { TaskDesk, taskList } from './operations'
 import { ListChecks } from 'lucide-react'
@@ -862,7 +861,6 @@ function Workspace({
     const apply = () => {
       const next = prefs.theme === 'system' ? scheme.matches : prefs.theme === 'dark'
       document.documentElement.dataset.theme = next ? 'dark' : 'light'
-      syncFrameTheme()
       setDark(next)
     }
     apply()
@@ -876,7 +874,6 @@ function Workspace({
     } else {
       document.documentElement.dataset.theme = next
       localStorage.setItem('theme', next)
-      syncFrameTheme()
       setDark(!dark)
     }
   }
@@ -1672,9 +1669,4 @@ if (location.protocol === 'https:' && 'serviceWorker' in navigator)
   navigator.serviceWorker.register('/sw.js').catch(() => {})
 const root = document.getElementById('root')
 if (!root) throw Error('找不到应用挂载点')
-createRoot(root).render(
-  <>
-    <App />
-    <WindowControls />
-  </>
-)
+createRoot(root).render(<App />)
