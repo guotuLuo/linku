@@ -10,10 +10,11 @@ const assert = require('node:assert/strict')
 async function main() {
   const { startRelay } = await import('../relay/server.mjs')
   const token = newPhoneKey()
-  const backend = await startRelay({
+  const relayOptions = {
     digest: createHash('sha256').update(token).digest('hex'),
     origin: 'https://relay.invalid',
-  })
+  }
+  let backend = await startRelay(relayOptions)
   const origin = 'http://127.0.0.1:' + backend.port
   const dir = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'bullbear-check-phone-')))
   const exe = process.argv[2] && path.resolve(process.argv[2])
@@ -26,6 +27,12 @@ async function main() {
   }
   const store = path.join(dir, 'store')
   fs.mkdirSync(store)
+  const data = require('../build/host/data').seed()
+  const project = path.join(dir, 'desktop-fixture')
+  fs.mkdirSync(project)
+  fs.writeFileSync(path.join(project, 'example.ts'), 'export const example = 1')
+  data.projects.push({ id: 'sample', name: '桌面测试项目', dir: project, git: false })
+  fs.writeFileSync(path.join(store, 'workspace.json'), JSON.stringify(data))
   const setup = path.join(store, 'phone-setup.json')
   fs.writeFileSync(setup, JSON.stringify({ token, enabled: false, origin }))
   let app, page
@@ -119,15 +126,35 @@ async function main() {
     await page.getByLabel('新建会话', { exact: true }).check()
     await page.getByLabel('切换模型与推理等级').check()
     await page.getByLabel('查看所选会话和项目的代码变更').check()
+    await page.locator('.phoneProjects summary').click()
+    await page.getByLabel('桌面测试项目', { exact: true }).check()
+    assert.equal(await page.getByLabel('上传新文件（不覆盖）').isEnabled(), false)
+    await page.getByLabel('浏览和下载项目文件').check()
+    await page.getByLabel('上传新文件（不覆盖）').check()
+    await page.getByLabel('浏览和下载项目文件').uncheck()
+    assert.equal(await page.getByLabel('上传新文件（不覆盖）').isChecked(), false)
+    await page.getByLabel('浏览和下载项目文件').check()
     await btn('保存授权').click()
-    await page.waitForTimeout(450)
+    await page.locator('.deviceRights [role=status]').filter({ hasText: '已保存' }).waitFor()
     assert.equal((await send({ op: 'sync' })).view.rights.start, true)
     const rights = (await send({ op: 'sync' })).view.rights
     assert.equal(rights.diff, true)
     assert.equal(rights.models, true)
     assert.equal(rights.terminal, false)
     assert.equal(rights.upload, false)
+    assert.equal(rights.files, true)
     await shot('desktop-device')
+    const port = backend.port
+    await backend.close()
+    await page.locator('.phoneDot.offline, .phoneDot.connecting').first().waitFor()
+    const start = Date.now()
+    backend = await startRelay({ ...relayOptions, port })
+    await page.locator('.phoneDot.online').first().waitFor({ timeout: 23000 })
+    const after = (await send({ op: 'sync' })).view
+    assert.deepEqual(after.rights, rights)
+    assert.equal(after.projects[0].name, '桌面测试项目')
+    assert.deepEqual(after.records, [])
+    console.log('Relay restart: paired device synced in ' + (Date.now() - start) + ' ms with unchanged grants')
     await app.close()
     app = undefined
     await launch()

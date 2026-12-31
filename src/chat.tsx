@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useImperativeHandle, useRef, useState } from 'react'
+import { composerKeys, useDismissLayer, useRecall } from './keyboard'
 import { flushSync } from 'react-dom'
 import { Publish } from './knowledge'
 import { ConversationTools, Revision, useTurnHistory } from './conversation'
@@ -599,8 +600,17 @@ export function PrivateChat({
   const composerDraft = useDraft(data, thread, project?.id, pendingDrafts, initial?.text)
   const editing = thread?.queue?.find((item) => item.edit)
   const queueDraft = useQueueDraft(editing)
-  const { text, setText } = editing ? queueDraft : composerDraft
-  const { clear } = composerDraft
+  const recall = useRecall(thread?.id || '')
+  const input = editing ? queueDraft : composerDraft
+  const text = editing ? input.text : (recall.value ?? input.text)
+  const setText = (value: string) => {
+    recall.reset()
+    input.setText(value)
+  }
+  const clear = () => {
+    recall.reset()
+    composerDraft.clear()
+  }
   const fileKey = editing?.edit ? 'queue:' + editing.edit.id : draftKey(thread?.id, project?.id)
   const attachments = (editing?.edit ? editing.edit.attachments : data.draftFiles?.[fileKey]) || []
   const fileIds = attachments.map((f) => f.id)
@@ -629,7 +639,8 @@ export function PrivateChat({
   const [documents, importDocs] = useState<(File | Upload)[]>()
   const [commandIndex, highlight] = useState(0)
   const [ignored, ignore] = useState('')
-  const slash = /^[\/$][^\s/]{0,80}$/.test(text) && ignored !== text
+  const suggesting = editing || recall.value === undefined
+  const slash = suggesting && /^[\/$][^\s/]{0,80}$/.test(text) && ignored !== text
   const [skills, showSkills] = useState<{ name: string; text: string }[]>([])
   useEffect(() => {
     showSkills([])
@@ -724,25 +735,26 @@ export function PrivateChat({
     }
   }
   useEffect(() => {
-    if (!menu) return
-    const outside = (e: PointerEvent | KeyboardEvent) => {
+    if (ignored === text || (!slash && !/(?:^|\s)@[^\s@]*$/.test(text))) return
+    const outside = (e: Event) => {
       if (
-        !(e.target instanceof Element) ||
-        !composer.current?.contains(e.target) ||
-        e.target.closest('.modelChooser') ||
-        (menu === 'scope' && !e.target.closest('.modePicker')) ||
-        (menu === 'recent' && !e.target.closest('.recentAccess')) ||
-        ('key' in e && e.key === 'Escape')
+        e.target !== box.current &&
+        !(e.target instanceof Element && composer.current?.querySelector('.suggestions')?.contains(e.target))
       )
-        setMenu('')
+        ignore(text)
     }
-    document.addEventListener('pointerdown', outside)
-    document.addEventListener('keydown', outside)
+    document.addEventListener('pointerdown', outside, true)
+    document.addEventListener('focusin', outside, true)
     return () => {
-      document.removeEventListener('pointerdown', outside)
-      document.removeEventListener('keydown', outside)
+      document.removeEventListener('pointerdown', outside, true)
+      document.removeEventListener('focusin', outside, true)
     }
-  }, [menu])
+  }, [ignored, text, slash])
+  useDismissLayer(composer, !!menu, () => setMenu(''), '.miniMenu, .scopePicker')
+  useLayoutEffect(() => {
+    if (commandIndex)
+      composer.current?.querySelector('.suggestions [aria-pressed=true]')?.scrollIntoView({ block: 'nearest' })
+  }, [commandIndex])
   const history = useTurnHistory(scroll, thread?.pairs.length ?? 0, initial)
   useLayoutEffect(() => {
     const el = scroll.current
@@ -755,7 +767,10 @@ export function PrivateChat({
     if (initial?.turn !== undefined) history.jump(initial.turn)
   }, [initial])
   useEffect(() => {
-    if (window.matchMedia('(min-width: 760px)').matches && !document.activeElement?.matches('.threadRename'))
+    if (
+      window.matchMedia('(min-width: 760px)').matches &&
+      !document.activeElement?.matches('.threadRename, .navbody :focus-visible')
+    )
       box.current?.focus({ preventScroll: true })
   }, [engine, thread?.id])
   useEffect(() => {
@@ -1015,7 +1030,7 @@ export function PrivateChat({
     }
     if (changed) setEffort('default')
     setChoice(next)
-    box.current?.focus()
+    if (changed || next.model !== choice.model) box.current?.focus()
   }
   const prompts: Prompt[] =
     project && write
@@ -1375,7 +1390,7 @@ export function PrivateChat({
           )}
         </div>
         {host ? (
-          <div className="inputDock talkWidth" ref={composer}>
+          <div className="inputDock talkWidth" ref={composer} onKeyDown={composerKeys}>
             {thread && job?.input && last && (
               <QuestionCard
                 key={job.input.requestId}
@@ -1438,8 +1453,9 @@ export function PrivateChat({
                 ))}
               </div>
             )}
-            {project && (
+            {project && suggesting && text !== ignored && (
               <Mentions
+                index={commandIndex}
                 text={text}
                 projectId={project.id}
                 pick={(v) => {
@@ -1450,6 +1466,16 @@ export function PrivateChat({
             )}
             <div
               className={editing ? 'inputPanel queueEditing' : 'inputPanel'}
+              onPointerDown={(e) => {
+                if (
+                  e.button === 0 &&
+                  e.target instanceof Element &&
+                  e.target.matches('.inputPanel,.inputActions,.inputActions > .expand')
+                ) {
+                  e.preventDefault()
+                  box.current?.focus()
+                }
+              }}
               onDragOver={(e) => e.preventDefault()}
               onDrop={(e) => {
                 e.preventDefault()
@@ -1504,20 +1530,40 @@ export function PrivateChat({
                 }}
                 onKeyDown={(e) => {
                   if (e.nativeEvent.isComposing || e.keyCode === 229) return
+                  const matches = composer.current?.querySelectorAll<HTMLButtonElement>('.mentionList button')
+                  const count = shortcuts.length || matches?.length || 0
                   if (
-                    shortcuts.length &&
+                    count &&
                     ['ArrowUp', 'ArrowDown', 'Enter', 'Tab', 'Escape'].includes(e.key) &&
-                    !e.shiftKey
+                    !e.shiftKey &&
+                    !e.altKey &&
+                    !e.ctrlKey &&
+                    !e.metaKey
                   ) {
                     e.preventDefault()
                     if (e.key === 'Escape') ignore(text)
                     else if (e.key === 'ArrowUp' || e.key === 'ArrowDown')
-                      highlight(
-                        (commandIndex + (e.key === 'ArrowUp' ? -1 : 1) + shortcuts.length) % shortcuts.length
-                      )
-                    else insertCommand(shortcuts[commandIndex % shortcuts.length].text)
+                      highlight((commandIndex + (e.key === 'ArrowUp' ? -1 : 1) + count) % count)
+                    else if (shortcuts.length) insertCommand(shortcuts[commandIndex % count].text)
+                    else matches?.[commandIndex % count]?.click()
                     return
                   }
+                  if (
+                    !editing &&
+                    !sending &&
+                    !attachments.length &&
+                    thread &&
+                    recall.navigate(e, () =>
+                      thread.pairs
+                        .slice(-80)
+                        .reverse()
+                        .filter(
+                          (p) => !p.attachments?.length && !p.imageCount && p.q.length <= 4000 && p.q.trim()
+                        )
+                        .map((p) => p.q)
+                    )
+                  )
+                    return
                   if (editing && e.key === 'Escape') {
                     e.preventDefault()
                     void finishEdit(true)

@@ -1,4 +1,5 @@
-import { Fragment, useEffect, useState } from 'react'
+import { moveFocus } from './keyboard'
+import { Fragment, useEffect, useRef, useState } from 'react'
 import { Panel } from './panels'
 import {
   Terminal,
@@ -49,6 +50,15 @@ export function ProjectFiles({
   const [error, setError] = useState('')
   const [version, reload] = useState(0)
   const parts = relative ? relative.split('/') : []
+  const fileList = useRef<HTMLDivElement>(null)
+  const nextFocus = useRef<string | null>(null)
+  useEffect(() => {
+    if (nextFocus.current === null || !content) return
+    const items = fileList.current?.querySelectorAll<HTMLButtonElement>('.fileEntry > button:first-child')
+    const item = Array.from(items || []).find((b) => b.title === nextFocus.current) || items?.[0]
+    if (document.activeElement === document.body) (item || fileList.current)?.focus()
+    nextFocus.current = null
+  }, [content])
   const go = (to: string) => {
     if (to === relative) return
     update(null)
@@ -108,7 +118,40 @@ export function ProjectFiles({
           </button>
         )}
       </div>
-      <div key={relative} className="scroll fileList">
+      <div
+        key={relative}
+        ref={fileList}
+        className="scroll fileList"
+        tabIndex={-1}
+        onKeyDown={(e) => {
+          if (
+            e.target instanceof HTMLInputElement ||
+            e.target instanceof HTMLTextAreaElement ||
+            e.nativeEvent.isComposing ||
+            e.ctrlKey ||
+            e.metaKey ||
+            e.altKey ||
+            e.shiftKey
+          )
+            return
+          if ((e.key === 'ArrowLeft' || e.key === 'Backspace') && relative) {
+            e.preventDefault()
+            nextFocus.current = relative
+            go(parts.slice(0, -1).join('/'))
+          } else if (
+            e.target instanceof HTMLButtonElement &&
+            e.target.matches('.fileEntry > button:first-child') &&
+            (e.key === 'ArrowRight' || e.key === 'Enter')
+          ) {
+            nextFocus.current = ''
+            if (e.key === 'ArrowRight') {
+              e.preventDefault()
+              e.target.click()
+            }
+          } else if (content?.type === 'directory')
+            moveFocus(e, e.currentTarget, '.fileEntry > button:first-child')
+        }}
+      >
         {error ? (
           <small className="bad">{error}</small>
         ) : !content ? (

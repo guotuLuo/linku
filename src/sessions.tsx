@@ -491,10 +491,12 @@ export function Outline({ thread, jump }: { thread: Thread; jump: (i: number) =>
 }
 export function Mentions({
   text,
+  index,
   projectId,
   pick,
 }: {
   text: string
+  index: number
   projectId: string
   pick: (s: string) => void
 }) {
@@ -502,6 +504,7 @@ export function Mentions({
   const [paths, setPaths] = useState<string[]>([])
   useEffect(() => {
     let active = true
+    setPaths([])
     if (token === undefined) return
     const timer = setTimeout(() => {
       api('find-files', { projectId, query: token }).then(
@@ -517,9 +520,14 @@ export function Mentions({
     }
   }, [token, projectId])
   return token !== undefined && paths.length ? (
-    <div className="pickList suggestions">
-      {paths.map((p) => (
-        <button key={p} onClick={() => pick(text.slice(0, text.length - token.length) + p + ' ')}>
+    <div className="pickList suggestions mentionList">
+      {paths.map((p, i) => (
+        <button
+          key={p}
+          aria-pressed={i === index % paths.length}
+          onMouseDown={(e) => e.preventDefault()}
+          onClick={() => pick(text.slice(0, text.length - token.length) + p + ' ')}
+        >
           <FileText />
           {p}
         </button>

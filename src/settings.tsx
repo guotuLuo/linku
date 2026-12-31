@@ -1,3 +1,4 @@
+import { moveFocus } from './keyboard'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import {
   Archive,
@@ -197,7 +198,7 @@ export function Settings({ data, prefs, save, close, openThread, usageView }: Se
   return (
     <Dialog title="设置" close={close} fullPage>
       <div className={'settingsPage' + (menu ? ' menuOpen' : '')}>
-        <aside className="settingsRail">
+        <aside className="settingsRail" onKeyDown={(e) => moveFocus(e, e.currentTarget, 'nav button')}>
           <label className="settingsSearch">
             <Search />
             <input

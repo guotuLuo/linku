@@ -8,198 +8,162 @@ import { errorMessage, type Snapshot, type Device, type Save, type RemoteRights 
 
 export function Rights({ device, data, save }: { device: Device; data: Snapshot; save: Save }) {
   const tasks = data.threads.filter((t) => !t.archived && !t.privateLocal && t.pairs.length)
-  const [rights, set] = useState<RemoteRights>(
-    device.rights || { ids: [], reply: false, approve: false, stop: false }
-  )
+  // Keep the expanded device stable when a save updates the snapshot. A change
+  // from another window invalidates the local edits, never re-grant stale access.
+  const baseline = JSON.stringify(device.rights ?? {})
+  const [draft, setDraft] = useState<{ base: string; rights: RemoteRights }>()
   const [msg, notice] = useState('')
+  const [saving, setSaving] = useState(false)
+  const rights =
+    draft?.base === baseline
+      ? draft.rights
+      : (device.rights ?? { ids: [], reply: false, approve: false, stop: false })
+  const projects = data.projects.filter((project) => !project.retired)
   const change = (p: Partial<RemoteRights>) => {
-    set({ ...rights, ...p })
+    setDraft({ base: baseline, rights: { ...rights, ...p } })
     notice('')
   }
-  const toggles = {
-    reply: device.relay ? '发送消息' : '只读续聊',
-    stop: '停止任务',
-    approve: '审批本轮工具请求',
-    answer: '回答 Agent 的交互问题',
+  function permission(k: Exclude<keyof RemoteRights, 'ids' | 'projects'>, text: string, disabled = false) {
+    return (
+      <label className="pinLine">
+        <input
+          type="checkbox"
+          checked={!!rights[k]}
+          disabled={disabled}
+          onChange={(e) =>
+            change(
+              k === 'files' && !e.target.checked ? { files: false, upload: false } : { [k]: e.target.checked }
+            )
+          }
+        />
+        {text}
+      </label>
+    )
   }
   return (
-    <details className="statBlock">
+    <details className="statBlock deviceRights">
       <summary>
         {device.relay ? '会话与权限' : '任务授权'} · {device.rights?.ids.length || 0}
       </summary>
       <small>
         {device.seen ? '最近在线 ' + stamp(device.seen) : ''} {device.notifications ? ' · 已开启通知' : ''}
       </small>
-      <div className="pickList">
-        {tasks.map((t) => (
-          <label className="pinLine" key={t.id}>
-            <input
-              type="checkbox"
-              checked={rights.ids.includes(t.id)}
-              onChange={(e) =>
-                change({
-                  ids: e.target.checked ? [...rights.ids, t.id] : rights.ids.filter((k) => k !== t.id),
-                })
-              }
-            />
-            <span className="clip">{t.title}</span> <small>{t.engine}</small>
-          </label>
-        ))}
-        {!tasks.length && <small>暂无可授权会话</small>}
-      </div>
-      <small>
-        {device.relay
-          ? '手机可查看所选会话的问答，附件原件保留在电脑。'
-          : '所选会话将同步最新一轮问答。允许审批时还会显示请求内容。'}
-      </small>
-      {device.relay && (
-        <>
-          <label className="pinLine">
-            <input
-              type="checkbox"
-              checked={!!rights.start}
-              onChange={(e) => change({ start: e.target.checked })}
-            />
-            新建会话
-          </label>
-          <label className="pinLine">
-            <input
-              type="checkbox"
-              checked={!!rights.models}
-              onChange={(e) => change({ models: e.target.checked })}
-            />
-            切换模型与推理等级
-          </label>
-          <label className="pinLine">
-            <input
-              type="checkbox"
-              checked={!!rights.diff}
-              onChange={(e) => change({ diff: e.target.checked })}
-            />
-            查看所选会话和项目的代码变更
-          </label>
-          {data.projects.some((p) => !p.retired) && (
-            <details className="phoneProjects">
-              <summary>授权项目 · {rights.projects?.length || 0}</summary>
-              <div className="pickList">
-                {data.projects
-                  .filter((p) => !p.retired)
-                  .map((p) => (
-                    <label className="pinLine" key={p.id}>
-                      <input
-                        type="checkbox"
-                        checked={!!rights.projects?.includes(p.id)}
-                        onChange={(e) =>
-                          change({
-                            projects: e.target.checked
-                              ? [...(rights.projects || []), p.id]
-                              : rights.projects?.filter((id) => id !== p.id),
-                          })
-                        }
-                      />
-                      <span className="clip">{p.name}</span>
-                    </label>
-                  ))}
-              </div>
-              <small>选择项目不会公开其中的其他会话。</small>
-              {data.canEditProjects && (
-                <label className="pinLine">
+      <fieldset disabled={saving}>
+        <div className="pickList">
+          {tasks.map((t) => (
+            <label className="pinLine" key={t.id}>
+              <input
+                type="checkbox"
+                checked={rights.ids.includes(t.id)}
+                onChange={(e) =>
+                  change({
+                    ids: e.target.checked ? [...rights.ids, t.id] : rights.ids.filter((k) => k !== t.id),
+                  })
+                }
+              />
+              <span className="clip">{t.title}</span> <small>{t.engine}</small>
+            </label>
+          ))}
+          {!tasks.length && <small>暂无可授权会话</small>}
+        </div>
+        <small>
+          {device.relay
+            ? '手机可查看所选会话的问答，附件原件保留在电脑。'
+            : '所选会话将同步最新一轮问答。允许审批时还会显示请求内容。'}
+        </small>
+        <div className="rightOptions">
+          {device.relay && permission('start', '新建会话')}
+          {permission('reply', device.relay ? '发送消息' : '只读续聊')}
+          {permission('stop', '停止任务')}
+          {permission('approve', '审批本轮工具请求')}
+          {permission('answer', '回答 Agent 的交互问题')}
+          {device.relay && permission('models', '切换模型与推理等级')}
+          {device.relay && permission('diff', '查看所选会话和项目的代码变更')}
+        </div>
+        {device.relay && projects.length > 0 && (
+          <details className="phoneProjects">
+            <summary>授权项目 · {rights.projects?.length || 0}</summary>
+            <div className="pickList">
+              {projects.map((p) => (
+                <label className="pinLine" key={p.id}>
                   <input
                     type="checkbox"
-                    checked={!!rights.edit}
-                    onChange={(e) => change({ edit: e.target.checked })}
+                    checked={!!rights.projects?.includes(p.id)}
+                    onChange={(e) =>
+                      change({
+                        projects: e.target.checked
+                          ? [...(rights.projects || []), p.id]
+                          : rights.projects?.filter((id) => id !== p.id),
+                      })
+                    }
                   />
-                  允许在所选项目中按轮编辑
+                  <span className="clip">{p.name}</span>
                 </label>
-              )}
-              <label className="pinLine">
-                <input
-                  type="checkbox"
-                  checked={!!rights.files}
-                  onChange={(e) =>
-                    change({ files: e.target.checked, upload: e.target.checked && rights.upload })
-                  }
-                />
-                浏览和下载项目文件
-              </label>
-              {data.canEditProjects && (
-                <label className="pinLine">
-                  <input
-                    type="checkbox"
-                    checked={!!rights.upload}
-                    disabled={!rights.files}
-                    onChange={(e) => change({ upload: e.target.checked })}
-                  />
-                  上传新文件（不覆盖）
-                </label>
-              )}
-              {data.canEditProjects && data.canUsePowerShell && (
-                <>
-                  <label className="pinLine">
-                    <input
-                      type="checkbox"
-                      checked={!!rights.terminal}
-                      onChange={(e) => change({ terminal: e.target.checked })}
-                    />
-                    操作远程终端
-                  </label>
-                  <small className={rights.terminal ? 'bad' : ''}>
-                    终端以这台电脑的当前用户权限运行，命令可以访问项目外的文件。
-                  </small>
-                </>
-              )}
-            </details>
-          )}
-        </>
-      )}
-      {(Object.keys(toggles) as Array<keyof typeof toggles>).map((k) => (
-        <label key={k} className="pinLine">
-          <input type="checkbox" checked={!!rights[k]} onChange={(e) => change({ [k]: e.target.checked })} />
-          {toggles[k]}
-        </label>
-      ))}
-      <div className="inline">
-        <button
-          onClick={() =>
-            change({
-              ids: [],
-              projects: [],
-              start: false,
-              edit: false,
-              models: false,
-              diff: false,
-              files: false,
-              upload: false,
-              terminal: false,
-              reply: false,
-              stop: false,
-              answer: false,
-              approve: false,
-            })
-          }
-        >
-          清空选择
-        </button>
-        <button
-          className="outline"
-          onClick={async () => {
-            try {
-              await save('remote-rights', {
-                id: device.id,
-                ...rights,
-                projects: rights.projects?.filter((id) => data.projects.some((p) => p.id === id && !p.retired)),
-                ids: rights.ids.filter((id) => tasks.some((t) => t.id === id)),
+              ))}
+            </div>
+            <small>只对所选项目生效，项目中的其他会话仍会保密。</small>
+            <div className="rightOptions">
+              {data.canEditProjects && permission('edit', '允许在所选项目中按轮编辑')}
+              {permission('files', '浏览和下载项目文件')}
+              {data.canEditProjects && permission('upload', '上传新文件（不覆盖）', !rights.files)}
+              {data.canEditProjects && data.canUsePowerShell && permission('terminal', '操作远程终端')}
+            </div>
+            {data.canEditProjects && data.canUsePowerShell && (
+              <small className={rights.terminal ? 'terminalWarning' : ''}>
+                终端以这台电脑的当前用户权限运行，命令可以访问项目外的文件。
+              </small>
+            )}
+          </details>
+        )}
+        <div className="inline">
+          <button
+            onClick={() =>
+              change({
+                ids: [],
+                projects: [],
+                start: false,
+                edit: false,
+                models: false,
+                diff: false,
+                files: false,
+                upload: false,
+                terminal: false,
+                reply: false,
+                stop: false,
+                answer: false,
+                approve: false,
               })
-              notice('已保存')
-            } catch (e) {
-              notice(errorMessage(e))
             }
-          }}
-        >
-          保存授权
-        </button>
-        <small>{msg}</small>
-      </div>
+          >
+            清空选择
+          </button>
+          <button
+            className="primary"
+            onClick={async () => {
+              setSaving(true)
+              try {
+                await save('remote-rights', {
+                  id: device.id,
+                  ...rights,
+                  projects: rights.projects?.filter((id) =>
+                    data.projects.some((p) => p.id === id && !p.retired)
+                  ),
+                  ids: rights.ids.filter((id) => tasks.some((t) => t.id === id)),
+                })
+                setDraft(undefined)
+                notice('已保存')
+              } catch (e) {
+                notice(errorMessage(e))
+              } finally {
+                setSaving(false)
+              }
+            }}
+          >
+            保存授权
+          </button>
+          <small role="status">{saving ? '保存中…' : msg}</small>
+        </div>
+      </fieldset>
     </details>
   )
 }

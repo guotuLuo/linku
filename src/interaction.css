@@ -1,0 +1,114 @@
+/* Keyboard focus, pointer feedback and selected values use the same accent.
+   The keyboard outline is inset where scroll containers would crop it. */
+:root {
+  --focus-ring: light-dark(#3865d5, #9fb4ff);
+  --focus-tint: light-dark(#e9efff, #809aff21);
+  --pressed: light-dark(#1c355711, #d7e2ff15);
+  --menu-shadow: 0 2px 5px #0d193109, 0 12px 38px light-dark(#1727471a, #00000042);
+}
+button {
+  -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation;
+}
+button:focus-visible, summary:focus-visible, [role="button"]:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+:is(.navbody, .fileList, .settingsRail, .miniMenu, .modelPopup, .suggestions, .scopePicker, .threadMenu) button:focus-visible {
+  outline-offset: -2px;
+  background-color: var(--focus-tint);
+  color: var(--ink);
+}
+:is(.miniMenu, .modelPopup, .threadMenu, .recentAccess .scopePicker, .taskMode .scopePicker, .suggestions) {
+  background-color: var(--surface);
+  border: 1px solid var(--control-line);
+  border-radius: 14px;
+  box-shadow: var(--menu-shadow);
+}
+:is(.miniMenu, .modelOptions, .scopePicker, .threadMenu, .suggestions) button {
+  border-radius: 9px;
+  min-height: 34px;
+  scroll-margin-block: 5px;
+}
+:is(.miniMenu, .modelOptions, .scopePicker, .threadMenu, .suggestions) button[aria-pressed=true] {
+  background-color: var(--focus-tint);
+  color: var(--ink);
+}
+:is(.miniMenu, .modelOptions, .scopePicker, .suggestions) button[aria-pressed=true] > svg:last-child {
+  color: var(--focus-ring);
+}
+.inputActions :is(.enginePick,.effort,.attach,.modelToggle)[aria-expanded=true],
+.inputActions :is(.enginePick,.effort,.attach,.modelToggle):enabled:hover {
+  background: var(--hover);
+  color: var(--ink);
+}
+.inputActions :is(.enginePick,.effort,.modelToggle) {
+  min-height: 29px;
+  border-radius: 8px;
+}
+.inputPanel:has(textarea:focus) {
+  border-color: color-mix(in srgb, var(--focus-ring) 54%, var(--edge));
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--focus-ring) 9%, transparent), var(--panel-shadow);
+}
+button:is(.icon, .navitem, .modelToggle, .effort, .enginePick, .outline, .primary, .goButton):enabled:active,
+:is(.miniMenu,.modelOptions,.suggestions,.scopePicker,.threadMenu) button:enabled:active {
+  box-shadow: inset 0 0 0 100vmax var(--pressed);
+}
+.inputPanel > .inputActions, .inputPanel > .inputActions > .expand { cursor: text; }
+.modelPopup .profileStrip button:focus-visible { outline-offset: -2px; }
+.catalogSearch:focus-within { box-shadow: inset 0 0 0 1px var(--focus-ring); }
+.settingsPage input[type="checkbox"], .phoneProjects input { accent-color: var(--focus-ring); }
+.phoneProjects > summary {
+  display: list-item;
+  min-height: 32px;
+  padding-block: 5px;
+  font-weight: 500;
+}
+.phoneProjects :is(.pinLine,small) { line-height: 1.55; }
+.phoneProjects > small { margin-block: 5px 8px; }
+.phoneProjects .pinLine:has(input:disabled) { opacity: .62; cursor: default; }
+@media (prefers-reduced-motion: reduce) {
+  button, dialog, .inputPanel { transition: none; animation: none; }
+}
+@media (forced-colors: active) {
+  button:focus-visible, .navbody button:focus-visible { outline: 2px solid Highlight; }
+}
+
+.inputPanel > .inputActions > .expand { align-self: stretch; }
+.inputActions .miniMenu :is(button[aria-pressed=true],button:focus-visible) { color: var(--ink); }
+
+.deviceRights {
+  margin-top: 8px;
+  border-top: 1px solid var(--control-line);
+  padding-top: 8px;
+}
+.deviceRights fieldset { border: 0; min-width: 0; margin: 0; padding: 0; }
+.deviceRights .pickList {
+  max-height: 172px;
+  overflow-y: auto;
+  padding: 6px;
+  border-radius: 11px;
+  background: var(--hover);
+  margin: 10px 0 6px;
+}
+.deviceRights .rightOptions {
+  display: grid;
+  grid-template-columns: repeat(auto-fit,minmax(min(228px,100%),1fr));
+  gap: 2px 10px;
+  margin: 10px 0;
+}
+.deviceRights .pinLine {
+  cursor: pointer;
+  font-size: 13px;
+  line-height: 1.45;
+  border-radius: 8px;
+  padding: 6px;
+  min-height: 34px;
+  min-width: 0;
+}
+.deviceRights .pinLine:has(input:enabled):hover { background: var(--focus-tint); }
+.deviceRights .pinLine input { flex: 0 0 auto; margin: 0; cursor: inherit; }
+.deviceRights .phoneProjects { border-block: 1px solid var(--control-line); }
+.deviceRights .terminalWarning { color:light-dark(#995314,#fbc479); }
+.deviceRights fieldset > .inline { gap: 10px; margin-top: 14px; flex-wrap: wrap; }
+.deviceRights fieldset > .inline > button { min-height: 32px; padding: 6px 12px; }

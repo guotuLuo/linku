@@ -439,7 +439,7 @@ export function Pairing({ data, save, team }: PanelProps & { team: boolean }) {
                   撤销
                 </button>
               </div>
-              {d.role === 'mobile' && <Rights key={JSON.stringify(d.rights)} device={d} data={data} save={save} />}
+              {d.role === 'mobile' && <Rights device={d} data={data} save={save} />}
             </div>
           ))}
         </div>

@@ -1,3 +1,4 @@
+import { useRecall } from './keyboard'
 import { useEffect, useState } from 'react'
 import { Dialog, Banner } from './ui'
 import { api } from './api'
@@ -306,7 +307,9 @@ export function DevPanel({
   const [tab, change] = useState(project.git ? 'git' : 'shell'),
     [value, update] = useState(''),
     [error, fail] = useState(''),
-    [cmd, type] = useState(''),
+    [command, type] = useState(''),
+    [commands, remember] = useState<string[]>([]),
+    [sending, setSending] = useState(false),
     [subject, edit] = useState(''),
     [running, wait] = useState(false)
   const [action, confirm] = useState<
@@ -317,6 +320,12 @@ export function DevPanel({
     [name, rename] = useState('')
   const [files, list] = useState<ChangeSet>()
   const projectId = project.id
+  const history = useRecall(projectId)
+  const cmd = history.value ?? command
+  useEffect(() => {
+    remember([])
+    type('')
+  }, [projectId])
   const status = async () => {
     const [res, changes] = await Promise.all([
       api('git', { projectId, action: 'status' }),
@@ -508,15 +517,21 @@ export function DevPanel({
               className="inline"
               onSubmit={async (e) => {
                 e.preventDefault()
-                if (!cmd.trim()) return
+                if (sending || !cmd.trim()) return
+                setSending(true)
                 try {
                   update(
                     (await api('terminal', { projectId, action: 'send', confirm: projectId, command: cmd }))
                       .text
                   )
+                  remember((old) => [cmd, ...old.filter((item) => item !== cmd)].slice(0, 80))
+                  history.reset()
                   type('')
+                  fail('')
                 } catch (e) {
                   fail(errorMessage(e))
+                } finally {
+                  setSending(false)
                 }
               }}
             >
@@ -524,9 +539,20 @@ export function DevPanel({
                 aria-label="本机命令"
                 placeholder="在本机执行命令"
                 value={cmd}
-                onChange={(e) => type(e.target.value)}
+                autoComplete="off"
+                spellCheck={false}
+                readOnly={sending}
+                onKeyDown={(e) => {
+                  if (!sending) history.navigate(e, () => commands)
+                }}
+                onChange={(e) => {
+                  history.reset()
+                  type(e.target.value)
+                }}
               />
-              <button className="primary">执行</button>
+              <button className="primary" disabled={sending || !cmd.trim()}>
+                执行
+              </button>
             </form>
             <div className="inline">
               <button

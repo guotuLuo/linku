@@ -73,6 +73,8 @@ import './attachments.css'
 import './workspace.css'
 import './desk.css'
 import './operations.css'
+import './interaction.css'
+import { sidebarKeys } from './keyboard'
 import { Handoff } from './usage'
 import { ExportThread } from './export'
 import type { DetailsMode, InitialChat } from './chat'
@@ -950,7 +952,31 @@ function Workspace({
   )
   useEffect(() => {
     const shortcut = (e: KeyboardEvent) => {
-      if (document.querySelector('dialog[open]') || (!e.ctrlKey && !e.metaKey)) return
+      if (e.defaultPrevented || e.isComposing || e.keyCode === 229 || document.querySelector('dialog[open]'))
+        return
+      if (
+        e.altKey &&
+        !e.ctrlKey &&
+        e.metaKey === isMac &&
+        !e.shiftKey &&
+        ['ArrowUp', 'ArrowDown'].includes(e.key)
+      ) {
+        if (
+          e.target instanceof Element &&
+          e.target.closest('select, input, [contenteditable=true], [role=dialog], [role=menu]')
+        )
+          return
+        const rows = Array.from(sideList.current?.querySelectorAll<HTMLButtonElement>('.navitem.thread') ?? [])
+        const i = rows.findIndex((row) => row.getAttribute('aria-current') === 'page')
+        const next =
+          rows[i < 0 ? (e.key === 'ArrowUp' ? rows.length - 1 : 0) : i + (e.key === 'ArrowUp' ? -1 : 1)]
+        if (next) {
+          e.preventDefault()
+          next.click()
+        }
+        return
+      }
+      if (!e.ctrlKey && !e.metaKey) return
       dismissMenu()
       if (host && e.key === ',') {
         e.preventDefault()
@@ -1189,7 +1215,7 @@ function Workspace({
             )}
           </nav>
         )}
-        <div className="navbody" ref={sideList}>
+        <div className="navbody" ref={sideList} onKeyDown={sidebarKeys}>
           {host && data.projects.length > 0 && (
             <section className="projectTree" aria-label="项目">
               <div className="label split">

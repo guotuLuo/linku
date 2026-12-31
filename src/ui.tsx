@@ -278,6 +278,14 @@ export function Dialog({
   children: ReactNode
 }) {
   const ref = useRef<HTMLDialogElement>(null)
+  const backdrop = useRef(false)
+  const outside = (e: React.MouseEvent<HTMLDialogElement>) => {
+    const { left, right, top, bottom } = e.currentTarget.getBoundingClientRect()
+    return (
+      e.target === e.currentTarget &&
+      (e.clientX < left || e.clientY < top || e.clientX >= right || e.clientY >= bottom)
+    )
+  }
   useEffect(() => {
     const d = ref.current
     if (!d) return
@@ -289,6 +297,17 @@ export function Dialog({
       ref={ref}
       className={fullPage ? 'settingsDialog' : undefined}
       aria-label={title}
+      onPointerDown={(e) => {
+        backdrop.current = e.button === 0 && outside(e)
+      }}
+      onPointerCancel={() => {
+        backdrop.current = false
+      }}
+      onClick={(e) => {
+        const dismiss = backdrop.current && outside(e)
+        backdrop.current = false
+        if (dismiss) close()
+      }}
       onCancel={(e) => {
         e.preventDefault()
         close()

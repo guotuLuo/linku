@@ -1,3 +1,4 @@
+import { moveFocus, useDismissLayer } from './keyboard'
 import { useEffect, useRef, useState } from 'react'
 import {
   Check,
@@ -185,15 +186,9 @@ export function ModelPicker({
       inherited: chosen?.configuredEffort ?? selected?.defaultEffort,
     })
   }, [selected, chosen, onReasoning])
+  useDismissLayer(container, show, () => setShow(false))
   useEffect(() => {
     if (!show) return
-    const outside = (e: PointerEvent | KeyboardEvent) => {
-      if (
-        ('key' in e && e.key === 'Escape') ||
-        (e.type === 'pointerdown' && e.target instanceof Node && !container.current?.contains(e.target))
-      )
-        setShow(false)
-    }
     const place = () => {
       const rect = anchor.current?.getBoundingClientRect(),
         el = popup.current
@@ -207,12 +202,8 @@ export function ModelPicker({
         Math.max(155, Math.min(470, (up ? rect.top : window.innerHeight - rect.bottom) - 18)) + 'px'
     }
     place()
-    document.addEventListener('pointerdown', outside)
-    document.addEventListener('keydown', outside)
     window.addEventListener('resize', place)
     return () => {
-      document.removeEventListener('pointerdown', outside)
-      document.removeEventListener('keydown', outside)
       window.removeEventListener('resize', place)
     }
   }, [show, compact])
@@ -227,6 +218,7 @@ export function ModelPicker({
     })
     setShow(false)
     filter('')
+    if (popup.current?.contains(document.activeElement)) anchor.current?.focus({ preventScroll: true })
   }
   const inspect = async () => {
     setBusy(true)
@@ -250,7 +242,14 @@ export function ModelPicker({
         title={(chosen?.label || value.label || '本机默认配置') + ' · ' + label + (fast ? ' · 快速模式' : '')}
         aria-label="选择配置和模型"
         aria-expanded={show}
+        aria-haspopup="dialog"
         disabled={disabled}
+        onKeyDown={(e) => {
+          if (!show && ['ArrowUp', 'ArrowDown'].includes(e.key) && !e.altKey && !e.ctrlKey && !e.metaKey) {
+            e.preventDefault()
+            e.currentTarget.click()
+          }
+        }}
         onClick={() => {
           filter('')
           changeActive(value.configId)
@@ -262,7 +261,30 @@ export function ModelPicker({
         <ChevronDown />
       </button>
       {show && (
-        <div className="modelPopup" ref={popup} role="dialog" aria-label="模型与配置">
+        <div
+          className="modelPopup"
+          ref={popup}
+          role="dialog"
+          aria-label="模型与配置"
+          onKeyDown={(e) => {
+            if (!(e.target instanceof Element)) return
+            if (e.target.closest('.profileStrip'))
+              moveFocus(e, e.currentTarget, '.profileStrip button', true, true)
+            else if (e.target.closest('.catalogSearch, .modelOptions')) {
+              if (
+                e.key === 'ArrowUp' &&
+                e.target === e.currentTarget.querySelector('.modelOptions button:not(:disabled)') &&
+                !e.ctrlKey &&
+                !e.altKey &&
+                !e.metaKey &&
+                !e.shiftKey
+              ) {
+                e.preventDefault()
+                e.currentTarget.querySelector<HTMLInputElement>('.catalogSearch input')?.focus()
+              } else moveFocus(e, e.currentTarget, '.modelOptions button')
+            }
+          }}
+        >
           <div className="pickerHeader">
             <span>
               <EngineIcon name={engine} />
@@ -332,14 +354,24 @@ export function ModelPicker({
           {error && <div className="pickerError">{error}</div>}
           <div className="modelOptions scroll" key={row.id}>
             {!row.required && !q.trim() && (engine !== 'DSH' || !!rows.length) && (
-              <button type="button" onClick={() => pick('')}>
+              <button
+                type="button"
+                aria-pressed={value.configId === row.id && !value.model}
+                onClick={() => pick('')}
+              >
                 <SlidersHorizontal />
                 <span>跟随配置{row.base && <small>{row.base}</small>}</span>
                 {value.configId === row.id && !value.model && <Check />}
               </button>
             )}
             {models.map((m) => (
-              <button type="button" key={m.id} title={m.id} onClick={() => pick(m.id)}>
+              <button
+                type="button"
+                key={m.id}
+                title={m.id}
+                aria-pressed={value.configId === row.id && value.model === m.id}
+                onClick={() => pick(m.id)}
+              >
                 <Cpu />
                 <span>{m.id}</span>
                 {value.configId === row.id && value.model === m.id && <Check />}
