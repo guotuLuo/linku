@@ -30,9 +30,10 @@ struct RemoteTerminal: View {
                 if running {
                     Button(role: .destructive) { stopping = true } label: {
                         Label("结束", systemImage: "stop.fill").font(.subheadline)
-                    }.disabled(sending || !store.canAct)
+                            .frame(minWidth: 64, minHeight: 44).contentShape(.rect)
+                    }.accessibilityIdentifier("stop-terminal").disabled(sending || !store.canAct)
                 }
-            }.frame(minHeight: 42).padding(.horizontal)
+            }.frame(minHeight: 44).padding(.horizontal)
             ScrollViewReader { proxy in
                 ScrollView {
                     VStack(alignment: .leading, spacing: 8) {
@@ -98,11 +99,14 @@ struct RemoteTerminal: View {
             Button("启动并执行") { perform("send") }
             Button("取消", role: .cancel) {}
         } message: { Text("将以电脑当前用户权限执行「\(command)」。关闭面板后终端仍会运行。") }
-        .confirmationDialog("结束这个终端和正在执行的命令？", isPresented: $stopping, titleVisibility: .visible) {
+        .alert("结束终端？", isPresented: $stopping) {
+            Button("取消", role: .cancel) {}
             Button("结束终端", role: .destructive) { perform("stop") }
-        }
-        .task(id: store.online) {
-            guard store.online else { return }
+        } message: { Text("终端中正在执行的命令也会停止。") }
+        // Restart the read loop immediately after sending. Otherwise the first
+        // output can stay hidden until the previous idle poll wakes up.
+        .task(id: store.online && !sending) {
+            guard store.online && !sending else { return }
             while !Task.isCancelled {
                 if !sending { await call("read", generation) }
                 do { try await Task.sleep(for: .milliseconds(running ? 950 : 3500)) } catch { return }
@@ -131,16 +135,17 @@ struct RemoteTerminal: View {
         do {
             guard let result = try await store.remote(request).terminal else { throw LinkError("未收到终端回复") }
             guard !Task.isCancelled, ticket == generation else { return }
-            revision = result.revision
-            running = result.running
-            if let text = result.text { output = text }
+            if revision != result.revision { revision = result.revision }
+            if running != result.running { running = result.running }
+            if let text = result.text, output != text { output = text }
+            if !result.running { stopping = false }
             if action == "send" {
                 history.removeAll { $0 == command }
                 history.insert(command, at: 0)
                 history = Array(history.prefix(20))
                 command = ""
             }
-            error = nil
+            if error != nil { error = nil }
         } catch {
             if !Task.isCancelled && ticket == generation { self.error = error.localizedDescription }
         }
