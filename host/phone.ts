@@ -9,6 +9,7 @@ import {
   sealPhone,
   uuid,
   type PhoneRequest,
+  type PhoneResult,
   type PhoneResponse,
   type PhoneStatus,
 } from '../shared/phone'
@@ -28,7 +29,8 @@ interface Options {
     device: StoredDevice,
     body: PhoneRequest,
     check: () => void
-  ) => Promise<Pick<PhoneResponse, 'view' | 'id'>>
+  ) => Promise<PhoneResult>
+  disconnected?: () => void
 }
 function config(origin: unknown, token: unknown, enabled = true): Config {
   if (typeof origin !== 'string' || typeof token !== 'string' || !/^[A-Za-z0-9_-]{43}$/.test(token))
@@ -53,7 +55,7 @@ function config(origin: unknown, token: unknown, enabled = true): Config {
 
 // No listener, reverse proxy or desktop access token. The relay cannot pick an API,
 // a filesystem path or a launcher. A device key authenticates one device only.
-export function phoneLink({ dir, vault, changed, device, accept, handle }: Options) {
+export function phoneLink({ dir, vault, changed, device, accept, handle, disconnected }: Options) {
   const file = path.join(dir, 'phone.bin')
   const setup = path.join(dir, 'phone-setup.json')
   let settings: Config | undefined, socket: WebSocket | undefined
@@ -79,6 +81,7 @@ export function phoneLink({ dir, vault, changed, device, accept, handle }: Optio
     invite = undefined
   }
   function detach() {
+    disconnected?.()
     epoch = randomUUID()
     used.clear()
     cancel()
@@ -141,11 +144,10 @@ export function phoneLink({ dir, vault, changed, device, accept, handle }: Optio
             throw Object.assign(Error('操作已处理，请刷新'), { status: 409 })
           used.set(data.request, data.time + 90000)
         }
-        Object.assign(response, await handle(dev, data, check))
+        const payload = await handle(dev, data, check)
         if (data.op !== 'logout') check()
+        Object.assign(response, payload)
       } catch (e) {
-        delete response.view
-        delete response.id
         const status = e instanceof Error && 'status' in e && typeof e.status === 'number' ? e.status : 500
         response.status = status
         response.error = status < 500 && e instanceof Error ? e.message : '电脑暂时无法处理请求'
@@ -178,6 +180,7 @@ export function phoneLink({ dir, vault, changed, device, accept, handle }: Optio
     ws.onclose = ({ code }) => {
       if (socket !== ws) return
       socket = undefined
+      disconnected?.()
       clearInterval(tick)
       if (code === 4009 && attempts < 3) {
         update('offline')

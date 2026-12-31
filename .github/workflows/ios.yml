@@ -61,5 +61,9 @@ jobs:
             ${{ runner.temp }}/conversation.png
             ${{ runner.temp }}/review.png
             ${{ runner.temp }}/device.png
+            ${{ runner.temp }}/model.png
+            ${{ runner.temp }}/diff.png
+            ${{ runner.temp }}/files.png
+            ${{ runner.temp }}/terminal.png
           retention-days: 3
           if-no-files-found: error

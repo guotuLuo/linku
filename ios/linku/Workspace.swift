@@ -75,6 +75,7 @@ private struct Sessions: View {
             HStack {
                 Text(pending ? "待处理" : "会话").font(.largeTitle.bold())
                 Spacer()
+                if !pending { ToolLauncher() }
                 if !pending && store.canStart {
                     NavigationLink(value: Store.Screen.compose) {
                         Image(systemName: "square.and.pencil").font(.title2)
@@ -161,7 +162,9 @@ private struct DeviceSettings: View {
 
     private func permissions(_ access: Access) -> String {
         let values = [(access.start == true, "新建"), (access.reply, "续聊"), (access.stop, "停止"),
-                      (access.answer == true, "回答"), (access.approve, "审批"), (access.edit == true, "本轮编辑")]
+                      (access.answer == true, "回答"), (access.approve, "审批"), (access.edit == true, "本轮编辑"),
+                      (access.models == true, "模型"), (access.diff == true, "代码变更"),
+                      (access.files == true, "文件下载"), (access.upload == true, "上传"), (access.terminal == true, "终端")]
         let active = values.filter { $0.0 }.map { $0.1 }
         return active.isEmpty ? "仅查看" : active.joined(separator: "、")
     }

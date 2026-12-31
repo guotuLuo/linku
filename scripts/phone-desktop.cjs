@@ -117,9 +117,16 @@ async function main() {
     assert.deepEqual((await send({ op: 'sync' })).view.records, [])
     await page.getByText('会话与权限', { exact: false }).first().click()
     await page.getByLabel('新建会话', { exact: true }).check()
+    await page.getByLabel('切换模型与推理等级').check()
+    await page.getByLabel('查看所选会话和项目的代码变更').check()
     await btn('保存授权').click()
     await page.waitForTimeout(450)
     assert.equal((await send({ op: 'sync' })).view.rights.start, true)
+    const rights = (await send({ op: 'sync' })).view.rights
+    assert.equal(rights.diff, true)
+    assert.equal(rights.models, true)
+    assert.equal(rights.terminal, false)
+    assert.equal(rights.upload, false)
     await shot('desktop-device')
     await app.close()
     app = undefined

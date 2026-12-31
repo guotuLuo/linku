@@ -22,6 +22,11 @@ async function verify() {
   const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'linku-ios-')))
   const project = path.join(dir, '测试项目')
   fs.mkdirSync(project)
+  const entry = path.join(project, 'app.ts')
+  fs.writeFileSync(entry, "export const mode = 'draft'\n")
+  fs.mkdirSync(path.join(project, 'src'))
+  fs.writeFileSync(path.join(project, 'README.md'), '# linku\n\n项目测试入口\n')
+  const tools = { diff: true, models: true, files: true, upload: true, terminal: true }
   let host, fixture
   const executions = []
   let requestApproval
@@ -30,8 +35,27 @@ async function verify() {
   })
   try {
     host = await start({
-      dir,
+      dir: path.join(dir, 'workspace'),
       environment: {},
+      makeCatalog: () => ({
+        list: async () => [
+          {
+            id: 'default',
+            label: '本机 Codex',
+            base: 'codex-local',
+            models: [
+              { id: 'codex-local', efforts: ['low', 'medium', 'high'], defaultEffort: 'medium' },
+              { id: 'codex-pro', efforts: ['medium', 'high', 'xhigh'], fast: true, defaultEffort: 'high' },
+            ],
+          },
+        ],
+        select: async (engine, id = 'default', model = '', serviceTier) => ({
+          id,
+          label: engine,
+          model,
+          serviceTier,
+        }),
+      }),
       installed: { Codex: true, DSH: true, OpenCode: true },
       chooseDirectory: async () => project,
       vault: { encryptString: (s) => Buffer.from(s), decryptString: (b) => b.toString() },
@@ -49,10 +73,12 @@ async function verify() {
               reason: '运行项目测试，确认本轮改动未影响现有功能。',
             })
             console.log('Approval answered:', ok)
+            if (ok) fs.writeFileSync(entry, "export const mode = 'ready'\nexport const verified = true\n")
             return ok ? '审批已完成' : '已拒绝'
           }
           if (prompt.includes('Hello from iPhone')) {
             console.log('Phone follow-up received')
+            assert.equal(options.config.model, 'codex-pro')
             executions.push(options.write)
             return '收到手机的续聊'
           }
@@ -60,6 +86,10 @@ async function verify() {
         }
         executions.push(options.write)
         if (options.write) {
+          assert.equal(options.config.model, 'codex-pro')
+          assert.equal(options.effort, 'high')
+          assert.equal(options.config.serviceTier, 'priority')
+          fs.writeFileSync(entry, "export const mode = 'ready'\n")
           if (!(await options.approve({ kind: 'command', detail: 'npm test' }))) return 'cancelled'
           const answers = await options.askUser([{ id: 'first', header: '选择', question: '继续？' }], signal)
           return '已选 ' + answers[0]
@@ -96,7 +126,16 @@ async function verify() {
       const ids = [first.id, second.id, third.id, fourth.id]
       const { PHONE, RUNNER_TEMP } = process.env
       assert.ok(PHONE && RUNNER_TEMP && process.platform === 'darwin')
-      const captures = new Set(['sessions', 'conversation', 'review', 'device'])
+      const captures = new Set([
+        'sessions',
+        'conversation',
+        'review',
+        'device',
+        'model',
+        'diff',
+        'files',
+        'terminal',
+      ])
       let delivered = false
       fixture = http.createServer((req, res) => {
         res.setHeader('cache-control', 'no-store')
@@ -154,6 +193,7 @@ async function verify() {
           await own('remote-rights', {
             id: request.id,
             ids,
+            ...tools,
             projects: [projectId],
             approve: true,
             answer: true,
@@ -207,6 +247,7 @@ async function verify() {
         await own('remote-rights', {
           id: request.id,
           ids: [],
+          ...tools,
           projects: [projectId],
           approve: true,
           answer: true,
@@ -221,6 +262,7 @@ async function verify() {
     }
     assert.equal(await result, 0)
     assert.deepEqual(executions, [true, false])
+    assert.deepEqual(fs.readFileSync(path.join(project, 'iPhone.bin')), Buffer.alloc(49157, 42))
     assert.equal((await own('state')).devices.length, 0)
   } finally {
     requestApproval()

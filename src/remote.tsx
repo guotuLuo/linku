@@ -24,7 +24,9 @@ export function Rights({ device, data, save }: { device: Device; data: Snapshot;
   }
   return (
     <details className="statBlock">
-      <summary>{device.relay?'会话与权限':'任务授权'} · {device.rights?.ids.length || 0}</summary>
+      <summary>
+        {device.relay ? '会话与权限' : '任务授权'} · {device.rights?.ids.length || 0}
+      </summary>
       <small>
         {device.seen ? '最近在线 ' + stamp(device.seen) : ''} {device.notifications ? ' · 已开启通知' : ''}
       </small>
@@ -45,26 +47,111 @@ export function Rights({ device, data, save }: { device: Device; data: Snapshot;
         ))}
         {!tasks.length && <small>暂无可授权会话</small>}
       </div>
-      <small>{device.relay?'手机可查看所选会话的问答，附件原件保留在电脑。':'所选会话将同步最新一轮问答。允许审批时还会显示请求内容。'}</small>
-      {device.relay && <>
-        <label className="pinLine">
-          <input type="checkbox" checked={!!rights.start} onChange={e=>change({start:e.target.checked})}/>新建会话
-        </label>
-        {data.projects.length>0&&<details className="phoneProjects">
-          <summary>允许新建或编辑的项目 · {rights.projects?.length||0}</summary>
-          <div className="pickList">
-            {data.projects.map(p=><label className="pinLine" key={p.id}>
-              <input type="checkbox" checked={!!rights.projects?.includes(p.id)}
-                onChange={e=>change({projects:e.target.checked?[...(rights.projects||[]),p.id]:rights.projects?.filter(id=>id!==p.id)})}/>
-              <span className="clip">{p.name}</span>
-            </label>)}
-          </div>
-          <small>选择项目不会公开其中的其他会话。</small>
-          {data.canEditProjects&&<label className="pinLine">
-            <input type="checkbox" checked={!!rights.edit} onChange={e=>change({edit:e.target.checked})}/>允许在所选项目中按轮编辑
-          </label>}
-        </details>}
-      </>}
+      <small>
+        {device.relay
+          ? '手机可查看所选会话的问答，附件原件保留在电脑。'
+          : '所选会话将同步最新一轮问答。允许审批时还会显示请求内容。'}
+      </small>
+      {device.relay && (
+        <>
+          <label className="pinLine">
+            <input
+              type="checkbox"
+              checked={!!rights.start}
+              onChange={(e) => change({ start: e.target.checked })}
+            />
+            新建会话
+          </label>
+          <label className="pinLine">
+            <input
+              type="checkbox"
+              checked={!!rights.models}
+              onChange={(e) => change({ models: e.target.checked })}
+            />
+            切换模型与推理等级
+          </label>
+          <label className="pinLine">
+            <input
+              type="checkbox"
+              checked={!!rights.diff}
+              onChange={(e) => change({ diff: e.target.checked })}
+            />
+            查看所选会话和项目的代码变更
+          </label>
+          {data.projects.some((p) => !p.retired) && (
+            <details className="phoneProjects">
+              <summary>授权项目 · {rights.projects?.length || 0}</summary>
+              <div className="pickList">
+                {data.projects
+                  .filter((p) => !p.retired)
+                  .map((p) => (
+                    <label className="pinLine" key={p.id}>
+                      <input
+                        type="checkbox"
+                        checked={!!rights.projects?.includes(p.id)}
+                        onChange={(e) =>
+                          change({
+                            projects: e.target.checked
+                              ? [...(rights.projects || []), p.id]
+                              : rights.projects?.filter((id) => id !== p.id),
+                          })
+                        }
+                      />
+                      <span className="clip">{p.name}</span>
+                    </label>
+                  ))}
+              </div>
+              <small>选择项目不会公开其中的其他会话。</small>
+              {data.canEditProjects && (
+                <label className="pinLine">
+                  <input
+                    type="checkbox"
+                    checked={!!rights.edit}
+                    onChange={(e) => change({ edit: e.target.checked })}
+                  />
+                  允许在所选项目中按轮编辑
+                </label>
+              )}
+              <label className="pinLine">
+                <input
+                  type="checkbox"
+                  checked={!!rights.files}
+                  onChange={(e) =>
+                    change({ files: e.target.checked, upload: e.target.checked && rights.upload })
+                  }
+                />
+                浏览和下载项目文件
+              </label>
+              {data.canEditProjects && (
+                <label className="pinLine">
+                  <input
+                    type="checkbox"
+                    checked={!!rights.upload}
+                    disabled={!rights.files}
+                    onChange={(e) => change({ upload: e.target.checked })}
+                  />
+                  上传新文件（不覆盖）
+                </label>
+              )}
+              {data.canEditProjects && data.canUsePowerShell && (
+                <>
+                  <label className="pinLine">
+                    <input
+                      type="checkbox"
+                      checked={!!rights.terminal}
+                      onChange={(e) => change({ terminal: e.target.checked })}
+                    />
+                    操作远程终端
+                  </label>
+                  <small className={rights.terminal ? 'bad' : ''}>
+                    终端以这台电脑的当前用户权限运行，命令可以访问项目外的文件。
+                  </small>
+                </>
+              )}
+            </details>
+          )}
+        </>
+      )}
       {(Object.keys(toggles) as Array<keyof typeof toggles>).map((k) => (
         <label key={k} className="pinLine">
           <input type="checkbox" checked={!!rights[k]} onChange={(e) => change({ [k]: e.target.checked })} />
@@ -72,7 +159,27 @@ export function Rights({ device, data, save }: { device: Device; data: Snapshot;
         </label>
       ))}
       <div className="inline">
-        <button onClick={() => change({ ids: [], projects: [], start: false, edit: false, reply: false, stop: false, answer: false, approve: false })}>清空选择</button>
+        <button
+          onClick={() =>
+            change({
+              ids: [],
+              projects: [],
+              start: false,
+              edit: false,
+              models: false,
+              diff: false,
+              files: false,
+              upload: false,
+              terminal: false,
+              reply: false,
+              stop: false,
+              answer: false,
+              approve: false,
+            })
+          }
+        >
+          清空选择
+        </button>
         <button
           className="outline"
           onClick={async () => {
@@ -80,7 +187,7 @@ export function Rights({ device, data, save }: { device: Device; data: Snapshot;
               await save('remote-rights', {
                 id: device.id,
                 ...rights,
-                projects: rights.projects?.filter(id=>data.projects.some(p=>p.id===id)),
+                projects: rights.projects?.filter((id) => data.projects.some((p) => p.id === id && !p.retired)),
                 ids: rights.ids.filter((id) => tasks.some((t) => t.id === id)),
               })
               notice('已保存')

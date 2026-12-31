@@ -58,6 +58,11 @@ export interface RemoteRights {
   projects?: string[]
   edit?: boolean
   answer?: boolean
+  diff?: boolean
+  files?: boolean
+  upload?: boolean
+  terminal?: boolean
+  models?: boolean
   ids: string[]
   reply: boolean
   approve: boolean

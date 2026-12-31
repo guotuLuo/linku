@@ -158,6 +158,33 @@ final class Store: ObservableObject {
         }
     }
 
+    // Project requests share the live device/epoch but do not replace the current
+    // thread or interrupt the overview poll. Never replay a write on timeout.
+    func remote(_ action: Request) async throws -> Response {
+        try Task.checkCancellation()
+        guard active, online, let device, let epoch else { throw LinkError("请先连接电脑") }
+        var request = action
+        request.epoch = epoch
+        request.time = now + offset
+        do {
+            let reply = try await Transport.call(request, using: device)
+            guard active, device.id == self.device?.id, self.epoch == epoch, epoch == reply.epoch else {
+                throw LinkError("连接已更新，请重新打开")
+            }
+            return reply
+        } catch {
+            if Task.isCancelled || device.id != self.device?.id { throw CancellationError() }
+            let status = (error as? LinkError)?.status ?? 0
+            if status == 401 { failed(error, mutation: false) }
+            if status == 403 || status == 409 { refresh() }
+            let write = action.op == .upload || (action.op == .terminal && action.action != "read")
+            if write && (status == 0 || status >= 500) {
+                throw LinkError("操作结果未确认，请检查电脑上的状态后再决定是否重试。")
+            }
+            throw error
+        }
+    }
+
     func loadEarlier() async {
         guard canAct, let id = selected, let device,
               let first = older.first ?? page?.turns.first else { return }

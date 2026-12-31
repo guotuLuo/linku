@@ -27,8 +27,9 @@ async function setup(t, run = async () => '手机测试完成', extra = {}) {
   const dir = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'linku-mobile-')))
   const project = path.join(dir, '移动端项目')
   fs.mkdirSync(project)
+  const store = path.join(dir, 'workspace')
   const opt = {
-    dir,
+    dir: store,
     vault,
     environment: {},
     installed: { Codex: true, DSH: true, OpenCode: true },
@@ -89,7 +90,8 @@ async function setup(t, run = async () => '手机测试完成', extra = {}) {
     return { id, key, code, call, send, packet, pair, sync }
   }
   return {
-    dir,
+    dir: store,
+    project,
     own,
     configure,
     origin,
@@ -328,4 +330,256 @@ test('native links enforce desktop security policy and cancellation invalidates 
   const noVault = await setup(t, undefined, { vault: undefined })
   assert.equal((await noVault.own('state')).phone, undefined)
   await assert.rejects(noVault.own('phone-invite', { name: 'iPhone' }), /403/)
+})
+
+const allTools = { files: true, upload: true, terminal: true, models: true, diff: true }
+async function toolbox(t, run, extra) {
+  const ctx = await setup(t, run, extra)
+  await ctx.configure()
+  const phone = await ctx.invite()
+  await phone.pair()
+  const { id: projectId } = await ctx.own('add-project')
+  const grant = (rights = {}) =>
+    ctx.own('remote-rights', { id: phone.id, ids: [], projects: [projectId], ...rights })
+  const call = (op, params = {}) => phone.call({ op, projectId, ...params })
+  return { ...ctx, phone, projectId, grant, call }
+}
+
+test('phone grants are opt-in, scoped by project, and cannot override the desktop policy', async (t) => {
+  const base = await setup(t)
+  const file = path.join(base.project, 'policy.json')
+  fs.writeFileSync(file, JSON.stringify({ writes: false, terminal: false }))
+  const { call, grant, phone } = await toolbox(t, undefined, { environment: { BULLBEAR_POLICY_FILE: file } })
+  await grant({ start: true })
+  for (const op of ['terminal', 'folder', 'preview', 'download', 'upload', 'diff', 'models']) {
+    assert.equal((await call(op, { engine: 'Codex', scope: 'project' })).status, 403, op)
+  }
+  await grant({ ...allTools, edit: true })
+  const view = await phone.sync()
+  assert.equal(view.rights.terminal, false)
+  assert.equal(view.rights.upload, false)
+  assert.equal(view.rights.edit, false)
+  assert.equal((await call('terminal', { action: 'read' })).status, 403)
+  assert.equal((await call('upload', { path: 'a.txt' })).status, 403)
+  assert.equal((await call('folder', { projectId: 'not-shared' })).status, 403)
+  assert.equal((await call('folder')).folder.entries.length, 0)
+})
+
+test('phone transfer checks descendants, versions, exact chunk order, revocation and exclusive creation', async (t) => {
+  const { grant, call, project, dir, interrupt, phone } = await toolbox(t)
+  fs.mkdirSync(path.join(project, '文档'))
+  const file = path.join(project, '文档', '说明.md')
+  fs.writeFileSync(file, '内容😀\npassword=omitted\n')
+  fs.writeFileSync(path.join(project, 'credentials.json'), 'private')
+  fs.writeFileSync(path.join(project, '.env'), 'private')
+  fs.writeFileSync(path.join(project, 'code.pem'), 'private')
+  fs.symlinkSync(dir, path.join(project, 'external'), process.platform === 'win32' ? 'junction' : 'dir')
+  fs.linkSync(path.join(project, 'credentials.json'), path.join(project, 'hardlink'))
+  await grant({ files: true })
+  const root = (await call('folder')).folder
+  assert.deepEqual(
+    root.entries.map((f) => f.name),
+    ['文档', 'hardlink']
+  )
+  for (const name of [
+    'external/workspace.json',
+    'hardlink',
+    '../workspace/workspace.json',
+    'C:/abs',
+    'a\\b',
+    '/a',
+    'credentials.json',
+    '.env',
+    'code.pem',
+    'a:stream',
+    '..',
+    'NUL.txt',
+  ]) {
+    assert.equal((await call('preview', { path: name })).status, 403, name)
+  }
+  const preview = (await call('preview', { path: '文档/说明.md' })).file
+  assert.equal(preview.text, '内容😀\npassword=***\n')
+  const source = Buffer.alloc(511137, 224)
+  source[0] = 0
+  const upload = { path: '文档/手机📱.bin', transfer: randomUUID(), total: source.length }
+  const send = (offset = 0, extra = {}) =>
+    call('upload', {
+      ...upload,
+      offset,
+      data: source.subarray(offset, offset + 36 * 1024).toString('base64url'),
+      ...extra,
+    })
+  const dest = path.join(project, upload.path)
+  assert.equal((await send()).status, 403)
+  await grant({ files: true, upload: true })
+  assert.equal((await send(0, { total: 8388609 })).status, 422)
+  assert.equal((await send(0, { data: '&' })).status, 422)
+  const first = await send()
+  assert.equal(first.offset, 36 * 1024)
+  assert.equal(fs.existsSync(dest), false)
+  assert.equal((await send(first.offset + 1)).status, 409)
+  await grant({ files: true })
+  await grant({ files: true, upload: true })
+  assert.equal((await send(first.offset)).status, 409)
+  await send()
+  await interrupt()
+  await phone.sync()
+  assert.equal((await send(first.offset)).status, 409)
+  for (let i = 0; i < source.length; i += 36 * 1024)
+    assert.equal((await send(i)).offset, Math.min(i + 36 * 1024, source.length))
+  assert.deepEqual(fs.readFileSync(dest), source)
+  assert.equal((await send()).status, 409)
+  assert.equal(
+    (await call('upload', { path: '空.txt', total: 0, offset: 0, data: '', transfer: randomUUID() })).offset,
+    0
+  )
+  const binary = (await call('preview', { path: upload.path })).file
+  assert.equal(binary.text, undefined)
+  const download = (offset) => call('download', { path: upload.path, revision: binary.revision, offset })
+  const a = await download(0),
+    b = await download(a.offset)
+  assert.equal(b.offset, source.length)
+  assert.deepEqual(Buffer.concat([a, b].map((r) => Buffer.from(r.file.data, 'base64url'))), source)
+  fs.appendFileSync(dest, '!')
+  assert.equal((await download(0)).status, 409)
+  assert.ok(!fs.readFileSync(path.join(dir, 'audit.jsonl'), 'utf8').includes('说明.md'))
+})
+
+test('phone diff distinguishes a prior turn, whole session and explicitly authorized repository', async (t) => {
+  const { execFileSync } = require('node:child_process')
+  let index = 0
+  const { project, own, projectId, grant, phone, call } = await toolbox(
+    t,
+    async (_, engine, prompt, signal, options) => {
+      fs.writeFileSync(path.join(options.project.dir, 'main.txt'), 'v' + ++index + '\n')
+      return 'done'
+    }
+  )
+  const git = (...args) => execFileSync('git', args, { cwd: project, windowsHide: true, stdio: 'pipe' })
+  git('init', '-q')
+  fs.writeFileSync(path.join(project, 'main.txt'), 'v0\n')
+  git('add', 'main.txt')
+  git('-c', 'user.name=test', '-c', 'user.email=test@localhost', 'commit', '-qm', 'fixture')
+  const ask = (id) =>
+    own('private', { id, engine: 'Codex', projectId, confirmWrite: projectId, question: 'edit', write: true })
+  const { id } = await ask()
+  await grant({ diff: true, projects: [], ids: [id] })
+  const ready = () =>
+    until(async () => {
+      const v = await phone.sync(id)
+      return v.records[0].status === 'done' && v
+    })
+  const at = (await ready()).records[0].at
+  await ask(id)
+  const view = await ready()
+  assert.equal(view.thread.turns[0].changes, 1)
+  assert.equal(view.records[0].projectId, undefined)
+  const snapshot = await phone.call({ op: 'diff', scope: 'turn', id, at })
+  assert.ok(snapshot.diff.files[0].lines.includes('+v1'))
+  assert.equal(snapshot.diff.files[0].parts, undefined)
+  const aggregate = await phone.call({ op: 'diff', scope: 'session', id })
+  assert.ok(aggregate.diff.files[0].lines.includes('-v0'))
+  assert.ok(aggregate.diff.files[0].lines.includes('+v2'))
+  assert.equal((await call('diff', { scope: 'project' })).status, 403)
+  await grant({ diff: true })
+  assert.equal((await phone.call({ op: 'diff', scope: 'turn', id, at })).status, 403)
+  fs.writeFileSync(path.join(project, '.env'), 'SECRET')
+  fs.writeFileSync(path.join(project, 'secret.json'), 'SECRET')
+  const workspace = await call('diff', { scope: 'project' })
+  assert.deepEqual(
+    workspace.diff.files.map((f) => f.name),
+    ['main.txt']
+  )
+  assert.ok(!JSON.stringify(workspace).includes('SECRET'))
+  assert.equal((await call('folder')).status, 403)
+})
+
+test('mobile shells keep state per device and are dropped on disconnect, exit and rights changes', async (t) => {
+  const { own, grant, call, projectId, invite, phone, interrupt } = await toolbox(t)
+  const shell = (action, command, revision) =>
+    call('terminal', { action, command, revision }).then((r) => r.terminal)
+  const windows = process.platform === 'win32'
+  await grant({ terminal: true })
+  assert.equal((await shell('read')).running, false)
+  await shell('send', windows ? "$linkuExample = '中文'" : "linkuExample='中文'")
+  await shell('send', windows ? "Write-Output ($linkuExample + '456')" : 'echo "${linkuExample}456"')
+  const text = await until(async () => {
+    const out = await shell('read')
+    return out?.text?.includes('中文456') && out
+  }, 12000)
+  assert.equal(text.running, true)
+  assert.equal((await shell('read', undefined, text.revision)).text, undefined)
+  const other = await invite()
+  await other.pair()
+  await own('remote-rights', { id: other.id, ids: [], terminal: true, projects: [projectId] })
+  assert.equal((await other.call({ op: 'terminal', action: 'read', projectId })).terminal.running, false)
+  await grant()
+  await grant({ terminal: true })
+  assert.equal((await shell('read')).running, false)
+  await shell('send', 'echo testing')
+  await interrupt()
+  await phone.sync()
+  assert.equal((await shell('read')).running, false)
+  await shell('send', 'exit')
+  await until(async () => !(await shell('read')).running, 10000)
+  assert.equal((await shell('send', 'echo restarted')).running, true)
+  assert.equal((await shell('stop')).running, false)
+  assert.equal((await shell('read')).text, '')
+})
+
+test('model selector validates the advertised catalog, keeps account binding and separates fast mode from effort', async (t) => {
+  const sent = []
+  const makeCatalog = () => ({
+    list: async () =>
+      ['default', 'extra'].map((id) => ({
+        id,
+        label: 'profile ' + id,
+        home: 'hiddenPath',
+        base: 'one',
+        plan: 'personalPlan',
+        models: [
+          { id: 'one', efforts: ['low', 'high'], fast: true },
+          { id: 'two', efforts: ['medium'] },
+        ],
+      })),
+    select: async (name, id = 'default', model = '', serviceTier) => ({ id, model, label: name, serviceTier }),
+  })
+  const { call, phone, grant } = await toolbox(
+    t,
+    async (_, engine, prompt, signal, options) => {
+      sent.push(options)
+      return 'done'
+    },
+    { makeCatalog }
+  )
+  await grant({ start: true, models: true, reply: true })
+  const catalog = (await call('models', { engine: 'Codex' })).models
+  assert.ok(!JSON.stringify(catalog).match(/hiddenPath|personalPlan/))
+  const key = (label, model) =>
+    catalog.options.find((o) => o.label === 'profile ' + label && o.model === model).key
+  const choice = key('extra', 'one')
+  const send = { question: 'test', engine: 'Codex', choice, effort: 'high', serviceTier: 'priority' }
+  assert.equal((await call('send', { ...send, choice: 'unlisted' })).status, 409)
+  assert.equal((await call('send', { ...send, effort: 'max' })).status, 422)
+  assert.equal((await call('send', { ...send, choice: key('extra', 'two'), effort: 'medium' })).status, 422)
+  const dsh = (await call('models', { engine: 'DSH' })).models
+  assert.equal(dsh.options[0].efforts, undefined)
+  assert.equal((await call('send', { ...send, engine: 'DSH', choice: dsh.options[0].key })).status, 422)
+  const { id } = await call('send', send)
+  const at = (await phone.sync(id)).records[0].at
+  assert.equal(sent.length, 1)
+  assert.equal(sent[0].config.id, 'extra')
+  assert.equal(sent[0].config.serviceTier, 'priority')
+  assert.equal(sent[0].effort, 'high')
+  const next = (await phone.call({ op: 'models', id, at })).models
+  assert.equal(next.current, choice)
+  assert.equal(next.options.length, 3)
+  const reply = { op: 'send', id, at, question: 'try another', choice: key('default', 'one') }
+  assert.equal((await phone.call(reply)).status, 409)
+  assert.equal((await phone.call({ ...reply, choice: key('extra', 'two'), effort: 'medium' })).id, id)
+  assert.equal(sent[1].config.model, 'two')
+  assert.equal(sent[1].config.serviceTier, undefined)
+  await grant({ ids: [id], reply: true })
+  assert.equal((await phone.call({ ...reply, at: (await phone.sync(id)).records[0].at })).status, 403)
+  assert.equal(sent.length, 2)
 })

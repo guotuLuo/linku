@@ -43,7 +43,68 @@ struct Bridge {
         let initial = try await lookup { $0.rights.start == true }
         precondition(initial.records.isEmpty)
         precondition(initial.projects.count == 1)
+        let project = initial.projects[0].id
+        var models = Request(.models)
+        models.engine = "Codex"
+        models.projectId = project
+        let catalog = try await execute(models).models
+        guard let pro = catalog?.options.first(where: { $0.model == "codex-pro" }),
+              pro.fast == true, pro.efforts?.contains("high") == true else { throw LinkError("Missing model") }
+        var folder = Request(.folder)
+        folder.projectId = project
+        let files = try await execute(folder).folder
+        precondition(files?.entries.contains { $0.name == "app.ts" } == true)
+        let bytes = Data(repeating: 42, count: 49157)
+        let transfer = UUID().uuidString.lowercased()
+        for offset in stride(from: 0, to: bytes.count, by: 36864) {
+            let end = min(bytes.count, offset + 36864)
+            var upload = Request(.upload)
+            upload.projectId = project
+            upload.path = "iPhone.bin"
+            upload.transfer = transfer
+            upload.offset = offset
+            upload.total = bytes.count
+            upload.data = bytes.subdata(in: offset..<end).base64URL
+            let result = try await execute(upload)
+            precondition(result.offset == end)
+        }
+        var preview = Request(.preview)
+        preview.projectId = project
+        preview.path = "iPhone.bin"
+        let file = try await execute(preview).file
+        var download = Request(.download)
+        download.projectId = project
+        download.path = preview.path
+        download.offset = 0
+        download.revision = file?.revision
+        let block = try await execute(download).file
+        precondition(block?.data == bytes.base64URL)
+
+        var shell = Request(.terminal)
+        shell.projectId = project
+        shell.action = "send"
+        shell.command = "printf 'linku-%s' 'ok'"
+        _ = try await execute(shell)
+        var received = false
+        for _ in 0..<20 {
+            var read = Request(.terminal)
+            read.projectId = project
+            read.action = "read"
+            if try await execute(read).terminal?.text?.contains("linku-ok") == true {
+                received = true
+                break
+            }
+            try await Task.sleep(for: .milliseconds(150))
+        }
+        precondition(received)
+        var close = Request(.terminal)
+        close.projectId = project
+        close.action = "stop"
+        _ = try await execute(close)
         var create = Request(.send)
+        create.choice = pro.key
+        create.effort = "high"
+        create.serviceTier = "priority"
         create.engine = "Codex"
         create.question = "iPhone 集成测试 🧪"
         create.projectId = initial.projects[0].id
@@ -61,6 +122,10 @@ struct Bridge {
         answer.answers = ["继续"]
         _ = try await execute(answer)
         let ready = try await lookup(id) { $0.thread?.turns.last?.a == "已选 继续" }
+        var patch = Request(.diff, session: ready.records.first)
+        patch.scope = "turn"
+        let diff = try await execute(patch).diff
+        precondition(diff?.files.first?.lines.contains("+export const mode = 'ready'") == true)
         var followup = Request(.send, session: ready.records.first)
         followup.question = "第二轮只读"
         _ = try await execute(followup)
@@ -72,6 +137,6 @@ struct Bridge {
             _ = try await execute(Request(.sync))
             throw LinkError("Revocation did not take effect")
         } catch let e as LinkError where e.status == 401 {}
-        print("Swift / Node cross-platform pairing, project, approve, answer, stop and revoke passed")
+        print("Swift / Node cross-platform pairing, diff, model, file transfer, shell, approve, answer, stop and revoke passed")
     }
 }

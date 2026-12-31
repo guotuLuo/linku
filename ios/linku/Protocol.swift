@@ -6,10 +6,12 @@ import CryptoKit
 struct Access: Decodable {
     let reply, approve, stop: Bool
     let start, edit, answer: Bool?
+    let diff, files, upload, terminal, models: Bool?
 }
 
 struct Project: Decodable, Identifiable {
     let id, name: String
+    let git: Bool?
 }
 
 struct Approval: Decodable, Identifiable {
@@ -38,7 +40,7 @@ struct Session: Decodable, Identifiable, Hashable {
     struct Tool: Decodable { let label, status: String }
 
     let id, title, engine, status: String
-    let project, model, phase, needs: String?
+    let project, projectId, model, phase, needs: String?
     let at: Int64
     let queue, changes: Int?
     let tools: [Tool]?
@@ -74,6 +76,7 @@ struct Message: Decodable, Identifiable {
     let at: Int64
     let q, a, status: String
     let truncated: Bool?
+    let changes: Int?
     var id: Int64 { at }
 }
 
@@ -96,6 +99,7 @@ struct Overview: Decodable {
 struct Request: Encodable {
     enum Operation: String, Encodable {
         case pair, sync, send, decide, answer, stop, logout
+        case models, diff, folder, preview, download, upload, terminal
     }
     let request = UUID().uuidString.lowercased()
     let op: Operation
@@ -106,6 +110,9 @@ struct Request: Encodable {
     var question, engine, projectId, requestId: String?
     var edit, allow: Bool?
     var answers: [String]?
+    var choice, effort, serviceTier, scope: String?
+    var path, transfer, data, action, command: String?
+    var offset, total: Int?
 
     init(_ operation: Operation, session: Session? = nil) {
         op = operation
@@ -114,12 +121,67 @@ struct Request: Encodable {
     }
 }
 
+struct ModelMenu: Decodable {
+    struct Option: Decodable, Identifiable {
+        let key, label, model: String
+        let base, inherited, tier: String?
+        let efforts: [String]?
+        let fast: Bool?
+        var id: String { key }
+        var name: String { model.isEmpty ? (base.flatMap { $0.isEmpty ? nil : $0 } ?? "跟随配置") : model }
+    }
+    let current, effort, serviceTier: String?
+    let options: [Option]
+}
+
+struct Patch: Decodable {
+    struct File: Decodable, Identifiable {
+        let name, state: String
+        let lines: [String]
+        let note: String?
+        let plus, minus: Int
+        var id: String { name }
+    }
+    let branch: String
+    let files: [File]
+    let partial: Bool?
+}
+
+struct Folder: Decodable {
+    struct Entry: Decodable, Identifiable {
+        let name: String
+        let folder: Bool
+        var id: String { name }
+    }
+    let entries: [Entry]
+    let truncated: Bool
+}
+
+struct ProjectFile: Decodable {
+    let size: Int
+    let revision: String
+    let text, data: String?
+    let truncated: Bool?
+}
+
+struct ShellOutput: Decodable {
+    let running: Bool
+    let text: String?
+    let revision: String
+}
+
 struct Response: Decodable {
     let request, epoch: String
     let time: Int64
     let id, error: String?
     let status: Int?
     let view: Overview?
+    let models: ModelMenu?
+    let diff: Patch?
+    let folder: Folder?
+    let file: ProjectFile?
+    let offset: Int?
+    let terminal: ShellOutput?
 }
 
 struct LinkError: LocalizedError {

@@ -1,7 +1,17 @@
 // The HTTPS relay sees a random routing ID and an opaque AES-GCM box.
 // Base64url without padding. Combined representation is nonce || ciphertext || tag,
 // compatible with CryptoKit AES.GCM.SealedBox(combined:).
-import type { Activity, Engine, InputRequest, PlanStep, RemoteRights, Turn } from './contracts'
+import type {
+  Activity,
+  ChangeSet,
+  Effort,
+  Engine,
+  InputRequest,
+  PlanStep,
+  RemoteRights,
+  ServiceTier,
+  Turn,
+} from './contracts'
 
 export interface PhoneStatus {
   origin: string
@@ -11,6 +21,7 @@ export interface PhoneRecord {
   id: string
   title: string
   project?: string
+  projectId?: string
   engine: Engine
   model?: string
   at: number
@@ -30,6 +41,7 @@ export interface PhoneTurn {
   q: string
   a: string
   status: Turn['status']
+  changes?: number
   truncated?: boolean
 }
 export interface PhoneView {
@@ -38,25 +50,73 @@ export interface PhoneView {
   expires: number
   rights: RemoteRights
   engines: Engine[]
-  projects: { id: string; name: string }[]
+  projects: { id: string; name: string; git?: boolean }[]
   records: PhoneRecord[]
   thread?: { id: string; turns: PhoneTurn[]; more: boolean }
 }
-export interface PhoneResponse {
+export interface PhoneModels {
+  options: {
+    key: string
+    label: string
+    model: string
+    base?: string
+    efforts?: Effort[]
+    fast?: boolean
+    inherited?: Effort
+    tier?: ServiceTier
+  }[]
+  current?: string
+  effort?: Effort
+  serviceTier?: ServiceTier
+}
+export interface PhoneResult {
+  view?: PhoneView
+  id?: string
+  models?: PhoneModels
+  diff?: ChangeSet
+  folder?: { entries: { name: string; folder: boolean }[]; truncated: boolean }
+  file?: { size: number; revision: string; text?: string; truncated?: boolean; data?: string }
+  offset?: number
+  terminal?: { running: boolean; text?: string; revision: string }
+}
+export interface PhoneResponse extends PhoneResult {
   request: string
   epoch: string
   time: number
   error?: string
   status?: number
-  view?: PhoneView
-  id?: string
 }
 export interface PhoneRequest {
   request: string
   epoch?: string
   time?: number
   revision?: string
-  op: 'pair' | 'sync' | 'send' | 'decide' | 'answer' | 'stop' | 'logout'
+  op:
+    | 'pair'
+    | 'sync'
+    | 'send'
+    | 'decide'
+    | 'answer'
+    | 'stop'
+    | 'logout'
+    | 'models'
+    | 'diff'
+    | 'folder'
+    | 'preview'
+    | 'download'
+    | 'upload'
+    | 'terminal'
+  choice?: string
+  effort?: Effort
+  serviceTier?: ServiceTier
+  scope?: 'turn' | 'session' | 'project'
+  path?: string
+  offset?: number
+  total?: number
+  data?: string
+  transfer?: string
+  action?: 'send' | 'read' | 'stop'
+  command?: string
   key?: string
   id?: string
   at?: number

@@ -336,42 +336,75 @@ export async function finishTree(p: Project, parent: Project, remove: boolean) {
   })
   await git(cwd, ['worktree', 'remove', '--', tree])
 }
+// Windows PowerShell fixes the encoding of "-Command -" before it runs the
+// first statement. Read UTF-8 explicitly, one JSON line per submit, and execute
+// whole (possibly multiline) commands in the same persistent user scope.
+const interactiveShell = [
+  '[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)',
+  '$linkuReader = [IO.StreamReader]::new([Console]::OpenStandardInput(), [Text.Encoding]::UTF8)',
+  'while ($null -ne ($linkuLine = $linkuReader.ReadLine())) {',
+  '  try { . ([ScriptBlock]::Create((ConvertFrom-Json -InputObject $linkuLine).command)) | Out-Default }',
+  '  catch { Write-Error $_ }',
+  '}',
+].join('\n')
+
 export function terminals() {
-  const live = new Map<string, { proc: ChildProcessWithoutNullStreams; output: string }>()
+  const live = new Map<string, { proc: ChildProcessWithoutNullStreams; output: string; ended: boolean }>()
   const stop = (key: string) => {
     const term = live.get(key)
     live.delete(key)
-    if (term) {
-      term.proc.stdin.end()
-      term.proc.kill()
+    if (!term || term.ended) return
+    const { proc } = term
+    if (proc.pid && proc.exitCode === null && proc.signalCode === null) {
+      const finished = new Promise<void>((resolve) => {
+        const timer = setTimeout(resolve, 4000)
+        proc.once('exit', () => { clearTimeout(timer); resolve() })
+      })
+      // Terminate only the process tree created by this terminal, including any
+      // command still occupying it when the device or project is disconnected.
+      if (process.platform === 'win32') {
+        const child = spawn(
+          path.join(process.env.SystemRoot || 'C:\\Windows', 'System32/taskkill.exe'),
+          ['/PID', String(proc.pid), '/T', '/F'],
+          { windowsHide: true, stdio: 'ignore' }
+        )
+        child.on('error', () => proc.kill())
+        child.on('exit', (code) => {
+          if (code && !term.ended) proc.kill()
+        })
+      } else {
+        try {
+          process.kill(-proc.pid, 'SIGTERM')
+        } catch {
+          proc.kill()
+        }
+      }
+      return finished
     }
   }
   return {
+    stop,
     active(key: string) {
-      return live.has(key)
+      return live.get(key)?.ended === false
     },
     close() {
       for (const key of live.keys()) stop(key)
     },
     run(p: Project, command: string, action: unknown) {
       const cwd = checkedFolder(p.dir)
-      if (action === 'stop') {
-        stop(p.id)
-        return { text: '' }
-      }
       let term = live.get(p.id)
-      if (!term && action === 'send') {
+      if ((!term || term.ended) && action === 'send') {
         const env = { ...process.env }
-        for (const k of Object.keys(env)) if (k.startsWith('BULLBEAR_')) delete env[k]
+        for (const k of Object.keys(env)) if (/^(?:BULLBEAR|LINKU)_/i.test(k)) delete env[k]
         const proc =
           process.platform === 'win32'
-            ? spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', '-'], {
+            ? spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', interactiveShell], {
                 cwd,
                 env,
                 windowsHide: true,
               })
-            : spawn('/bin/sh', ['-s'], { cwd, env })
-        const entry = { proc, output: '' }
+            : spawn('/bin/sh', ['-s'], { cwd, env, detached: true })
+        const entry = { proc, output: '', ended: false }
         live.set(p.id, entry)
         term = entry
         const append = (str: string) => {
@@ -380,15 +413,14 @@ export function terminals() {
         for (const stream of [proc.stdout, proc.stderr]) stream.setEncoding('utf8').on('data', append)
         proc.on('error', () => append('终端启动失败'))
         proc.stdin.on('error', () => append('终端已结束'))
-        proc.on('close', () => append('\n终端已结束\n'))
-        if (process.platform === 'win32')
-          proc.stdin.write(
-            '[Console]::InputEncoding=[Console]::OutputEncoding=[Text.UTF8Encoding]::new($false)\n'
-          )
+        proc.on('close', () => {
+          entry.ended = true
+          append('\n终端已结束\n')
+        })
       }
       if (term && action === 'send' && command.trim()) {
         term.output += '\n› ' + command + '\n'
-        term.proc.stdin.write(command + '\n\n')
+        term.proc.stdin.write(process.platform === 'win32' ? JSON.stringify({ command }) + '\n' : command + '\n\n')
       }
       return { text: redact(term?.output || '') }
     },

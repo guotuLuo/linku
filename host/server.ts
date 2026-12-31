@@ -1,4 +1,6 @@
 import { phoneLink, type Vault } from './phone'
+import { phoneWorkspace, phoneDiff } from './phone-workspace'
+import { phoneModels } from './phone-models'
 import { phoneView } from './phone-view'
 import type { PhoneRequest } from '../shared/phone'
 import { enterprise } from './enterprise'
@@ -276,6 +278,7 @@ async function start({
         kind
       )
   }
+  const mobileProjects = phoneWorkspace(dir)
   const terminal = terminals(),
     writers = new Set<string>()
   // Only the live host holds grants. A restored, imported or forked thread is a different object.
@@ -340,6 +343,7 @@ async function start({
     for (const d of state.devices) if (d.rights) d.rights.ids = d.rights.ids.filter((key) => key !== id)
   }
   function removeDevices(devices: StoredDevice[]) {
+    for (const device of devices) if (device.relay) mobileProjects.drop(device.id)
     const members = new Set(devices.filter((d) => d.role === 'member' && !d.realm).map((d) => d.user))
     state.devices = state.devices.filter((d) => !devices.includes(d))
     for (const a of state.agents)
@@ -360,88 +364,250 @@ async function start({
   }
   // The public relay has no dispatch path to desktop HTTP endpoints. Bind a
   // small, explicit set of operations to one live, paired device.
-  const phones = vault && mobileEnabled ? phoneLink({
-    dir,vault,changed:()=>{ structural=++state.seq },
-    device:key=>state.devices.find(d=>d.relay&&d.role==='mobile'&&d.id===key&&d.expires>Date.now()),
-    accept(dev){
-      expireDevices()
-      requireThat(!state.devices.some(d=>d.id===dev.id) && state.devices.filter(d=>d.relay).length<12)
-      state.devices.push(dev)
-      commit()
-      try {org.audit('phone-pair',undefined,200,dev.id)}catch{console.error('手机配对审计写入失败')}
-    },
-    handle:phoneOperation
-  }):undefined
-  async function phoneOperation(dev:StoredDevice,req:PhoneRequest,check:()=>void) {
-    const user:User={id:dev.user,name:dev.name,role:'mobile',device:dev.id}
-    if(!dev.seen||Date.now()-dev.seen>60_000){dev.seen=Date.now();structural=++state.seq}
-    requireThat(req.id===undefined||(typeof req.id==='string'&&req.id.length>0&&req.id.length<128))
-    if(req.op==='sync'){
-      requireThat(req.before===undefined||Number.isSafeInteger(req.before))
-      const revision=epoch+'-'+state.seq+'-'+(req.id||'')
-      if(req.before===undefined && req.revision===revision)return {}
-      return {view:phoneView(state,dev,jobs,revision,engines.filter(e=>enabled(e)&&!!installed[e]),
-        policy.remoteApprovals!==false,policy.writes!==false,req.id,req.before)}
+  const phones =
+    vault && mobileEnabled
+      ? phoneLink({
+          dir,
+          vault,
+          changed: () => {
+            structural = ++state.seq
+          },
+          device: (key) =>
+            state.devices.find((d) => d.relay && d.role === 'mobile' && d.id === key && d.expires > Date.now()),
+          accept(dev) {
+            expireDevices()
+            requireThat(
+              !state.devices.some((d) => d.id === dev.id) && state.devices.filter((d) => d.relay).length < 12
+            )
+            state.devices.push(dev)
+            commit()
+            try {
+              org.audit('phone-pair', undefined, 200, dev.id)
+            } catch {
+              console.error('手机配对审计写入失败')
+            }
+          },
+          disconnected: mobileProjects.close,
+          handle: phoneOperation,
+        })
+      : undefined
+  async function phoneOperation(dev: StoredDevice, req: PhoneRequest, check: () => void) {
+    const user: User = { id: dev.user, name: dev.name, role: 'mobile', device: dev.id }
+    if (!dev.seen || Date.now() - dev.seen > 60_000) {
+      dev.seen = Date.now()
+      structural = ++state.seq
     }
-    requireThat(['send','stop','answer','decide','logout'].includes(req.op))
-    const event=req.op==='send'&&req.edit===true?'phone-edit':'phone-'+req.op
-    let code=200
-    try{
-      if(req.op==='logout'){
-        await route('logout',{},user)
+    requireThat(
+      req.id === undefined || (typeof req.id === 'string' && req.id.length > 0 && req.id.length < 128)
+    )
+    if (req.op === 'sync') {
+      requireThat(req.before === undefined || Number.isSafeInteger(req.before))
+      const revision = epoch + '-' + state.seq + '-' + (req.id || '')
+      if (req.before === undefined && req.revision === revision) return {}
+      return {
+        view: phoneView(
+          state,
+          dev,
+          jobs,
+          revision,
+          engines.filter((e) => enabled(e) && !!installed[e]),
+          policy.remoteApprovals !== false,
+          policy.writes !== false,
+          req.id,
+          req.before,
+          policy.terminal !== false
+        ),
+      }
+    }
+    requireThat(
+      [
+        'send',
+        'stop',
+        'answer',
+        'decide',
+        'logout',
+        'diff',
+        'models',
+        'folder',
+        'preview',
+        'download',
+        'upload',
+        'terminal',
+      ].includes(req.op)
+    )
+    const event = req.op === 'send' && req.edit === true ? 'phone-edit' : 'phone-' + req.op
+    let code = 200
+    try {
+      if (req.op === 'logout') {
+        await route('logout', {}, user)
         return {}
       }
-      const rights=dev.rights
+      const rights = dev.rights
       requireThat(rights)
-      const thread=state.threads.find(t=>t.id===req.id)
-      if(req.id!==undefined || req.op!=='send'){
-        requireThat(thread&&allowed(dev,thread))
-        requireThat(thread.pairs.length&&thread.pairs.at(-1)?.at===req.at,'会话已更新，请刷新',409)
-      }
-      if(req.op==='answer'){
-        await route('answer',{id:req.id,at:req.at,requestId:req.requestId,answers:req.answers},user)
-        return {}
-      }
-      if(req.op==='stop'||req.op==='decide'){
-        requireThat(req.op!=='decide'||typeof req.allow==='boolean')
-        await route('remote-action',{id:req.id,at:req.at,action:req.op,requestId:req.requestId,allow:req.allow},user)
-        return {}
-      }
-      const engine=thread?thread.engine:req.engine
-      const projectId=thread?thread.projectId:req.projectId
-      const last=thread?.pairs.at(-1)
-      const edit=req.edit===true
-      requireThat(isEngine(engine))
-      requireThat(!thread||!req.projectId||req.projectId===projectId)
-      requireThat(!projectId||typeof projectId==='string')
-      const recheck=()=>{
-        check()
-        requireThat(dev.rights===rights,'权限已变化，请刷新',409)
-        if(thread){
-          requireThat(rights.reply && allowed(dev,thread) && thread.projectId===projectId)
-          requireThat(thread.pairs.at(-1)===last && !thread.queue?.length,'会话或队列已更新',409)
-        }else{
-          requireThat(rights.start && (!projectId||rights.projects?.includes(projectId)))
-          requireThat(rights.ids.length<100,'请先在电脑上整理手机授权的会话',409)
+      const thread = state.threads.find((t) => t.id === req.id)
+      if (['diff', 'folder', 'preview', 'download', 'upload', 'terminal'].includes(req.op)) {
+        const snapshot = req.op === 'diff' && req.scope !== 'project'
+        if (snapshot) {
+          requireThat(thread && allowed(dev, thread) && rights.diff && thread.projectId)
+          requireThat(req.scope === 'turn' || req.scope === 'session')
+        } else {
+          requireThat(!req.id && req.projectId && rights.projects?.includes(req.projectId))
         }
-        if(edit)requireThat(rights.edit&&projectId&&rights.projects?.includes(projectId)&&policy.writes!==false)
+        const projectId = snapshot ? thread?.projectId : req.projectId
+        const project = state.projects.find((p) => p.id === projectId)
+        requireThat(project && !project.retired)
+        const verify = () => {
+          check()
+          requireThat(dev.rights === rights && state.projects.includes(project) && !project.retired)
+          if (snapshot)
+            requireThat(
+              thread &&
+                state.threads.includes(thread) &&
+                allowed(dev, thread) &&
+                thread.projectId === project.id
+            )
+          else requireThat(rights.projects?.includes(project.id))
+          requireThat(!reserved.has(project.id), '项目正在维护', 409)
+        }
+        verify()
+        if (req.op === 'diff') {
+          requireThat(rights.diff)
+          const turn = snapshot && req.scope === 'turn' ? thread?.pairs.find((p) => p.at === req.at) : undefined
+          const baseline = thread && jobs.get(thread.id)?.baseline
+          const live =
+            turn && turn === thread?.pairs.at(-1) && baseline && rights.projects?.includes(project.id)
+              ? baseline
+              : undefined
+          if (req.scope === 'turn') requireThat(turn && (turn.review || live), '此轮没有可用的变更快照', 404)
+          let diff
+          try {
+            diff =
+              req.scope === 'project'
+                ? await changes(project.dir)
+                : req.scope === 'session'
+                  ? sessionReview(dir, project, thread!.pairs)
+                  : live
+                    ? liveReview(project, live)
+                    : review(dir, project, turn!)
+          } catch {
+            invalid(
+              snapshot ? '快照不可用，请在电脑上确认' : '无法读取工作区变更，请确认项目是 Git 仓库根目录',
+              409
+            )
+          }
+          verify()
+          return { diff: phoneDiff(diff, project, dir) }
+        }
+        if (req.op === 'terminal') {
+          requireThat(rights.terminal && policy.terminal !== false && policy.writes !== false)
+          if (req.action === 'send') requireThat(!writers.has(project.id), '请等待项目编辑结束', 409)
+          return await mobileProjects.terminal(dev.id, project, req, dev.expires)
+        }
+        requireThat(rights.files)
+        if (req.op === 'upload') {
+          requireThat(rights.upload && policy.writes !== false)
+          requireThat(!writers.has(project.id), '请等待项目编辑结束', 409)
+        }
+        const payload = await mobileProjects.files(dev.id, project, req)
+        verify()
+        return payload
+      }
+      if (req.id !== undefined || (req.op !== 'send' && req.op !== 'models')) {
+        requireThat(thread && allowed(dev, thread))
+        requireThat(thread.pairs.length && thread.pairs.at(-1)?.at === req.at, '会话已更新，请刷新', 409)
+      }
+      if (req.op === 'answer') {
+        await route('answer', { id: req.id, at: req.at, requestId: req.requestId, answers: req.answers }, user)
+        return {}
+      }
+      if (req.op === 'stop' || req.op === 'decide') {
+        requireThat(req.op !== 'decide' || typeof req.allow === 'boolean')
+        await route(
+          'remote-action',
+          { id: req.id, at: req.at, action: req.op, requestId: req.requestId, allow: req.allow },
+          user
+        )
+        return {}
+      }
+      const engine = thread ? thread.engine : req.engine
+      const projectId = thread ? thread.projectId : req.projectId
+      const last = thread?.pairs.at(-1)
+      const edit = req.edit === true
+      requireThat(isEngine(engine))
+      requireThat(!thread || !req.projectId || req.projectId === projectId)
+      requireThat(!projectId || typeof projectId === 'string')
+      const recheck = () => {
+        check()
+        requireThat(dev.rights === rights, '权限已变化，请刷新', 409)
+        if (thread) {
+          requireThat(rights.reply && allowed(dev, thread) && thread.projectId === projectId)
+          requireThat(thread.pairs.at(-1) === last && !thread.queue?.length, '会话或队列已更新', 409)
+        } else {
+          requireThat(rights.start && (!projectId || rights.projects?.includes(projectId)))
+          requireThat(rights.ids.length < 100, '请先在电脑上整理手机授权的会话', 409)
+        }
+        if (edit)
+          requireThat(
+            rights.edit && projectId && rights.projects?.includes(projectId) && policy.writes !== false
+          )
       }
       recheck()
-      const preset=thread?undefined:state.presets?.find(p=>p.engine===engine&&p.projectId===projectId)
-      const result=await route('private',{
-        id:thread?.id,projectId,engine,question:clean(req.question,4000),write:edit,
-        confirmWrite:edit?projectId:undefined,
-        configId:thread?thread.configId:preset?.configId,model:thread?last?.model:preset?.model,
-        effort:thread?last?.effort:preset?.effort,serviceTier:thread?last?.serviceTier:preset?.serviceTier,
-        context:last?.context,
-      },{...hostUser,name:state.name},recheck,undefined,thread?undefined:dev)
-      requireThat('id' in result && typeof result.id==='string')
-      return {id:result.id}
-    }catch(error){
-      code=error instanceof Error&&'status' in error&&typeof error.status==='number'?error.status:500
+      const preset = thread
+        ? undefined
+        : state.presets?.find((p) => p.engine === engine && p.projectId === projectId)
+      let selection = {
+        configId: thread ? thread.configId : preset?.configId,
+        model: thread ? last?.model : preset?.model,
+        effort: thread ? last?.effort : preset?.effort,
+        serviceTier: thread ? last?.serviceTier : preset?.serviceTier,
+      }
+      if (
+        req.op === 'models' ||
+        req.choice !== undefined ||
+        req.effort !== undefined ||
+        req.serviceTier !== undefined
+      ) {
+        requireThat(rights.models && enabled(engine) && installed[engine])
+        requireThat(!projectId || state.projects.some((p) => p.id === projectId && !p.retired))
+        const list = await models.list(engine)
+        recheck()
+        const locked = projectId ? state.presets?.find((p) => p.projectId === projectId && p.locked) : undefined
+        const menu = phoneModels(engine, list, thread, locked || preset, org.permits)
+        if (req.op === 'models') return { models: menu.result }
+        selection = menu.select(req)
+      }
+      const result = await route(
+        'private',
+        {
+          id: thread?.id,
+          projectId,
+          engine,
+          question: clean(req.question, 4000),
+          write: edit,
+          confirmWrite: edit ? projectId : undefined,
+          ...selection,
+          context: last?.context,
+        },
+        { ...hostUser, name: state.name },
+        recheck,
+        undefined,
+        thread ? undefined : dev
+      )
+      requireThat('id' in result && typeof result.id === 'string')
+      return { id: result.id }
+    } catch (error) {
+      code =
+        error instanceof Error && 'status' in error && typeof error.status === 'number' ? error.status : 500
       throw error
-    }finally{
-      try {org.audit(event,user,code,req.id)}catch{console.error('手机操作审计写入失败')}
+    } finally {
+      const poll =
+        (req.op === 'terminal' && req.action === 'read') ||
+        ((req.op === 'upload' || req.op === 'download') && !!req.offset)
+      try {
+        if (!poll || code !== 200) org.audit(event, user, code, req.id || req.projectId)
+      } catch {
+        console.error('手机操作审计写入失败')
+      }
     }
   }
   function userFor(key: string): User {
@@ -1090,15 +1256,27 @@ async function start({
         422
       )
       const projects = b.projects ?? []
-      requireThat(Array.isArray(projects)&&projects.length<=100&&projects.every(k=>
-        state.projects.some(p=>p.id===k&&!p.retired)
-      ),'请选择可用项目',422)
+      requireThat(
+        Array.isArray(projects) &&
+          projects.length <= 100 &&
+          projects.every((k) => state.projects.some((p) => p.id === k && !p.retired)),
+        '请选择可用项目',
+        422
+      )
+      if (dev.relay) mobileProjects.drop(dev.id)
       dev.rights = {
-        ...(dev.relay ? {
-          start:b.start===true,
-          projects:[...new Set<string>(projects)],
-          edit:b.edit===true&&policy.writes!==false,
-        }:{}),
+        ...(dev.relay
+          ? {
+              diff: b.diff === true,
+              files: b.files === true,
+              upload: b.files === true && b.upload === true && policy.writes !== false,
+              terminal: b.terminal === true && policy.terminal !== false && policy.writes !== false,
+              models: b.models === true,
+              start: b.start === true,
+              projects: [...new Set<string>(projects)],
+              edit: b.edit === true && policy.writes !== false,
+            }
+          : {}),
         ids: [...new Set<string>(b.ids)],
         ...(b.answer === true && policy.remoteApprovals !== false ? { answer: true } : {}),
         reply: b.reply === true,
@@ -1998,7 +2176,7 @@ async function start({
           const remove = b.action === 'clean-tree',
             ids = [project.id, parent.id]
           if (
-            ids.some((k) => reserved.has(k) || writers.has(k) || terminal.active(k)) ||
+            ids.some((k) => reserved.has(k) || writers.has(k) || terminal.active(k) || mobileProjects.active(k)) ||
             state.threads.some(
               (t) => t.projectId && ids.includes(t.projectId) && (jobs.has(t.id) || !!t.queue?.length)
             )
@@ -2080,6 +2258,10 @@ async function start({
             (writers.has(project.id) && b.action !== 'stop' && b.action !== 'worktree'))
         )
           throw Error('请等待编辑结束并确认操作')
+        if (api === 'terminal' && b.action === 'stop') {
+          await terminal.stop(project.id)
+          return { text: '' }
+        }
         if (api === 'terminal')
           return terminal.run(project, b.action === 'send' ? clean(b.command, 6000) : '', b.action)
         const result = await gitAction(

@@ -23,6 +23,9 @@ struct TurnView: View {
                 Answer(text: message.a).equatable()
                 CopyText(value: message.a, showLabel: true)
             }
+            if (message.changes ?? 0) > 0 {
+                ToolLauncher(session: session, turn: message)
+            }
             if message.truncated == true {
                 Text("长消息已截断，请在电脑上查看全文。").font(.caption).foregroundStyle(.secondary)
             }
@@ -31,6 +34,7 @@ struct TurnView: View {
 }
 
 private struct Execution: View {
+    @EnvironmentObject private var store: Store
     let session: Session
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -56,7 +60,7 @@ private struct Execution: View {
                     }
                 }
             }
-            if let count = session.changes, count > 0 {
+            if let count = session.changes, count > 0 && store.overview?.rights.diff != true {
                 Label("本轮变更 · \(count)", systemImage: "doc.badge.gearshape")
             }
         }.font(.subheadline).foregroundStyle(.secondary)
@@ -67,7 +71,7 @@ private func copyText(_ value: String) {
     UIPasteboard.general.setItems([["public.utf8-plain-text": value]], options: [.localOnly: true])
 }
 
-private struct CopyText: View {
+struct CopyText: View {
     let value: String
     var showLabel = false
     @State private var copied = false

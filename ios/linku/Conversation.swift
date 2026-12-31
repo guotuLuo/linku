@@ -7,6 +7,7 @@ struct Conversation: View {
     @State private var project = ""
     @State private var text = ""
     @State private var edit = false
+    @State private var model: ModelSelection?
     @State private var confirmation: Request?
     @State private var stopping = false
     @State private var bottom = true
@@ -46,6 +47,10 @@ struct Conversation: View {
         }
         .safeAreaInset(edge: .bottom, spacing: 0) { controls }
         .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                if let current { ToolLauncher(session: current) }
+                else if !project.isEmpty { ToolLauncher(projectId: project) }
+            }
             ToolbarItem(placement: .principal) {
                 VStack(spacing: 2) {
                     Text(composing ? "新建会话" : current?.title ?? "会话")
@@ -58,8 +63,12 @@ struct Conversation: View {
         .navigationBarTitleDisplayMode(.inline)
         .onAppear { text = store.draft(screen) }
         .onChange(of: text) { _, value in store.remember(value, for: screen) }
+        .onChange(of: project) { _, _ in model = nil }
+        .onChange(of: chosenEngine) { _, _ in model = nil }
+        .onChange(of: current?.at) { _, _ in model = nil }
         .onChange(of: store.overview?.revision) { _, _ in
             if !writable { edit = false }
+            if store.overview?.rights.models != true { model = nil }
             if !project.isEmpty && store.overview?.projects.contains(where: { $0.id == project }) != true {
                 project = ""
                 edit = false
@@ -170,7 +179,10 @@ struct Conversation: View {
                     } else {
                         Label("只读", systemImage: "lock").foregroundStyle(.secondary)
                     }
-                    Spacer()
+                    Spacer(minLength: 4)
+                    if store.overview?.rights.models == true && !chosenEngine.isEmpty && text.utf16.count <= 3600 {
+                        ModelButton(selection: $model, engine: chosenEngine, session: current, project: project)
+                    }
                     if text.utf16.count > 3600 {
                         Text("\(text.utf16.count)/4000").foregroundStyle(text.utf16.count > 4000 ? Color.red : Color.secondary)
                     }
@@ -198,6 +210,7 @@ struct Conversation: View {
             request.engine = chosenEngine
             request.projectId = project.isEmpty ? nil : project
         }
+        if store.overview?.rights.models == true { model?.apply(to: &request) }
         request.edit = edit && writable
         if request.edit == true { confirmation = request }
         else { send(request) }
