@@ -50,7 +50,7 @@ struct Session: Decodable, Identifiable, Hashable {
     var date: Date { Date(timeIntervalSince1970: Double(at) / 1000) }
     var running: Bool { status == "busy" }
     var attention: Bool { needs != nil || status == "error" }
-    var subtitle: String { [project, engine, model].compactMap { $0 }.joined(separator: " · ") }
+    var subtitle: String { [project, engine, model].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ") }
     var progress: String {
         if needs == "approval" { return "待审批" }
         if needs == "input" { return "待回答" }

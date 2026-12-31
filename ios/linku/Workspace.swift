@@ -20,7 +20,10 @@ struct Workspace: View {
             .navigationBarTitleDisplayMode(.inline)
             .navigationTitle(store.tab.rawValue)
             .toolbar {
-                ToolbarItem(placement: .topBarLeading) { Wordmark() }
+                ToolbarItem(placement: .topBarLeading) {
+                    Image("Mark").resizable().frame(width: 28, height: 28)
+                        .clipShape(.rect(cornerRadius: 8)).accessibilityLabel("linku")
+                }
                 ToolbarItem(placement: .principal) { Color.clear.frame(width: 1, height: 1) }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button { store.refresh() } label: {

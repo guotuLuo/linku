@@ -24,6 +24,10 @@ async function verify() {
   fs.mkdirSync(project)
   let host, fixture
   const executions = []
+  let requestApproval
+  const ready = new Promise((resolve) => {
+    requestApproval = resolve
+  })
   try {
     host = await start({
       dir,
@@ -35,14 +39,20 @@ async function verify() {
         if (prompt.includes('隐藏的本机会话')) return 'hidden'
         if (simulator) {
           if (prompt.includes('检查发布前的变更') && options.write) {
+            // Avoid expiring the real approval deadline during Xcode startup.
+            await ready
+            if (signal.aborted) return 'stopped'
+            console.log('Requesting simulator approval')
             const ok = await options.approve({
               kind: 'command',
               detail: 'npm test',
               reason: '运行项目测试，确认本轮改动未影响现有功能。',
             })
+            console.log('Approval answered:', ok)
             return ok ? '审批已完成' : '已拒绝'
           }
           if (prompt.includes('Hello from iPhone')) {
+            console.log('Phone follow-up received')
             executions.push(options.write)
             return '收到手机的续聊'
           }
@@ -95,6 +105,11 @@ async function verify() {
           res.end(request.code)
           return
         }
+        if (req.url === '/approve' && delivered) {
+          requestApproval()
+          res.end('ok')
+          return
+        }
         const name = req.url.slice(1)
         if (req.method === 'GET' && captures.delete(name)) {
           execFileSync('xcrun', ['simctl', 'io', PHONE, 'screenshot', path.join(RUNNER_TEMP, name + '.png')])
@@ -117,6 +132,8 @@ async function verify() {
           'platform=iOS Simulator,id=' + PHONE,
           '-derivedDataPath',
           path.join(RUNNER_TEMP, 'ios'),
+          '-resultBundlePath',
+          path.join(RUNNER_TEMP, 'phone.xcresult'),
           '-parallel-testing-enabled',
           'NO',
           '-only-testing:linkuUITests',
@@ -149,7 +166,25 @@ async function verify() {
         }
         await sleep(150)
       }
-      assert.equal(await result, 0)
+      const exit = await result
+      if (exit !== 0) {
+        const output = execFileSync(
+          'xcrun',
+          [
+            'xcresulttool',
+            'get',
+            'test-results',
+            'summary',
+            '--path',
+            path.join(RUNNER_TEMP, 'phone.xcresult'),
+          ],
+          { encoding: 'utf8' }
+        )
+        console.error(
+          JSON.parse(output).testFailures?.map((f) => f.failureText.replaceAll(request.code, '<test>'))
+        )
+      }
+      assert.equal(exit, 0)
       assert.equal(captures.size, 0)
       assert.deepEqual(executions, [false])
       assert.equal((await own('state')).devices.length, 0)
@@ -188,6 +223,7 @@ async function verify() {
     assert.deepEqual(executions, [true, false])
     assert.equal((await own('state')).devices.length, 0)
   } finally {
+    requestApproval()
     fixture?.close()
     fixture?.closeAllConnections()
     host?.close()

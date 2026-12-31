@@ -144,7 +144,8 @@ private struct Answer: View, Equatable {
                 let rich = try? AttributedString(markdown: raw, options: .init(
                     interpretedSyntax: .inlineOnlyPreservingWhitespace))
                 Text(rich ?? AttributedString(raw)).lineSpacing(5)
-                    .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading).textSelection(.enabled)
                     .environment(\.openURL, OpenURLAction { _ in .discarded })
             }
         }
