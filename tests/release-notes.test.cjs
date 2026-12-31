@@ -54,3 +54,15 @@ test('拒绝无效的 macOS 校验值', async () => {
   const {releaseNotes} = await import('../scripts/release-notes.mjs')
   assert.throws(() => releaseNotes(notes, 'v2.0.0', digest, 'abc'))
 })
+
+test('仅在提供 iPhone 工程校验值时加入相应的下载和安装链接', async () => {
+  const {releaseNotes} = await import('../scripts/release-notes.mjs')
+  const hash='aabe'.repeat(16)
+  const {body} = releaseNotes(notes, 'v2.0.0', digest, '', hash)
+  assert.ok(body.includes(repo + '/releases/download/v2.0.0/linku-2.0.0-ios-source.zip'))
+  assert.ok(body.includes(repo + '/blob/v2.0.0/ios/README.md'))
+  assert.ok(body.includes(hash))
+  assert.ok(!body.includes('mac-arm64'))
+  assert.ok(!releaseNotes(notes, 'v2.0.0', digest).body.includes('ios-source'))
+  assert.throws(()=>releaseNotes(notes,'v2.0.0',digest,'','bad'),/iOS/)
+})

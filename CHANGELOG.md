@@ -2,7 +2,14 @@
 
 [下载最新版](https://github.com/guotuLuo/linku/releases/latest) · [升级与备份](docs/guide.md#安装与升级) · [早期版本](#早期版本)
 
-点击版本号查看对应的 Windows x64 或 macOS 压缩包、校验值和代码差异。
+点击版本号查看对应的 Windows x64、macOS 或 iOS 工程压缩包、校验值和代码差异。
+
+## [v1.6.0](https://github.com/guotuLuo/linku/releases/tag/v1.6.0) · 原生 iPhone 远程工作台
+
+- 用 iPhone 上的 linku 扫描桌面端「设置 → 设备配对」里的二维码。在手机上查看授权会话、项目和任务进度，续聊、新建会话、停止任务、回答问题或处理审批。
+- 默认不共享任何会话。项目和会话分别授权，编辑需要每轮确认。断线只恢复同步，不自动重发。可随时在电脑上撤销设备。
+- 中转服务独立部署，仅转发加密消息。电脑和手机主动连接，无需开放电脑端口。需保持电脑和工作台运行。
+- iOS 17 及以上，提供 SwiftUI 工程。使用 Mac 和 Xcode 在自己的设备上签名安装。详见[配对与部署指南](https://github.com/guotuLuo/linku/blob/v1.6.0/docs/iphone.md)。
 
 ## [v1.5.2](https://github.com/guotuLuo/linku/releases/tag/v1.5.2) · Windows 桌面版统一使用 Electron
 

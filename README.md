@@ -9,6 +9,7 @@
   <p>
     <a href="https://github.com/guotuLuo/linku/releases/latest"><strong>下载 Windows 版</strong></a> &nbsp;·&nbsp;
     <a href="https://github.com/guotuLuo/linku/releases"><strong>下载 macOS 版</strong></a> &nbsp;·&nbsp;
+    <a href="docs/iphone.md"><strong>iPhone 远程</strong></a> &nbsp;·&nbsp;
     <a href="docs/guide.md">使用指南</a> &nbsp;·&nbsp;
     <a href="CHANGELOG.md">版本记录</a>
   </p>
