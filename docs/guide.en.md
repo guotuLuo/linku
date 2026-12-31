@@ -1,0 +1,41 @@
+# Getting started with linku
+
+[中文指南](guide.md#安装与升级) · [Downloads](../README.md) · [Release notes](https://github.com/guotuLuo/linku/releases)
+
+linku brings Codex, OpenCode and DeepSeek Harness sessions together by project. Review a diff on your computer, leave a comment on a line or ask another agent to check the change. The iPhone app connects to the same desktop sessions.
+
+## Install on your computer
+
+Install and sign in to at least one of the three command-line tools first. linku uses its local configuration. The interface is in Chinese, so the steps below include the labels you’ll see on screen.
+
+Download the ZIP for your platform from the [project page](../README.md). Each release lists the SHA-256 checksums for its files. Before upgrading, finish any running tasks, close linku and [back up your workspace](guide.md#工作区与备份).
+
+### Windows x64
+
+Extract the entire `-win-x64.zip` archive. The Windows build is unsigned. To run it as a portable app, open `linku.exe`. To install it for your account and create a shortcut, open PowerShell in the extracted folder and run
+
+```powershell
+.\Install-linku.ps1 -UpdateShortcut
+```
+
+### macOS 12 or later on Apple silicon
+
+Extract `-mac-arm64.zip` and move `linku.app` to Applications. The Mac build uses an ad hoc signature and has not been notarized. On first launch, Control-click linku in Finder and choose **Open**.
+
+## Start a session
+
+1. Open **设置 → 引擎与账号** (Settings → Engines and accounts) and check that linku detects your CLI.
+2. Choose **打开文件夹** (Open folder), select a project and pick an agent below the message box. Use **只读** (Read-only) to explore the project.
+3. After an edit, open **本轮变更** (Changes this turn) to accept or reject individual hunks. Click a line to comment on it.
+
+Press **Ctrl+K** on Windows or **⌘K** on macOS to search previous sessions. linku stores history and attachments on your computer. Depending on your CLI configuration, prompts, files and command output may go to a model provider.
+
+## Connect an iPhone
+
+The iPhone download is an **Xcode project**. You’ll need a Mac with Xcode 16 or later, an iPhone running iOS 17 or later, a [self-hosted relay](iphone.md#自建个人中转) and linku 1.6 or later running on an awake computer.
+
+1. Extract `-ios-source.zip`, open `linku.xcodeproj` and select your signing team under **Signing & Capabilities**. Select your iPhone and press **⌘R**. See the [device setup guide](../ios/README.md) for signing details.
+2. On the desktop, open **设置 → 设备配对 → 手机远程** (Settings → Device pairing → Phone remote). Connect your relay, then choose **配对手机** (Pair phone) and scan the code inside the linku app.
+3. Under **会话与权限** (Sessions and permissions), select the sessions to share and save. Enable messaging and tool approvals separately. New devices start with an empty session list.
+
+[Build from source](development.md) · [Report an issue](https://github.com/guotuLuo/linku/issues) · [AGPL-3.0](../LICENSE)

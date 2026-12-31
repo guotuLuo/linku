@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="87" height="30" viewBox="0 0 87 30" role="img" aria-label="OpenCode">
+  <style>@media (prefers-color-scheme: dark) { rect { fill: #191f29; stroke: #3c4552 } text { fill: #ecf2fb } g { color: #e1e8f2 } }</style>
+  <rect x=".5" y="1.5" width="86" height="27" rx="6" fill="#f5f7fb" stroke="#dbe1ea"/>
+  <g color="#252c38" fill="none" transform="translate(6 7) scale(.667)">
+    <path fill="currentColor" fill-rule="evenodd" d="M3 2h18v20H3Zm4 4v12h10V6Z"/>
+    <path opacity=".35" fill="currentColor" d="M7 10h10v8H7z"/>
+  </g>
+  <text x="26" y="19.6" font-family="-apple-system, BlinkMacSystemFont, Segoe UI, Arial, sans-serif" font-size="11.5" font-weight="600" fill="#202936">OpenCode</text>
+</svg>
