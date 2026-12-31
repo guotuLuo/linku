@@ -1,4 +1,4 @@
-# linku 1.4.0 企业接入与验收
+# linku 1.5.1 企业接入与验收
 
 linku 沿用原有的 `BULLBEAR_*` 环境变量、`X-BullBear-Identity` 请求头和默认用户组。现有网关无需因更名而调整。
 

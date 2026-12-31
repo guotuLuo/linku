@@ -8,7 +8,7 @@
   <p>在同一个窗口里用 <strong>Codex</strong>、<strong>OpenCode</strong> 和 <strong>DeepSeek Harness</strong> 写代码。</p>
   <p>
     <a href="https://github.com/guotuLuo/linku/releases/latest"><strong>下载 Windows 版</strong></a> &nbsp;·&nbsp;
-    <a href="https://github.com/guotuLuo/linku/releases/latest"><strong>下载 macOS 版</strong></a> &nbsp;·&nbsp;
+    <a href="https://github.com/guotuLuo/linku/releases"><strong>下载 macOS 版</strong></a> &nbsp;·&nbsp;
     <a href="docs/guide.md">使用指南</a> &nbsp;·&nbsp;
     <a href="CHANGELOG.md">版本记录</a>
   </p>

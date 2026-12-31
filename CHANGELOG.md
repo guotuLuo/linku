@@ -4,6 +4,13 @@
 
 点击版本号查看对应的 Windows x64 或 macOS 压缩包、校验值和代码差异。
 
+## [v1.5.1](https://github.com/guotuLuo/linku/releases/tag/v1.5.1) · Codex 会话占用与 DSH 脚本执行
+
+- 桌面版打开本机 Codex 原会话时连接并保留写入权。切走空闲会话即可交还，分屏各自管理，不修改 Codex 全局配置。
+- 其他客户端先占用时显示连接状态。「等待原会话」最多等待 75 秒，支持倒计时和停止等待。只重试连接，接回后原消息发送一次。
+- 修复 Windows 上 DSH 在「最近」里能写文件却无法执行的问题。可编辑会话可在选定目录运行脚本，支持关闭 PowerShell，保留只读和组织策略限制。
+- 本次提供 Windows x64 安装包。macOS 版本可在[发布列表](https://github.com/guotuLuo/linku/releases)按平台查找。
+
 ## [v1.5.0](https://github.com/guotuLuo/linku/releases/tag/v1.5.0) · macOS 版
 
 - 新增 macOS（Apple Silicon）桌面版：解压 `linku-1.5.0-mac-arm64.zip`，把 `linku.app` 移到「应用程序」。程序为 ad-hoc 签名，未经过 Apple 公证；首次启动在 Finder 中按住 Control 点按 `linku.app` 后选择「打开」。

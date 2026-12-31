@@ -46,7 +46,7 @@
 
 ### macOS（Apple Silicon）
 
-1. 在[发布页](https://github.com/guotuLuo/linku/releases/latest)下载文件名以 `-mac-arm64.zip` 结尾的压缩包，完整解压。
+1. 在[发布列表](https://github.com/guotuLuo/linku/releases)找到最近提供 `-mac-arm64.zip` 的版本，下载并完整解压。
 2. 把 `linku.app` 拖到「应用程序」或其他自己的可写目录。
 3. 程序使用 ad-hoc 签名，没有经过 Apple 公证。首次启动在 Finder 中按住 Control 点按 `linku.app`，选择「打开」；之后可以正常双击。如果仍提示无法验证，可在终端执行 `xattr -dr com.apple.quarantine /Applications/linku.app`。升级时也按同样方式打开新版本。
 4. 按 `⌘,` 打开设置，检查版本号、项目和历史会话，再到「引擎与账号」确认检测结果。桌面版数据位于 `~/Library/Application Support/linku`。
