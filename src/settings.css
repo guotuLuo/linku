@@ -575,3 +575,24 @@ dialog.settingsDialog {
 @media (max-width:720px){
   :root.mac .settingsHeader{padding-left:74px}
 }
+
+.phoneName,.phoneConnect,.phoneCode,.phoneForm,.phoneSuccess {display:flex;align-items:center;gap:10px}
+.phoneName small {display:block;margin-top:3px}
+.phoneDot {display:inline-block;width:7px;height:7px;border-radius:50%;margin:0 6px 1px 0;background:var(--muted)}
+.phoneDot.online {background:#16a269}
+.phoneDot.offline,.phoneDot.refused,.phoneDot.occupied{background:#d38734}
+.phoneForm button,.phoneConnect button {flex-shrink:0}
+.phoneForm input {min-width:0}
+.phoneCode {justify-content:center;gap:20px}
+.phoneCode img {width:min(188px,45%);border-radius:12px;border:1px solid var(--line)}
+.phoneCode>div {max-width:210px}
+.phoneCode p {font-size:13px;color:var(--muted);line-height:1.7}
+.phoneCode .outline svg {width:15px;height:15px}
+.phoneProjects {padding:8px 4px}
+.phoneProjects summary {cursor:pointer}
+.phoneProjects .pickList {margin-top:10px}
+@media(max-width:620px){
+  .phoneCode {flex-direction:column;text-align:center}
+  .phoneCode img {width:166px}
+  .phoneForm {flex-wrap:wrap}
+}

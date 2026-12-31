@@ -297,6 +297,7 @@ interface PanelProps {
   save: Save
 }
 import { Rights } from './remote'
+import { PhonePanel } from './phone'
 export function Pairing({ data, save, team }: PanelProps & { team: boolean }) {
   const [role, setRole] = useState<DeviceRole>('mobile'),
     [name, setName] = useState('我的手机'),
@@ -331,8 +332,9 @@ export function Pairing({ data, save, team }: PanelProps & { team: boolean }) {
   }, [invite])
   return (
     <div className="pairingPanel">
-      <section className="settingsGroup">
-        <h2>{team ? '添加设备' : '连接我的手机'}</h2>
+      {data.phone && <PhonePanel data={data} save={save} status={data.phone}/>}
+      {(!data.phone || team || data.remoteReady) && <section className="settingsGroup">
+        <h2>{data.phone ? '浏览器配对' : team ? '添加设备' : '连接我的手机'}</h2>
         <div className="settingsCard settingsStack">
           {team && (
             <div className="segments">
@@ -410,7 +412,7 @@ export function Pairing({ data, save, team }: PanelProps & { team: boolean }) {
           )}
           <Banner error={error} />
         </div>
-      </section>
+      </section>}
       <section className="settingsGroup">
         <h2>已配对设备</h2>
         <div className="settingsCard settingsStack">
@@ -421,7 +423,7 @@ export function Pairing({ data, save, team }: PanelProps & { team: boolean }) {
                 <div>
                   {d.name}
                   <small>
-                    {roles[d.role][1]} · {stamp(d.expires)} 到期
+                    {d.relay ? '手机远程' : roles[d.role][1]} · {stamp(d.expires)} 到期
                   </small>
                 </div>
                 <button
@@ -437,7 +439,7 @@ export function Pairing({ data, save, team }: PanelProps & { team: boolean }) {
                   撤销
                 </button>
               </div>
-              {d.role === 'mobile' && <Rights device={d} data={data} save={save} />}
+              {d.role === 'mobile' && <Rights key={JSON.stringify(d.rights)} device={d} data={data} save={save} />}
             </div>
           ))}
         </div>

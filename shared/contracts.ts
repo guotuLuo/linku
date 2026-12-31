@@ -53,6 +53,10 @@ export interface User {
   device?: string
 }
 export interface RemoteRights {
+  /** Personal relay only. Project grants allow starting new threads, not reading old ones. */
+  start?: boolean
+  projects?: string[]
+  edit?: boolean
   answer?: boolean
   ids: string[]
   reply: boolean
@@ -78,6 +82,7 @@ export interface RemoteTask {
   at: number
 }
 export interface Device {
+  relay?: boolean
   rights?: RemoteRights
   seen?: number
   notifications?: boolean
@@ -463,6 +468,7 @@ export interface Snapshot {
   recentDraft?: RecentFolder | null
   editGrants?: string[]
   remoteReady: boolean
+  phone?: import('./phone').PhoneStatus
   engines: { name: Engine; found: boolean }[]
   running: string[]
   activity: Partial<Record<string, Activity>>
@@ -497,6 +503,8 @@ export interface Api {
   claim: Endpoint<{ code: string }, { token: string }>
   pair: Endpoint<{ name: string; role: DeviceRole }, Invite>
   'cancel-pair': Endpoint<Empty>
+  'phone-connect': Endpoint<{ action: 'configure' | 'start' | 'stop'; origin?: string; token?: string }>
+  'phone-invite': Endpoint<{ name: string }, { id: string; code: string; expires: number }>
   'remote-rights': Endpoint<ById & RemoteRights>
   'remote-action': Endpoint<
     ById & {

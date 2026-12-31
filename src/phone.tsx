@@ -1,0 +1,211 @@
+import { useEffect, useState } from 'react'
+import { Check, ChevronDown, Copy, QrCode, Smartphone, Unplug } from 'lucide-react'
+import QRCode from 'qrcode'
+import type { PhoneStatus } from '../shared/phone'
+import { errorMessage, type Save, type Snapshot } from '../shared/contracts'
+import { Banner } from './ui'
+import { api } from './api'
+
+const phaseText = {
+  off: '未连接',
+  connecting: '正在连接',
+  online: '已连接',
+  offline: '正在重连',
+  occupied: '另一台电脑已连接',
+  refused: '请检查连接密钥',
+}
+export function PhonePanel({ data, save, status }: { data: Snapshot; save: Save; status: PhoneStatus }) {
+  const [config, configure] = useState(!status.origin),
+    [origin, address] = useState(status.origin),
+    [token, update] = useState(''),
+    [name, rename] = useState('我的 iPhone'),
+    [error, fail] = useState(''),
+    [copied, copy] = useState(false),
+    [busy, wait] = useState(false),
+    [invite, set] = useState<{ qr: string; id: string; code: string; expires: number } | null>(null)
+  const online = status.phase === 'online'
+  const running = ['online', 'offline', 'connecting'].includes(status.phase)
+  const paired = invite && data.devices.some((d) => d.id === invite.id)
+  useEffect(() => {
+    if (!invite || paired) return
+    const t = setTimeout(
+      () => {
+        set(null)
+        fail('二维码已过期，请重新生成')
+      },
+      Math.max(0, invite.expires - Date.now())
+    )
+    return () => clearTimeout(t)
+  }, [invite, paired])
+  async function perform(run: () => Promise<void>) {
+    wait(true)
+    fail('')
+    try {
+      await run()
+    } catch (e) {
+      fail(errorMessage(e))
+    } finally {
+      wait(false)
+    }
+  }
+  function connect(action: 'start' | 'stop' | 'configure') {
+    return perform(async () => {
+      await save(
+        'phone-connect',
+        action === 'configure' ? { action, origin: origin.trim(), token: token.trim() } : { action }
+      )
+      update('')
+      configure(false)
+      set(null)
+    })
+  }
+  function pair() {
+    return perform(async () => {
+      const result = await api('phone-invite', { name })
+      copy(false)
+      set({
+        ...result,
+        qr: await QRCode.toDataURL(result.code, { width: 236, margin: 3, errorCorrectionLevel: 'M' }),
+      })
+    })
+  }
+  return (
+    <section className="settingsGroup">
+      <h2>手机远程</h2>
+      <div className="settingsCard">
+        <div className="prefRow">
+          <div className="phoneName">
+            <Smartphone size={18} />
+            <div>
+              <strong>中转服务</strong>
+              <small>
+                <i className={'phoneDot ' + status.phase} />
+                {phaseText[status.phase]}
+              </small>
+            </div>
+          </div>
+          <div className="phoneConnect">
+            {status.origin && (
+              <button className="outline" disabled={busy} onClick={() => connect(running ? 'stop' : 'start')}>
+                {running ? (
+                  <>
+                    <Unplug size={14} />
+                    断开
+                  </>
+                ) : (
+                  '连接'
+                )}
+              </button>
+            )}
+            {status.origin && (
+              <button
+                className="icon"
+                aria-label="中转设置"
+                aria-expanded={config}
+                onClick={() => configure(!config)}
+              >
+                <ChevronDown size={16} />
+              </button>
+            )}
+          </div>
+        </div>
+        {config && (
+          <div className="settingsStack">
+            <label className="field">
+              中转地址
+              <input
+                inputMode="url"
+                autoComplete="off"
+                placeholder="https://…"
+                value={origin}
+                onChange={(e) => address(e.target.value)}
+              />
+            </label>
+            <label className="field">
+              电脑连接密钥
+              <input
+                type="password"
+                autoComplete="off"
+                placeholder={status.origin ? '更换配置时填写新密钥' : '由自建中转服务提供'}
+                value={token}
+                onChange={(e) => update(e.target.value)}
+              />
+            </label>
+            <button
+              className="primary"
+              disabled={busy || !origin || !token}
+              onClick={() => connect('configure')}
+            >
+              保存并连接
+            </button>
+          </div>
+        )}
+        {online && !config && (
+          <div className="settingsStack">
+            {paired ? (
+              <div className="phoneSuccess">
+                <Check size={17} />
+                配对成功，在下方选择可访问的会话。
+                <button className="text" onClick={() => set(null)}>
+                  再添加
+                </button>
+              </div>
+            ) : invite ? (
+              <div className="phoneCode">
+                <img alt="手机远程配对二维码" src={invite.qr} />
+                <div>
+                  <strong>用 iPhone 扫码</strong>
+                  <p>在 linku App 内扫描。二维码 5 分钟内有效，仅可使用一次。</p>
+                  <button
+                    className="outline"
+                    onClick={() =>
+                      perform(async () => {
+                        await navigator.clipboard.writeText(invite.code)
+                        copy(true)
+                      })
+                    }
+                  >
+                    {copied ? <Check /> : <Copy />}
+                    {copied ? '已复制' : '复制配对码'}
+                  </button>
+                  <button
+                    className="text"
+                    onClick={() =>
+                      perform(async () => {
+                        await save('cancel-pair', {})
+                        set(null)
+                      })
+                    }
+                  >
+                    作废
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <>
+                <div className="phoneForm">
+                  <input
+                    aria-label="iPhone 名称"
+                    value={name}
+                    maxLength={28}
+                    onChange={(e) => rename(e.target.value)}
+                  />
+                  <button className="primary" onClick={pair} disabled={!name.trim() || busy}>
+                    <QrCode size={15} />
+                    配对手机
+                  </button>
+                </div>
+                <small>仅同步你授权的会话。每次配对有效期 7 天。</small>
+              </>
+            )}
+          </div>
+        )}
+        {error && (
+          <div className="settingsStack">
+            <Banner error={error} />
+          </div>
+        )}
+      </div>
+    </section>
+  )
+}

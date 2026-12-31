@@ -1,0 +1,32 @@
+[Unit]
+Description=linku personal encrypted relay
+After=network.target
+
+[Service]
+DynamicUser=yes
+WorkingDirectory=/opt/linku-relay/current
+EnvironmentFile=/etc/linku-relay/relay.env
+ExecStart=/opt/linku-relay/node /opt/linku-relay/current/server.cjs
+Restart=on-failure
+RestartSec=4s
+NoNewPrivileges=true
+CapabilityBoundingSet=
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+ProtectClock=true
+RestrictSUIDSGID=true
+LockPersonality=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+IPAddressDeny=any
+IPAddressAllow=localhost
+LimitCORE=0
+MemoryMax=160M
+TasksMax=48
+
+[Install]
+WantedBy=multi-user.target

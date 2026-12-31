@@ -15,6 +15,16 @@ jobs:
         run: |
           git clone --depth 1 --branch "$GITHUB_REF_NAME" "https://github.com/$GITHUB_REPOSITORY.git" .
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - name: Verify Swift and desktop interoperability
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          npm run build
+          swiftc -parse-as-library -D LINKU_TESTS ios/linku/{Protocol,Transport}.swift ios/Tests/Bridge.swift -o "$RUNNER_TEMP/bridge"
+          node scripts/ios-bridge.cjs "$RUNNER_TEMP/bridge"
       - name: Check iPhone device build and start simulator
         run: |
           set -eo pipefail

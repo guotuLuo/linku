@@ -18,3 +18,14 @@
 *.log
 
 /build/
+*.key
+*.p8
+*.mobileprovision
+*.p12
+*.ipa
+*.xcuserstate
+xcuserdata/
+DerivedData/
+phone-setup.json
+phone.bin
+relay.env

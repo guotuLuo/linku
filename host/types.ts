@@ -29,6 +29,7 @@ export interface StoredAgent extends Sharing {
   example: boolean
 }
 export interface StoredDevice extends Device {
+  phoneKey?: string
   realm?: string
   assertion?: string
   push?: import('web-push').PushSubscription

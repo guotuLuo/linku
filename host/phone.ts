@@ -1,0 +1,280 @@
+import fs from 'node:fs'
+import path from 'node:path'
+import { randomUUID } from 'node:crypto'
+import type { StoredDevice } from './types'
+import {
+  newPhoneKey,
+  openPhone,
+  phoneKey,
+  sealPhone,
+  uuid,
+  type PhoneRequest,
+  type PhoneResponse,
+  type PhoneStatus,
+} from '../shared/phone'
+
+export interface Vault {
+  encryptString(value: string): Buffer
+  decryptString(value: Buffer): string
+}
+type Config = { origin: string; token: string; enabled: boolean }
+interface Options {
+  dir: string
+  vault: Vault
+  changed: () => void
+  device: (id: string) => StoredDevice | undefined
+  accept: (device: StoredDevice) => void
+  handle: (
+    device: StoredDevice,
+    body: PhoneRequest,
+    check: () => void
+  ) => Promise<Pick<PhoneResponse, 'view' | 'id'>>
+}
+function config(origin: unknown, token: unknown, enabled = true): Config {
+  if (typeof origin !== 'string' || typeof token !== 'string' || !/^[A-Za-z0-9_-]{43}$/.test(token))
+    throw Error('请检查中转地址和连接密钥')
+  let u
+  try {
+    u = new URL(origin)
+  } catch {
+    throw Error('请填写 HTTPS 地址')
+  }
+  if (
+    (u.protocol !== 'https:' && !(u.protocol === 'http:' && u.hostname === '127.0.0.1')) ||
+    u.pathname !== '/' ||
+    u.hash ||
+    u.search ||
+    u.username ||
+    u.password
+  )
+    throw Error('请输入独立的 HTTPS 地址')
+  return { origin: u.origin, token, enabled }
+}
+
+// No listener, reverse proxy or desktop access token. The relay cannot pick an API,
+// a filesystem path or a launcher. A device key authenticates one device only.
+export function phoneLink({ dir, vault, changed, device, accept, handle }: Options) {
+  const file = path.join(dir, 'phone.bin')
+  const setup = path.join(dir, 'phone-setup.json')
+  let settings: Config | undefined, socket: WebSocket | undefined
+  let reconnect: ReturnType<typeof setTimeout> | undefined, tick: ReturnType<typeof setInterval> | undefined
+  let phase: PhoneStatus['phase'] = 'off',
+    attempts = 0,
+    epoch = randomUUID()
+  let invite: { id: string; name: string; expires: number; key: string } | undefined
+  const used = new Map<string, number>()
+  const status = (): PhoneStatus => ({ phase, origin: settings?.origin ?? '' })
+  const update = (value: PhoneStatus['phase']) => {
+    if (phase !== value) {
+      phase = value
+      changed()
+    }
+  }
+  function save(next: Config) {
+    fs.writeFileSync(file + '.new', vault.encryptString(JSON.stringify(next)), { mode: 0o600, flush: true })
+    fs.renameSync(file + '.new', file)
+    settings = next
+  }
+  function cancel() {
+    invite = undefined
+  }
+  function detach() {
+    epoch = randomUUID()
+    used.clear()
+    cancel()
+    clearTimeout(reconnect)
+    clearInterval(tick)
+    const previous = socket
+    socket = undefined
+    previous?.close()
+  }
+  async function processBox(id: string, box: string, ws: WebSocket) {
+    const pending = invite?.id === id ? invite : undefined
+    const dev = pending ? undefined : device(id)
+    const raw = pending?.key || (dev?.phoneKey && vault.decryptString(Buffer.from(dev.phoneKey, 'base64')))
+    if (!raw) return
+    const key = await phoneKey(raw)
+    const data = (await openPhone(key, id, 'phone', box)) as PhoneRequest
+    if (typeof data?.request !== 'string' || !uuid.test(data.request) || ws !== socket) return
+    const response: PhoneResponse = { request: data.request, epoch, time: Date.now() }
+    if (pending) {
+      if (
+        invite !== pending ||
+        pending.expires <= Date.now() ||
+        data.op !== 'pair' ||
+        typeof data.key !== 'string' ||
+        !/^[A-Za-z0-9_-]{43}$/.test(data.key) ||
+        data.key === raw
+      )
+        return
+      // No await between consuming the invitation and persisting the new device.
+      cancel()
+      accept({
+        id,
+        name: pending.name,
+        role: 'mobile',
+        user: 'owner',
+        relay: true,
+        hash: '',
+        phoneKey: vault.encryptString(data.key).toString('base64'),
+        expires: Date.now() + 7 * 86400000,
+        rights: { ids: [], reply: false, approve: false, stop: false },
+      })
+      response.id = id
+    } else {
+      if (!dev || device(id) !== dev) return
+      const check = () => {
+        if (socket !== ws || device(id) !== dev) throw Object.assign(Error('设备已断开'), { status: 403 })
+      }
+      try {
+        if (data.op !== 'sync') {
+          const now = Date.now()
+          if (
+            data.epoch !== epoch ||
+            typeof data.time !== 'number' ||
+            !Number.isSafeInteger(data.time) ||
+            Math.abs(data.time - now) > 90000
+          )
+            throw Object.assign(Error('连接已更新，请刷新后再操作'), { status: 409 })
+          for (const [key, expires] of used) if (expires < now) used.delete(key)
+          if (used.has(data.request) || used.size >= 4096)
+            throw Object.assign(Error('操作已处理，请刷新'), { status: 409 })
+          used.set(data.request, data.time + 90000)
+        }
+        Object.assign(response, await handle(dev, data, check))
+        if (data.op !== 'logout') check()
+      } catch (e) {
+        delete response.view
+        delete response.id
+        const status = e instanceof Error && 'status' in e && typeof e.status === 'number' ? e.status : 500
+        response.status = status
+        response.error = status < 500 && e instanceof Error ? e.message : '电脑暂时无法处理请求'
+      }
+    }
+    return sealPhone(key, id, 'desktop', response)
+  }
+  function connect() {
+    if (!settings?.enabled) return
+    const { origin, token } = settings
+    update('connecting')
+    const ws = new WebSocket(origin.replace(/^http/, 'ws') + '/v1/desktop')
+    socket = ws
+    let alive = Date.now(),
+      active = 0
+    tick = setInterval(() => {
+      if (Date.now() - alive > 45000) {
+        ws.close()
+        return
+      }
+      if (ws.readyState === 1 && phase === 'online') ws.send('{"ping":true}')
+    }, 15000)
+    tick.unref()
+    ws.onopen = () => {
+      if (socket === ws) ws.send(JSON.stringify({ token }))
+    }
+    ws.onerror = () => {
+      if (ws.readyState === 1) ws.close()
+    }
+    ws.onclose = ({ code }) => {
+      if (socket !== ws) return
+      socket = undefined
+      clearInterval(tick)
+      if (code === 4009 && attempts < 3) {
+        update('offline')
+        attempts++
+        reconnect = setTimeout(connect, 17000)
+        reconnect.unref()
+        return
+      }
+      if (code === 4003 || code === 4009) {
+        update(code === 4003 ? 'refused' : 'occupied')
+        return
+      }
+      update('offline')
+      reconnect = setTimeout(
+        connect,
+        Math.min(30000, 1000 * 2 ** Math.min(attempts++, 5)) + Math.random() * 500
+      )
+      reconnect.unref()
+    }
+    ws.onmessage = async (event) => {
+      if (socket !== ws || typeof event.data !== 'string' || event.data.length > 85000) return
+      let msg
+      try {
+        msg = JSON.parse(event.data)
+      } catch {
+        return
+      }
+      if (msg?.ready === true) {
+        attempts = 0
+        alive = Date.now()
+        update('online')
+        return
+      }
+      if (msg?.pong === true) {
+        alive = Date.now()
+        return
+      }
+      if (
+        phase !== 'online' ||
+        active >= 24 ||
+        typeof msg?.request !== 'string' ||
+        !uuid.test(msg.request) ||
+        typeof msg.id !== 'string' ||
+        !uuid.test(msg.id) ||
+        typeof msg.box !== 'string'
+      )
+        return
+      active++
+      let box
+      try {
+        box = await processBox(msg.id, msg.box, ws)
+      } catch {
+        /* Do not leak decrypt errors or device state. */
+      } finally {
+        active--
+      }
+      if (socket === ws && ws.readyState === 1) ws.send(JSON.stringify({ request: msg.request, box }))
+    }
+  }
+  return {
+    status,
+    cancel,
+    start() {
+      try {
+        if (fs.existsSync(file)) {
+          const old = JSON.parse(vault.decryptString(fs.readFileSync(file)))
+          settings = config(old.origin, old.token, old.enabled === true)
+        } else if (fs.existsSync(setup)) {
+          const info = fs.lstatSync(setup)
+          if (!info.isFile() || info.size > 4096) throw Error()
+          const options = JSON.parse(fs.readFileSync(setup, 'utf8'))
+          save(config(options.origin, options.token, options.enabled === true))
+          fs.unlinkSync(setup)
+        }
+        connect()
+      } catch {
+        update('refused')
+      }
+    },
+    control(action: unknown, origin: unknown, token: unknown) {
+      const next = action === 'configure' ? config(origin, token) : settings
+      if (!next || !['configure', 'start', 'stop'].includes(String(action))) throw Error('请先配置中转服务')
+      save({ ...next, enabled: action !== 'stop' })
+      detach()
+      attempts = 0
+      if (action === 'stop') update('off')
+      else connect()
+      changed()
+    },
+    issue(name: string) {
+      if (!settings || phase !== 'online') throw Error('请先连接中转服务')
+      const id = randomUUID(),
+        expires = Date.now() + 300000,
+        key = newPhoneKey()
+      invite = { id, name, expires, key }
+      return { id, code: ['linku1', settings.origin, id, key].join('|'), expires }
+    },
+    close: detach,
+  }
+}

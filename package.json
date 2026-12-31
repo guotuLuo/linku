@@ -1,7 +1,7 @@
 {
   "name": "linku",
   "productName": "linku",
-  "version": "1.5.2",
+  "version": "1.6.0",
   "private": true,
   "description": "linku 个人工作台",
   "main": "build/host/desktop.js",
@@ -14,7 +14,9 @@
     "check:adapters": "npm run build && node scripts/check-adapters.cjs",
     "smoke": "npm run build && node scripts/smoke.cjs",
     "dist": "npm run build && node scripts/package.mjs",
-    "dist:mac": "npm run build && node scripts/package-mac.mjs"
+    "dist:mac": "npm run build && node scripts/package-mac.mjs",
+    "build:relay": "node scripts/build-relay.mjs",
+    "smoke:phone": "npm run build && node scripts/phone-desktop.cjs"
   },
   "engines": {
     "node": ">=22.18.0"
@@ -50,6 +52,7 @@
     "playwright-core": "1.62.1",
     "rcedit": "5.0.2",
     "sharp": "0.34.5",
-    "typescript": "5.9.3"
+    "typescript": "5.9.3",
+    "ws": "8.23.4"
   }
 }

@@ -1,4 +1,4 @@
-import { app, BrowserWindow, Menu, dialog, session } from 'electron'
+import { app, BrowserWindow, Menu, dialog, session, safeStorage } from 'electron'
 import path from 'node:path'
 import { start } from './server'
 import { preparePath } from './agents'
@@ -102,6 +102,7 @@ else {
         port: Number(process.env.BULLBEAR_PORT || 0),
         publicUrl: process.env.BULLBEAR_PUBLIC_URL,
         chooseDirectory,
+        vault: safeStorage.isEncryptionAvailable() ? safeStorage : undefined,
       })
       const desktop = session.fromPartition(partition)
       const blobPrefix = 'blob:' + server.origin + '/'

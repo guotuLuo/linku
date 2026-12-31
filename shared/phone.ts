@@ -1,0 +1,131 @@
+// The HTTPS relay sees a random routing ID and an opaque AES-GCM box.
+// Base64url without padding. Combined representation is nonce || ciphertext || tag,
+// compatible with CryptoKit AES.GCM.SealedBox(combined:).
+import type { Activity, Engine, InputRequest, PlanStep, RemoteRights, Turn } from './contracts'
+
+export interface PhoneStatus {
+  origin: string
+  phase: 'off' | 'connecting' | 'online' | 'offline' | 'occupied' | 'refused'
+}
+export interface PhoneRecord {
+  id: string
+  title: string
+  project?: string
+  engine: Engine
+  model?: string
+  at: number
+  status: Turn['status']
+  phase?: Activity['phase']
+  queue?: number
+  changes?: number
+  tools?: { label: string; status: string }[]
+  steps?: PlanStep[]
+  approval?: Activity['approval']
+  input?: InputRequest
+  editable?: boolean
+  needs?: 'approval' | 'input'
+}
+export interface PhoneTurn {
+  at: number
+  q: string
+  a: string
+  status: Turn['status']
+  truncated?: boolean
+}
+export interface PhoneView {
+  revision: string
+  name: string
+  expires: number
+  rights: RemoteRights
+  engines: Engine[]
+  projects: { id: string; name: string }[]
+  records: PhoneRecord[]
+  thread?: { id: string; turns: PhoneTurn[]; more: boolean }
+}
+export interface PhoneResponse {
+  request: string
+  epoch: string
+  time: number
+  error?: string
+  status?: number
+  view?: PhoneView
+  id?: string
+}
+export interface PhoneRequest {
+  request: string
+  epoch?: string
+  time?: number
+  revision?: string
+  op: 'pair' | 'sync' | 'send' | 'decide' | 'answer' | 'stop' | 'logout'
+  key?: string
+  id?: string
+  at?: number
+  before?: number
+  question?: string
+  engine?: Engine
+  projectId?: string
+  edit?: boolean
+  requestId?: string
+  allow?: boolean
+  answers?: string[]
+}
+export const uuid = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/
+const encoder = new TextEncoder()
+function encode(bytes: Uint8Array) {
+  let str = ''
+  for (let i = 0; i < bytes.length; i += 0x4000) str += String.fromCharCode(...bytes.subarray(i, i + 0x4000))
+  return btoa(str).replaceAll('+', '-').replaceAll('/', '_').replace(/=+$/, '')
+}
+function decode(str: string) {
+  if (!/^[A-Za-z0-9_-]+$/.test(str)) throw Error('无效的连接数据')
+  const raw = atob(str.replaceAll('-', '+').replaceAll('_', '/'))
+  const result = new Uint8Array(raw.length)
+  for (let i = 0; i < raw.length; i++) result[i] = raw.charCodeAt(i)
+  return result
+}
+export function newPhoneKey() {
+  return encode(crypto.getRandomValues(new Uint8Array(32)))
+}
+export function phoneKey(value: string) {
+  if (!/^[a-zA-Z0-9_-]{43}$/.test(value)) throw Error('无效的配对密钥')
+  return crypto.subtle.importKey('raw', decode(value), 'AES-GCM', false, ['encrypt', 'decrypt'])
+}
+const context = (id: string, direction: 'phone' | 'desktop') =>
+  encoder.encode('linku/1/' + direction + '/' + id)
+export async function sealPhone(
+  key: CryptoKey,
+  id: string,
+  direction: 'phone' | 'desktop',
+  data: PhoneRequest | PhoneResponse
+) {
+  const iv = crypto.getRandomValues(new Uint8Array(12))
+  const message = encoder.encode(JSON.stringify(data))
+  const body = await crypto.subtle.encrypt(
+    { name: 'AES-GCM', iv, additionalData: context(id, direction) },
+    key,
+    message
+  )
+  const bytes = new Uint8Array(12 + body.byteLength)
+  bytes.set(iv)
+  bytes.set(new Uint8Array(body), 12)
+  return encode(bytes)
+}
+export async function openPhone(
+  key: CryptoKey,
+  id: string,
+  direction: 'phone' | 'desktop',
+  box: string
+): Promise<unknown> {
+  const bytes = decode(box)
+  if (bytes.length < 28) throw Error('连接数据不完整')
+  const clear = await crypto.subtle.decrypt(
+    {
+      name: 'AES-GCM',
+      iv: bytes.subarray(0, 12),
+      additionalData: context(id, direction),
+    },
+    key,
+    bytes.subarray(12)
+  )
+  return JSON.parse(new TextDecoder().decode(clear))
+}

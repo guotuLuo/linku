@@ -1,3 +1,6 @@
+import { phoneLink, type Vault } from './phone'
+import { phoneView } from './phone-view'
+import type { PhoneRequest } from '../shared/phone'
 import { enterprise } from './enterprise'
 import { bridge } from './bridge'
 import { active, schedule, restricted as sensitive } from './sharing'
@@ -65,6 +68,7 @@ import type {
 } from './types'
 
 interface Options {
+  vault?: Vault
   environment?: NodeJS.ProcessEnv
   dir: string
   port?: number
@@ -119,6 +123,7 @@ const hostUser: Omit<User, 'name'> = { id: 'owner', role: 'host' }
 const preview: User = { id: 'local-support', role: 'support', name: '小林' }
 
 async function start({
+  vault,
   dir,
   port = 0,
   publicUrl = '',
@@ -353,9 +358,95 @@ async function start({
       commit()
     }
   }
+  // The public relay has no dispatch path to desktop HTTP endpoints. Bind a
+  // small, explicit set of operations to one live, paired device.
+  const phones = vault && mobileEnabled ? phoneLink({
+    dir,vault,changed:()=>{ structural=++state.seq },
+    device:key=>state.devices.find(d=>d.relay&&d.role==='mobile'&&d.id===key&&d.expires>Date.now()),
+    accept(dev){
+      expireDevices()
+      requireThat(!state.devices.some(d=>d.id===dev.id) && state.devices.filter(d=>d.relay).length<12)
+      state.devices.push(dev)
+      commit()
+      try {org.audit('phone-pair',undefined,200,dev.id)}catch{console.error('手机配对审计写入失败')}
+    },
+    handle:phoneOperation
+  }):undefined
+  async function phoneOperation(dev:StoredDevice,req:PhoneRequest,check:()=>void) {
+    const user:User={id:dev.user,name:dev.name,role:'mobile',device:dev.id}
+    if(!dev.seen||Date.now()-dev.seen>60_000){dev.seen=Date.now();structural=++state.seq}
+    requireThat(req.id===undefined||(typeof req.id==='string'&&req.id.length>0&&req.id.length<128))
+    if(req.op==='sync'){
+      requireThat(req.before===undefined||Number.isSafeInteger(req.before))
+      const revision=epoch+'-'+state.seq+'-'+(req.id||'')
+      if(req.before===undefined && req.revision===revision)return {}
+      return {view:phoneView(state,dev,jobs,revision,engines.filter(e=>enabled(e)&&!!installed[e]),
+        policy.remoteApprovals!==false,policy.writes!==false,req.id,req.before)}
+    }
+    requireThat(['send','stop','answer','decide','logout'].includes(req.op))
+    const event=req.op==='send'&&req.edit===true?'phone-edit':'phone-'+req.op
+    let code=200
+    try{
+      if(req.op==='logout'){
+        await route('logout',{},user)
+        return {}
+      }
+      const rights=dev.rights
+      requireThat(rights)
+      const thread=state.threads.find(t=>t.id===req.id)
+      if(req.id!==undefined || req.op!=='send'){
+        requireThat(thread&&allowed(dev,thread))
+        requireThat(thread.pairs.length&&thread.pairs.at(-1)?.at===req.at,'会话已更新，请刷新',409)
+      }
+      if(req.op==='answer'){
+        await route('answer',{id:req.id,at:req.at,requestId:req.requestId,answers:req.answers},user)
+        return {}
+      }
+      if(req.op==='stop'||req.op==='decide'){
+        requireThat(req.op!=='decide'||typeof req.allow==='boolean')
+        await route('remote-action',{id:req.id,at:req.at,action:req.op,requestId:req.requestId,allow:req.allow},user)
+        return {}
+      }
+      const engine=thread?thread.engine:req.engine
+      const projectId=thread?thread.projectId:req.projectId
+      const last=thread?.pairs.at(-1)
+      const edit=req.edit===true
+      requireThat(isEngine(engine))
+      requireThat(!thread||!req.projectId||req.projectId===projectId)
+      requireThat(!projectId||typeof projectId==='string')
+      const recheck=()=>{
+        check()
+        requireThat(dev.rights===rights,'权限已变化，请刷新',409)
+        if(thread){
+          requireThat(rights.reply && allowed(dev,thread) && thread.projectId===projectId)
+          requireThat(thread.pairs.at(-1)===last && !thread.queue?.length,'会话或队列已更新',409)
+        }else{
+          requireThat(rights.start && (!projectId||rights.projects?.includes(projectId)))
+          requireThat(rights.ids.length<100,'请先在电脑上整理手机授权的会话',409)
+        }
+        if(edit)requireThat(rights.edit&&projectId&&rights.projects?.includes(projectId)&&policy.writes!==false)
+      }
+      recheck()
+      const preset=thread?undefined:state.presets?.find(p=>p.engine===engine&&p.projectId===projectId)
+      const result=await route('private',{
+        id:thread?.id,projectId,engine,question:clean(req.question,4000),write:edit,
+        confirmWrite:edit?projectId:undefined,
+        configId:thread?thread.configId:preset?.configId,model:thread?last?.model:preset?.model,
+        effort:thread?last?.effort:preset?.effort,serviceTier:thread?last?.serviceTier:preset?.serviceTier,
+        context:last?.context,
+      },{...hostUser,name:state.name},recheck,undefined,thread?undefined:dev)
+      requireThat('id' in result && typeof result.id==='string')
+      return {id:result.id}
+    }catch(error){
+      code=error instanceof Error&&'status' in error&&typeof error.status==='number'?error.status:500
+      throw error
+    }finally{
+      try {org.audit(event,user,code,req.id)}catch{console.error('手机操作审计写入失败')}
+    }
+  }
   function userFor(key: string): User {
     if (key === ownerKey) return { ...hostUser, name: state.name }
-    const dev = state.devices.find((x) => x.hash === hash(key) && x.expires > Date.now() && deviceAllowed(x))
+    const dev = state.devices.find((x) => !x.relay && x.hash === hash(key) && x.expires > Date.now() && deviceAllowed(x))
     if (dev && (!dev.seen || Date.now() - dev.seen > 60000)) {
       dev.seen = Date.now()
       structural = ++state.seq
@@ -504,7 +595,8 @@ async function start({
       devices: host
         ? state.devices
             .filter((d) => d.expires > Date.now() && deviceAllowed(d))
-            .map(({ id, name, role, expires, rights, seen, push }) => ({
+            .map(({ id, name, role, expires, rights, seen, push, relay }) => ({
+              relay,
               id,
               name,
               role,
@@ -525,6 +617,7 @@ async function start({
       editGrants: host ? state.threads.filter(canEdit).map((t) => t.id) : undefined,
       accounts: host ? state.accounts.map(({ id, name }) => ({ id, name })) : [],
       remoteReady: host && !!remote,
+      phone: host ? phones?.status() : undefined,
       engines: host ? engines.filter(enabled).map((name) => ({ name, found: !!installed[name] })) : [],
       running: host ? [...jobs.keys()] : [],
       activity: host ? Object.fromEntries(Array.from(jobs, ([k, ctl]) => [k, ctl.progress])) : {},
@@ -823,7 +916,8 @@ async function start({
     b: RequestBody,
     user: User,
     recheck?: () => void,
-    bridgeKey?: string
+    bridgeKey?: string,
+    newPhoneThread?: StoredDevice
   ): Promise<Result<Action>> {
     const host = user.role === 'host',
       self = user.id === 'owner',
@@ -971,6 +1065,17 @@ async function start({
       commit()
       return {}
     }
+    if(api==='phone-connect'||api==='phone-invite'){
+      requireThat(host&&phones)
+      if(api==='phone-invite'){
+        pairs.clear()
+        const name=clean(b.name,28)
+        try{return phones.issue(name)}catch(e){invalid(errorMessage(e),409)}
+      }
+      requireThat(b.action==='configure'||b.action==='start'||b.action==='stop')
+      try {phones.control(b.action,b.origin,b.token)}catch{invalid('请检查中转地址和连接密钥',422)}
+      return {}
+    }
     if (api === 'remote-rights') {
       requireThat(host)
       const dev = state.devices.find((d) => d.id === b.id && d.role === 'mobile')
@@ -984,7 +1089,16 @@ async function start({
         '请选择未归档的本机会话',
         422
       )
+      const projects = b.projects ?? []
+      requireThat(Array.isArray(projects)&&projects.length<=100&&projects.every(k=>
+        state.projects.some(p=>p.id===k&&!p.retired)
+      ),'请选择可用项目',422)
       dev.rights = {
+        ...(dev.relay ? {
+          start:b.start===true,
+          projects:[...new Set<string>(projects)],
+          edit:b.edit===true&&policy.writes!==false,
+        }:{}),
         ids: [...new Set<string>(b.ids)],
         ...(b.answer === true && policy.remoteApprovals !== false ? { answer: true } : {}),
         reply: b.reply === true,
@@ -2141,12 +2255,14 @@ async function start({
       const name = clean(b.name, 28)
       const code = secret(),
         expires = Date.now() + 5 * 60_000
+      phones?.cancel()
       pairs.clear()
       pairs.set(hash(code), { role: b.role, name, expires })
       return { url: (remote || origin) + '/#pair=' + code, expires, local: !remote }
     }
     if (api === 'cancel-pair') {
       requireThat(host)
+      phones?.cancel()
       pairs.clear()
       return {}
     }
@@ -2658,11 +2774,12 @@ async function start({
           t.recentFolder = recentFolder
           delete state.recentDraft
         }
+        if (newPhoneThread?.rights) newPhoneThread.rights.ids.unshift(t.id)
         state.threads.unshift(t)
       }
       if (attachments && !pending && !retry && state.draftFiles) delete state.draftFiles[key]
-      if (t.revisionOf && !pending && !retry && state.drafts?.[key] === question) delete state.drafts[key]
-      if (project) state.lastProjectId = project.id
+      if (!recheck && t.revisionOf && !pending && !retry && state.drafts?.[key] === question) delete state.drafts[key]
+      if (project && !recheck) state.lastProjectId = project.id
       if (t.archived) delete t.archived
       if (retry && last && !last.review?.count) {
         discardReview(dir, last)
@@ -2674,7 +2791,7 @@ async function start({
       t.at = Date.now()
       if (write && project && b.rememberWrite === true) {
         editGrants.set(t, { projectId: project.id, dir: project.dir })
-      } else if (!write) editGrants.delete(t)
+      } else if (!write && !recheck) editGrants.delete(t)
       commit()
       invoke(t.id, t.engine, prompt, effort, pair, {
         config,
@@ -2954,12 +3071,14 @@ async function start({
   if (!address || typeof address === 'string') throw Error('本机服务未能监听端口')
   origin = 'http://127.0.0.1:' + address.port
   relay.start()
+  phones?.start()
   return {
     origin,
     url: origin + '/#key=' + ownerKey,
     close() {
       closing = true
       views.select([])
+      phones?.close()
       relay.close()
       terminal.close()
       for (const j of jobs.values()) j.abort()
