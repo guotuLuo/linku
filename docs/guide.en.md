@@ -30,12 +30,19 @@ Extract `-mac-arm64.zip` and move `linku.app` to Applications. The Mac build use
 
 Press **Ctrl+K** on Windows or **⌘K** on macOS to search previous sessions. linku stores history and attachments on your computer. Depending on your CLI configuration, prompts, files and command output may go to a model provider.
 
+## Move personal settings
+
+Click your name in the sidebar to export or import an encrypted settings file. Google and Apple sign-in are optional and require a configured Supabase project. Cloud transfers are manual. A restore shows a preview before applying it. Prompt snippets are opt-in. Chats, project contents, credentials and grants stay local. See the [setup guide in Chinese](account.md).
+
+Opening the Codex model selector reads the chosen provider’s catalog and keeps accounts separate. Refresh after changing a key or provider. If your gateway does not list models, enter a model ID manually.
+
 ## Connect an iPhone
 
-The iPhone download is an **Xcode project**. You’ll need a Mac with Xcode 16 or later, an iPhone running iOS 17 or later, a [self-hosted relay](iphone.md#自建个人中转) and linku 1.6 or later running on an awake computer.
+The iPhone download is an **Xcode project**. You’ll need a Mac with Xcode 16 or later, an iPhone running iOS 17 or later, a [self-hosted relay](iphone.md#自建个人中转) and linku 1.7 or later running on an awake computer.
 
 1. Extract `-ios-source.zip`, open `linku.xcodeproj` and select your signing team under **Signing & Capabilities**. Select your iPhone and press **⌘R**. See the [device setup guide](../ios/README.md) for signing details.
 2. On the desktop, open **设置 → 设备配对 → 手机远程** (Settings → Device pairing → Phone remote). Connect your relay, then choose **配对手机** (Pair phone) and scan the code inside the linku app.
 3. Under **会话与权限** (Sessions and permissions), select the sessions to share and save. Enable messaging and tool approvals separately. New devices start with an empty session list.
+4. Enable model selection and diff review as needed. Grant individual projects under **授权项目** for file browsing and downloads, uploads of new files (8 MiB per file), or a separate remote terminal. Shell commands run with your desktop account privileges and can access files outside the project. The desktop reconnects after relay downtime without replaying messages or commands.
 
 [Build from source](development.md) · [Report an issue](https://github.com/guotuLuo/linku/issues) · [AGPL-3.0](../LICENSE)

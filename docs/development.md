@@ -22,6 +22,12 @@ BULLBEAR_DATA="$(mktemp -d)" npm start
 
 为兼容旧部署，环境变量沿用 `BULLBEAR_*` 前缀。
 
+## 验证桌面和 iPhone
+
+- `npm run build` 后运行 `node scripts/desktop-appearance.cjs`，可在命令末尾提供打包后的可执行文件路径。脚本使用临时工作区检查标题栏、会话、代码高亮、深浅色和窄窗口。设置 `LINKU_SCREENSHOTS` 可将截图保存在指定目录。
+- Windows 下用 `node scripts/interaction.cjs` 验证键盘、菜单、输入历史和终端。`node scripts/phone-desktop.cjs` 验证一次性配对、授权、中转重启、重新打开应用和撤销。两者都使用隔离数据。
+- GitHub Actions 的 `macOS release verification` 从指定提交构建 Apple Silicon 版，验证解压后的签名并启动应用。`iOS verification` 先检查 Swift 与桌面互通，再构建 iOS 设备目标并用模拟器联调。这些流程手动启动，不需要个人配对码或 Apple 签名材料。
+
 ## 代码入口
 
 | 位置 | 用途 |
@@ -45,6 +51,10 @@ BULLBEAR_DATA="$(mktemp -d)" npm start
 | 命令 | 覆盖范围 |
 | --- | --- |
 | `npm run smoke` | 浏览器主流程、设备、权限和窄屏 |
+| `node scripts/interaction.cjs` | 菜单方向键、输入历史、焦点返回、空白处关闭、侧栏会话切换和分屏 |
+| `node scripts/account-ui.cjs` | 模拟系统保存框、账号服务和授权回调，覆盖昵称、加密迁移、预览、云端版本和退出 |
+| `node scripts/desktop-appearance.cjs <可执行文件>` | 隔离账号和模型服务，验证浅色与深色、紧凑窗口、配置切换和个人资料。用 `LINKU_SCREENSHOTS` 指定截图目录 |
+| `npm run smoke -- --operations` | 任务列表、交互计划、技能、只读审查、分屏差异和项目预设 |
 | `npm run smoke -- --desk` | 文档、检索、改问、接力、记忆、导出、文件编辑和分块审阅 |
 | `npm run smoke -- --attachments` | 多文件选择、长文本、图片缩放与回看 |
 | `npm run smoke -- --electron` | Electron 窗口 |
