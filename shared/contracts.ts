@@ -530,7 +530,7 @@ export interface Api {
   claim: Endpoint<{ code: string }, { token: string }>
   pair: Endpoint<{ name: string; role: DeviceRole }, Invite>
   'cancel-pair': Endpoint<Empty>
-  'phone-connect': Endpoint<{ action: 'configure' | 'start' | 'stop'; origin?: string; token?: string }>
+  'phone-connect': Endpoint<{ action: 'configure' | 'start' | 'stop' | 'discover' | 'hide'; origin?: string; token?: string }>
   'phone-invite': Endpoint<{ name: string; personal?: boolean }, { id: string; code: string; expires: number }>
   'remote-rights': Endpoint<ById & RemoteRights>
   'remote-action': Endpoint<

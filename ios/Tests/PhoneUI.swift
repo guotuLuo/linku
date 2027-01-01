@@ -35,6 +35,11 @@ final class PhoneUI: XCTestCase {
             tap(app.buttons["完成"].firstMatch)
         }
         try await checkUpdates()
+        tap(app.buttons["账号登录"].firstMatch)
+        XCTAssertTrue(app.textFields["粘贴登录配置"].firstMatch.waitForExistence(timeout: 10))
+        try await Task.sleep(for: .milliseconds(500))
+        _ = try await fixture("sign-in")
+        tap(app.buttons["取消"].firstMatch)
         tap(app.buttons["输入配对码"])
         let field = app.secureTextFields.firstMatch
         tap(field)

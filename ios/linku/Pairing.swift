@@ -1,4 +1,5 @@
 import SwiftUI
+import AuthenticationServices
 import VisionKit
 import AVFoundation
 
@@ -9,6 +10,7 @@ struct Pairing: View {
     @State private var scanning = false
     @State private var code = ""
     @State private var manual = false
+    @State private var login = false
     @State private var invite: Device?
     @FocusState private var focused: Bool
 
@@ -50,7 +52,7 @@ struct Pairing: View {
             }
             Text(invite == nil ? "连接你的电脑" : "确认连接")
                 .font(.title.bold()).padding(.bottom, 9)
-            Text(invite?.address ?? "在电脑的「我 › 设备配对」中生成二维码")
+            Text(invite?.address ?? "使用同一账号登录，或扫描电脑上的配对码")
                 .font(.subheadline)
                 .multilineTextAlignment(.center)
                 .foregroundStyle(.secondary)
@@ -84,9 +86,15 @@ struct Pairing: View {
                         Label("扫描二维码", systemImage: "qrcode.viewfinder")
                     }
                     .buttonStyle(CallToAction())
-                    Button { manual = true } label: {
-                        Label("输入配对码", systemImage: "keyboard").frame(minHeight: 44)
-                    }
+                    HStack(spacing: 22) {
+                        Button { login = true } label: {
+                            Label("账号登录", systemImage: "person").frame(minHeight: 44)
+                        }
+                        Divider().frame(height: 14)
+                        Button { manual = true } label: {
+                            Label("输入配对码", systemImage: "keyboard").frame(minHeight: 44)
+                        }
+                    }.font(.subheadline.weight(.medium))
                 }
                 Label("消息在你的设备上加密", systemImage: "lock.shield")
                     .font(.footnote).foregroundStyle(.secondary).padding(.top, 12)
@@ -97,6 +105,7 @@ struct Pairing: View {
         }
         .background(Backdrop())
         .sheet(isPresented: $updates) { SoftwareUpdate() }
+        .sheet(isPresented: $login) { DirectLogin() }
         .fullScreenCover(isPresented: $scanning) {
             ZStack {
                 Camera { value in
@@ -184,6 +193,135 @@ private struct Camera: UIViewControllerRepresentable {
         func dataScanner(_ dataScanner: DataScannerViewController,
                          becameUnavailableWithError error: DataScannerViewController.ScanningUnavailable) {
             finish(nil)
+        }
+    }
+}
+
+private struct DirectLogin: View {
+    @EnvironmentObject private var store: Store
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.webAuthenticationSession) private var browser
+    @AppStorage("linkuLoginService") private var saved = ""
+    @State private var config = ""
+    @State private var account: AccountDirectory.Identity?
+    @State private var computers: [AccountDirectory.Computer] = []
+    @State private var working = false
+    @State private var issue = ""
+    @FocusState private var editing: Bool
+
+    private var service: AccountDirectory? { try? AccountDirectory(config) }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                if let service {
+                    Section {
+                        LabeledContent("账号服务", value: String(service.origin.dropFirst(8)))
+                            .font(.subheadline)
+                        Button("更换登录配置") {
+                            leave()
+                            config = ""
+                            saved = ""
+                            issue = ""
+                        }
+                    }
+                    if let account {
+                        Section("选择电脑") {
+                            if computers.isEmpty {
+                                Text("没有在线的电脑。请核对账号和电脑上的免扫码设置。")
+                                    .font(.subheadline).foregroundStyle(.secondary)
+                            }
+                            ForEach(computers) { pc in
+                                Button {
+                                    run {
+                                        let invitation = try await service.prepare(pc, for: account)
+                                        await store.connect(invitation)
+                                        if let message = store.problem, store.device == nil {
+                                            store.problem = nil
+                                            issue = message
+                                        }
+                                    }
+                                } label: {
+                                    HStack(spacing: 12) {
+                                        Image(systemName: "desktopcomputer").font(.title3)
+                                        VStack(alignment: .leading, spacing: 5) {
+                                            Text(pc.platform).foregroundStyle(.primary)
+                                            Text(verbatim: pc.relay).font(.caption).foregroundStyle(.secondary)
+                                        }
+                                        Spacer()
+                                        Image(systemName: "chevron.right").font(.caption).foregroundStyle(.tertiary)
+                                    }.padding(.vertical, 4).contentShape(.rect)
+                                }
+                            }
+                            Button("刷新列表") { run { computers = try await service.list(account) } }
+                        }
+                    } else {
+                        Section {
+                            Button(service.provider == "apple" ? "使用 Apple 登录" : "使用 Google 登录") {
+                                run {
+                                    let flow = try service.begin()
+                                    let callback = try await browser.authenticate(using: flow.url, callbackURLScheme: "linku")
+                                    let identity = try await service.verify(flow, callback: callback)
+                                    config = config.trimmingCharacters(in: .whitespacesAndNewlines)
+                                    saved = config
+                                    account = identity
+                                    computers = try await service.list(identity)
+                                }
+                            }
+                        } footer: {
+                            Text("请确认账号服务地址。登录后选择电脑，就能查看和续聊该电脑的全部未归档会话。")
+                        }
+                    }
+                } else {
+                    Section {
+                        TextField("粘贴登录配置", text: $config)
+                            .textInputAutocapitalization(.never).autocorrectionDisabled().focused($editing)
+                            .submitLabel(.done)
+                    } header: {
+                        Text("首次设置")
+                    } footer: {
+                        Text("在电脑的「我 › 设备配对」中开启「同账号免扫码连接」，点「复制登录配置」。")
+                    }
+                    if !config.isEmpty {
+                        Section {
+                            Text("需要公开的登录配置，请勿粘贴密码或中转密钥。")
+                                .font(.footnote).foregroundStyle(.secondary)
+                            Button("清空") { config = "" }
+                        }
+                    }
+                }
+                if working { ProgressView().frame(maxWidth: .infinity) }
+                if !issue.isEmpty { Text(issue).foregroundStyle(.red).font(.subheadline) }
+            }
+            .navigationTitle("账号登录")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
+            }
+            .disabled(working)
+        }
+        .interactiveDismissDisabled(working)
+        .onAppear { if saved.isEmpty { editing = true } else { config = saved } }
+        .onDisappear { leave() }
+    }
+
+    private func leave() {
+        if let account, let service { Task { await service.end(account) } }
+        account = nil
+        computers = []
+    }
+
+    private func run(_ action: @escaping @MainActor () async throws -> Void) {
+        guard !working else { return }
+        working = true
+        issue = ""
+        Task { @MainActor in
+            defer { working = false }
+            do { try await action() }
+            catch ASWebAuthenticationSessionError.canceledLogin { }
+            catch is CancellationError { }
+            catch let e as LinkError { issue = e.message }
+            catch { issue = "暂时无法登录，请检查网络和账号服务。" }
         }
     }
 }

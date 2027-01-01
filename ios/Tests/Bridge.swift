@@ -165,6 +165,41 @@ struct Bridge {
         revoke.epoch = archive.epoch
         revoke.time = archive.time
         _ = try await Transport.call(revoke, using: phone)
-        print("Swift / Node pairing, 1032 sessions, diff, model, file transfer, shell, approve, answer, stop and revoke passed")
+        guard let config = readLine(), let port = readLine().flatMap(Int.init) else { throw LinkError("No account fixture") }
+        precondition((try? AccountDirectory(code)) == nil)
+        precondition((try? AccountDirectory(config.replacingOccurrences(of: "sb_publishable_", with: "sb_secret_"))) == nil)
+        precondition((try? AccountDirectory(config.replacingOccurrences(of: "supabase.co", with: "invalid.local"))) == nil)
+        let service = try AccountDirectory(config) { request in
+            guard let url = request.url, url.host == "example-fixture.supabase.co",
+                  var parts = URLComponents(url: url, resolvingAgainstBaseURL: false) else {
+                throw LinkError("Expected an isolated fixture service")
+            }
+            parts.scheme = "http"
+            parts.host = "127.0.0.1"
+            parts.port = port
+            var local = request
+            local.url = parts.url
+            return try await URLSession.shared.data(for: local)
+        }
+        let signIn = try service.begin()
+        let query = URLComponents(url: signIn.url, resolvingAgainstBaseURL: false)?.queryItems
+        let challenge = query?.first(where: { $0.name == "code_challenge" })?.value
+        guard let challenge, let url = URL(string: "linku://phone/sign-in?code=" + challenge) else {
+            throw LinkError("Missing challenge")
+        }
+        let account = try await service.verify(signIn, callback: url)
+        let hosts = try await service.list(account)
+        guard hosts.count == 1, let pc = hosts.first else { throw LinkError("Account isolation failed") }
+        let ticket = try await service.prepare(pc, for: account)
+        let personal = try await Transport.pair(ticket)
+        await service.end(account)
+        let full = try await Transport.call(Request(.sync), using: personal)
+        precondition(full.view?.signedIn == true && full.view?.records.count == 1032)
+        precondition(full.view?.rights.terminal != true && full.view?.rights.approve == false)
+        var logout = Request(.logout)
+        logout.epoch = full.epoch
+        logout.time = full.time
+        _ = try await Transport.call(logout, using: personal)
+        print("Swift / Node same-account login, pairing, 1032 sessions, diff, model, file transfer, shell, approve, answer, stop and revoke passed")
     }
 }

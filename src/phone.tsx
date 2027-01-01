@@ -3,7 +3,7 @@ import { Check, ChevronDown, Copy, QrCode, Smartphone, Unplug, RefreshCw } from 
 import QRCode from 'qrcode'
 import type { PhoneStatus } from '../shared/phone'
 import { errorMessage, type Save, type Snapshot } from '../shared/contracts'
-import { Banner } from './ui'
+import { Banner, Switch } from './ui'
 import { api } from './api'
 
 const phaseText = {
@@ -22,6 +22,7 @@ export function PhonePanel({ data, save, status }: { data: Snapshot; save: Save;
     [personal, trust] = useState(false),
     [error, fail] = useState(''),
     [copied, copy] = useState(false),
+    [serviceCopied, copiedService] = useState(false),
     [busy, wait] = useState(false),
     [pairedId, acknowledge] = useState(''),
     [invite, set] = useState<{ qr: string; id: string; code: string; expires: number } | null>(null)
@@ -57,12 +58,14 @@ export function PhonePanel({ data, save, status }: { data: Snapshot; save: Save;
       wait(false)
     }
   }
-  function connect(action: 'start' | 'stop' | 'configure') {
+  function connect(action: 'start' | 'stop' | 'configure' | 'discover' | 'hide') {
     return perform(async () => {
       await save(
         'phone-connect',
         action === 'configure' ? { action, origin: origin.trim(), token: token.trim() } : { action }
       )
+      copiedService(false)
+      if (action === 'discover' || action === 'hide') return
       update('')
       configure(false)
       acknowledge('')
@@ -161,6 +164,60 @@ export function PhonePanel({ data, save, status }: { data: Snapshot; save: Save;
               保存并连接
             </button>
           </div>
+        )}
+        {!!status.provider && !config && (online || status.discovery) && (
+          <>
+            <Switch
+              label="同账号免扫码连接"
+              on={!!status.discovery}
+              set={(on) => {
+                if (!busy) void connect(on ? 'discover' : 'hide')
+              }}
+              detail={
+                status.discovery === 'ready'
+                  ? '在 iPhone 点「账号登录」，用同一账号选择此电脑。关闭后不再接受新连接。'
+                  : status.discovery === 'unavailable'
+                    ? '设备目录不可用。请检查登录状态和 phone-directory.sql 配置。'
+                    : status.discovery === 'paused'
+                      ? '重新连接中转服务后恢复。'
+                      : status.discovery === 'connecting'
+                        ? '正在登记电脑…'
+                        : '允许同账号的 iPhone 同步全部会话和项目。账号服务会保存中转地址、系统类型和临时公钥。'
+              }
+            />
+            {status.discovery === 'unavailable' && (
+              <div className="prefRow">
+                <span>设备目录</span>
+                <button className="outline" disabled={busy} onClick={() => connect('discover')}>
+                  <RefreshCw size={14} />
+                  重试
+                </button>
+              </div>
+            )}
+            {status.discovery === 'ready' && (
+              <div className="prefRow">
+                <div>
+                  <strong>手机登录配置</strong>
+                  <small>首次使用时粘贴到 iPhone。仅含账号服务的公开配置。</small>
+                </div>
+                <button
+                  className="outline"
+                  disabled={busy}
+                  onClick={() =>
+                    perform(async () => {
+                      const { phoneService } = await api('account', { op: 'phone-service' })
+                      if (!phoneService) throw Error('请重新登录')
+                      await navigator.clipboard.writeText(phoneService)
+                      copiedService(true)
+                    })
+                  }
+                >
+                  {serviceCopied ? <Check size={14} /> : <Copy size={14} />}
+                  {serviceCopied ? '已复制' : '复制登录配置'}
+                </button>
+              </div>
+            )}
+          </>
         )}
         {online && !config && (
           <div className="settingsStack">

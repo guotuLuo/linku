@@ -14,6 +14,7 @@ const expires = () => Math.floor(Date.now() / 1000) + 1800
 
 function cloudMock() {
   let phoneUser
+  const directory = new Map()
   let provider = 'google',
     verifier,
     record
@@ -80,6 +81,35 @@ function cloudMock() {
         assert.equal(url.searchParams.get('scope'), 'local')
         return new Response(null, { status: 204 })
       }
+      if (name === '/rest/v1/linku_phone_directory') {
+        const p = url.searchParams
+        if (init.method === 'POST') {
+          assert.equal(init.headers.get('prefer'), 'resolution=merge-duplicates,return=representation')
+          assert.equal(p.get('on_conflict'), 'owner,slot')
+          const row = JSON.parse(init.body)
+          assert.equal(row.owner, user().id)
+          assert.deepEqual(Object.keys(row).sort(), [
+            'desktop_key',
+            'expires_at',
+            'invitation',
+            'owner',
+            'phone_key',
+            'platform',
+            'relay',
+            'slot',
+          ])
+          assert.equal(row.phone_key, null)
+          assert.match(row.desktop_key, /^[A-Za-z0-9_-]{87}$/)
+          directory.set(row.slot, row)
+          return Response.json([row])
+        }
+        assert.equal(p.get('owner'), 'eq.' + user().id)
+        const row = directory.get(p.get('slot').slice(3))
+        if (!row || p.get('invitation') !== 'eq.' + row.invitation) return Response.json([])
+        if (init.method === 'DELETE') directory.delete(row.slot)
+        else assert.equal(init.method, 'GET')
+        return Response.json([row])
+      }
       assert.equal(name, '/rest/v1/linku_profiles')
       if (init.method !== 'POST') {
         assert.equal(url.searchParams.get('owner'), 'eq.' + user().id)
@@ -117,7 +147,7 @@ function cloudMock() {
     if (!same) phoneUser.id = '03332dc1-1694-4d7f-b705-3b1e2863f158'
     return 'one-time-test-code'
   }
-  return { account, traffic, phoneBrowser }
+  return { account, traffic, phoneBrowser, directory }
 }
 
 module.exports = { cloudMock, origin, publishable, vault }

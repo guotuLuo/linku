@@ -872,6 +872,81 @@ test('personal iPhone follows current and future threads and projects, separatel
   assert.equal((await phone.call({ op: 'signIn' })).status, 422)
 })
 
+test('same-account sign-in without a QR code joins using a one-use, owner-scoped desktop listing', async (t) => {
+  const { cloudMock, origin, publishable } = require('./account-fixture.cjs')
+  const { createECDH, hkdfSync } = require('node:crypto')
+  const { account, directory, traffic } = cloudMock()
+  const {
+    own,
+    post,
+    configure,
+    origin: relay,
+    restart,
+  } = await setup(t, undefined, { desktopAccount: account })
+  const ready = () => until(async () => (await own('state')).phone?.discovery === 'ready')
+  await configure()
+  await assert.rejects(own('phone-connect', { action: 'discover' }), /422/)
+  const { id } = await own('private', { engine: 'Codex', question: 'private-conversation' })
+  await own('account', { op: 'connect', origin, key: publishable })
+  await own('account', { op: 'login', provider: 'google' })
+  assert.equal(directory.size, 0)
+  assert.equal((await own('account', { op: 'state' })).phoneService, undefined)
+  await own('phone-connect', { action: 'discover' })
+  await ready()
+  const service = await own('account', { op: 'phone-service' })
+  assert.equal(service.phoneService, 'linku-login|' + origin + '|' + publishable + '|google')
+  const first = [...directory.values()][0]
+  assert.equal(first.relay, relay)
+  assert.doesNotMatch(JSON.stringify(first), /private-conversation|access-only|sb_publishable|email/)
+  const requests = traffic.length
+  await assert.rejects(post({ id: randomUUID(), box: 'a'.repeat(112) }), /401/)
+  assert.equal(traffic.length, requests)
+  function sign(row) {
+    const ecdh = createECDH('prime256v1')
+    row.phone_key = ecdh.generateKeys().toString('base64url')
+    const key = ecdh.computeSecret(Buffer.from(row.desktop_key, 'base64url'))
+    const secret = Buffer.from(
+      hkdfSync('sha256', key, row.invitation, 'linku/1/account-pairing', 32)
+    ).toString('base64url')
+    const deviceKey = newPhoneKey()
+    async function call(body, raw = deviceKey) {
+      const key = await phoneKey(raw)
+      const id = row.invitation
+      const box = await sealPhone(key, id, 'phone', { request: randomUUID(), ...body })
+      const reply = await post({ id, box })
+      return openPhone(key, id, 'desktop', reply.box)
+    }
+    return { pair: () => call({ op: 'pair', key: deviceKey }, secret), sync: () => call({ op: 'sync', id }) }
+  }
+  const wrong = sign(first)
+  first.owner = randomUUID()
+  await assert.rejects(wrong.pair(), /401/)
+  assert.equal((await own('state')).devices.length, 0)
+  await own('phone-connect', { action: 'hide' })
+  await own('phone-connect', { action: 'discover' })
+  await ready()
+  const listing = [...directory.values()].find((x) => x.invitation !== first.invitation)
+  const device = sign(listing)
+  assert.equal((await device.pair()).id, listing.invitation)
+  await ready()
+  assert.notEqual(directory.get(listing.slot).invitation, listing.invitation)
+  await assert.rejects(device.pair(), /401/)
+  const view = (await device.sync()).view
+  assert.equal(view.thread.turns[0].q, 'private-conversation')
+  assert.equal(view.signedIn, true)
+  assert.equal(view.rights.personal, true)
+  for (const key of ['approve', 'edit', 'terminal', 'upload', 'files', 'stop']) assert.ok(!view.rights[key])
+  await restart()
+  await ready()
+  assert.equal((await device.sync()).view.records.length, 1)
+  assert.equal((await own('state')).devices.length, 1)
+  const next = sign(directory.get(listing.slot))
+  await own('account', { op: 'logout' })
+  await assert.rejects(next.pair(), /401/)
+  assert.equal((await device.sync()).view.records.length, 0)
+  assert.equal((await own('state')).phone.discovery, undefined)
+})
+
 test('verified phone login binds to the exact desktop account and device, no bearer credentials leave desktop', async (t) => {
   const { cloudMock, origin, publishable } = require('./account-fixture.cjs')
   const { account, phoneBrowser } = cloudMock()

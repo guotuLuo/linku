@@ -302,9 +302,10 @@ async function start({
       )
   }
   const mobileProjects = phoneWorkspace(dir)
-  const library=phoneLibrary(
-    desktopDir ? [{name:'桌面',dir:desktopDir}, ...phonePlaces] : phonePlaces,
-    ()=>state.projects,dir
+  const library = phoneLibrary(
+    desktopDir ? [{ name: '桌面', dir: desktopDir }, ...phonePlaces] : phonePlaces,
+    () => state.projects,
+    dir
   )
   const personalPhones = !environment.BULLBEAR_POLICY_FILE && !org.sso && !policy.requireSSO
   function resetPhoneAccess(dev: StoredDevice) {
@@ -427,6 +428,7 @@ async function start({
       ? phoneLink({
           dir,
           vault,
+          directory: personalPhones ? personal.directory : undefined,
           changed: () => {
             structural = ++state.seq
           },
@@ -991,9 +993,14 @@ async function start({
       editGrants: host ? state.threads.filter(canEdit).map((t) => t.id) : undefined,
       accounts: host ? state.accounts.map(({ id, name }) => ({ id, name })) : [],
       remoteReady: host && !!remote,
-      phone: host && phones ? {
-        ...phones.status(), personalAvailable: personalPhones, provider: personalPhones ? personal.phoneIdentity()?.provider : undefined,
-      } : undefined,
+      phone:
+        host && phones
+          ? {
+              ...phones.status(),
+              personalAvailable: personalPhones,
+              provider: personalPhones ? personal.phoneIdentity()?.provider : undefined,
+            }
+          : undefined,
       engines: host ? engines.filter(enabled).map((name) => ({ name, found: !!installed[name] })) : [],
       running: host ? [...jobs.keys()] : [],
       activity: host ? Object.fromEntries(Array.from(jobs, ([k, ctl]) => [k, ctl.progress])) : {},
@@ -1506,6 +1513,8 @@ async function start({
     if (api === 'state') return snapshot(user)
     if (api === 'account') {
       requireThat(host && self && !closing)
+      if (b.op === 'logout' || b.op === 'forget') phones?.hide()
+      if (b.op === 'phone-service') requireThat(personalPhones && phones?.status().discovery === 'ready')
       const result = await personal.run(b as AccountRequest)
       if (['login', 'logout', 'forget'].includes(b.op as string)) {
         reconcilePhoneAccounts()
@@ -1652,16 +1661,36 @@ async function start({
       commit()
       return {}
     }
-    if(api==='phone-connect'||api==='phone-invite'){
-      requireThat(host&&phones)
-      if(api==='phone-invite'){
+    if (api === 'phone-connect' || api === 'phone-invite') {
+      requireThat(host && phones)
+      if (api === 'phone-invite') {
         pairs.clear()
-        const name=clean(b.name,28)
+        const name = clean(b.name, 28)
         requireThat(b.personal !== true || personalPhones)
-        try{return phones.issue(name, b.personal === true)}catch(e){invalid(errorMessage(e),409)}
+        try {
+          return phones.issue(name, b.personal === true)
+        } catch (e) {
+          invalid(errorMessage(e), 409)
+        }
       }
-      requireThat(b.action==='configure'||b.action==='start'||b.action==='stop')
-      try {phones.control(b.action,b.origin,b.token)}catch{invalid('请检查中转地址和连接密钥',422)}
+      if (b.action === 'discover' || b.action === 'hide') {
+        requireThat(personalPhones)
+        if (b.action === 'discover') {
+          requireThat(
+            personal.phoneIdentity() && phones.status().phase === 'online',
+            '请先登录并连接中转服务',
+            422
+          )
+          phones.discover()
+        } else phones.hide()
+        return {}
+      }
+      requireThat(b.action === 'configure' || b.action === 'start' || b.action === 'stop')
+      try {
+        phones.control(b.action, b.origin, b.token)
+      } catch {
+        invalid('请检查中转地址和连接密钥', 422)
+      }
       return {}
     }
     if (api === 'remote-rights') {
@@ -3754,8 +3783,8 @@ async function start({
     close() {
       closing = true
       views.select([])
-      personal.close()
       phones?.close()
+      personal.close()
       relay.close()
       terminal.close()
       for (const j of jobs.values()) j.abort()

@@ -2,6 +2,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { personalRights } from './mobile'
+import { phoneDirectory, type DirectoryAccess, type PersonalGrant } from './phone-directory'
 import type { StoredDevice } from './types'
 import {
   newPhoneKey,
@@ -19,7 +20,7 @@ export interface Vault {
   encryptString(value: string): Buffer
   decryptString(value: Buffer): string
 }
-type Config = { origin: string; token: string; enabled: boolean }
+type Config = { origin: string; token: string; enabled: boolean; grant?: PersonalGrant }
 interface Options {
   dir: string
   vault: Vault
@@ -28,6 +29,7 @@ interface Options {
   accept: (device: StoredDevice) => void
   handle: (device: StoredDevice, body: PhoneRequest, check: () => void) => Promise<PhoneResult>
   disconnected?: () => void
+  directory?: DirectoryAccess
 }
 function config(origin: unknown, token: unknown, enabled = true): Config {
   if (typeof origin !== 'string' || typeof token !== 'string' || !/^[A-Za-z0-9_-]{43}$/.test(token))
@@ -52,7 +54,8 @@ function config(origin: unknown, token: unknown, enabled = true): Config {
 
 // No listener, reverse proxy or desktop access token. The relay cannot pick an API,
 // a filesystem path or a launcher. A device key authenticates one device only.
-export function phoneLink({ dir, vault, changed, device, accept, handle, disconnected }: Options) {
+export function phoneLink({ dir, vault, changed, device, accept, handle, disconnected, directory }: Options) {
+  const registry = phoneDirectory(directory, changed)
   const file = path.join(dir, 'phone.bin')
   const setup = path.join(dir, 'phone-setup.json')
   let settings: Config | undefined, socket: WebSocket | undefined
@@ -63,10 +66,19 @@ export function phoneLink({ dir, vault, changed, device, accept, handle, disconn
   let wake: (() => void) | undefined
   let invite: { id: string; name: string; expires: number; key: string; personal: boolean } | undefined
   const used = new Map<string, number>()
-  const status = (): PhoneStatus => ({ phase, origin: settings?.origin ?? '' })
+  const status = (): PhoneStatus => ({
+    phase,
+    origin: settings?.origin ?? '',
+    discovery:
+      settings?.grant && settings.grant.owner === directory?.binding()
+        ? registry.state() || 'paused'
+        : undefined,
+  })
   const update = (value: PhoneStatus['phase']) => {
     if (phase !== value) {
       phase = value
+      if (phase === 'online' && settings?.grant) registry.start(settings.grant, settings.origin)
+      else registry.stop()
       changed()
     }
   }
@@ -79,6 +91,7 @@ export function phoneLink({ dir, vault, changed, device, accept, handle, disconn
     invite = undefined
   }
   function detach() {
+    registry.stop()
     disconnected?.()
     epoch = randomUUID()
     used.clear()
@@ -93,16 +106,19 @@ export function phoneLink({ dir, vault, changed, device, accept, handle, disconn
   async function processBox(id: string, box: string, ws: WebSocket) {
     const pending = invite?.id === id ? invite : undefined
     const dev = pending ? undefined : device(id)
-    const raw = pending?.key || (dev?.phoneKey && vault.decryptString(Buffer.from(dev.phoneKey, 'base64')))
+    const claim = !pending && !dev ? await registry.claim(id) : undefined
+    const raw =
+      pending?.key ||
+      claim?.key ||
+      (dev?.phoneKey && vault.decryptString(Buffer.from(dev.phoneKey, 'base64')))
     if (!raw) return
     const key = await phoneKey(raw)
     const data = (await openPhone(key, id, 'phone', box)) as PhoneRequest
     if (typeof data?.request !== 'string' || !uuid.test(data.request) || ws !== socket) return
     const response: PhoneResponse = { request: data.request, epoch, time: Date.now() }
-    if (pending) {
+    if (pending || claim) {
       if (
-        invite !== pending ||
-        pending.expires <= Date.now() ||
+        (pending && (invite !== pending || pending.expires <= Date.now())) ||
         data.op !== 'pair' ||
         typeof data.key !== 'string' ||
         !/^[A-Za-z0-9_-]{43}$/.test(data.key) ||
@@ -110,17 +126,22 @@ export function phoneLink({ dir, vault, changed, device, accept, handle, disconn
       )
         return
       // No await between consuming the invitation and persisting the new device.
-      cancel()
+      if (claim && !claim.consume()) return
+      if (pending) cancel()
       accept({
         id,
-        name: pending.name,
+        name: pending?.name || '我的 iPhone',
+        ownerBinding: claim?.owner,
         role: 'mobile',
         user: 'owner',
         relay: true,
         hash: '',
         phoneKey: vault.encryptString(data.key).toString('base64'),
         expires: Date.now() + 7 * 86400000,
-        rights: pending.personal ? personalRights() : { ids: [], reply: false, approve: false, stop: false },
+        rights:
+          pending?.personal || claim
+            ? personalRights()
+            : { ids: [], reply: false, approve: false, stop: false },
       })
       response.id = id
     } else {
@@ -253,6 +274,13 @@ export function phoneLink({ dir, vault, changed, device, accept, handle, disconn
         if (fs.existsSync(file)) {
           const old = JSON.parse(vault.decryptString(fs.readFileSync(file)))
           settings = config(old.origin, old.token, old.enabled === true)
+          if (
+            typeof old.grant?.owner === 'string' &&
+            old.grant.owner === directory?.binding() &&
+            typeof old.grant.slot === 'string' &&
+            uuid.test(old.grant.slot)
+          )
+            settings.grant = { owner: old.grant.owner, slot: old.grant.slot }
         } else if (fs.existsSync(setup)) {
           const info = fs.lstatSync(setup)
           if (!info.isFile() || info.size > 4096) throw Error()
@@ -264,6 +292,20 @@ export function phoneLink({ dir, vault, changed, device, accept, handle, disconn
       } catch {
         update('refused')
       }
+    },
+    hide() {
+      registry.stop()
+      if (settings?.grant) {
+        save({ ...settings, grant: undefined })
+        changed()
+      }
+    },
+    discover() {
+      const owner = directory?.binding()
+      if (!owner || !settings || phase !== 'online') throw Error('请先登录并连接中转服务')
+      const grant = settings.grant?.owner === owner ? settings.grant : { owner, slot: randomUUID() }
+      save({ ...settings, grant })
+      registry.start(grant, settings.origin)
     },
     control(action: unknown, origin: unknown, token: unknown) {
       const next = action === 'configure' ? config(origin, token) : settings

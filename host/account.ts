@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto'
 import type { Workspace } from './types'
 import type { Vault } from './phone'
 import { CloudAccount, type DesktopAccount } from './cloud-account'
+import type { DirectoryAccess } from './phone-directory'
 import {
   openProfile,
   portableProfile,
@@ -110,6 +111,8 @@ export function personalAccount(options: {
     }
     if (!cloud) profileError('本机系统密钥库不可用')
     switch (action.op) {
+      case 'phone-service':
+        return { ...status(), phoneService: cloud.phoneService() }
       case 'connect':
         await cloud.connect(action.origin, action.key)
         return status()
@@ -130,7 +133,22 @@ export function personalAccount(options: {
         return profileError('不支持的账号操作')
     }
   }
+  const directory: DirectoryAccess = {
+    binding: () => cloud?.phoneIdentity()?.binding,
+    async exchange(op, listing, signal) {
+      if (!cloud || closed) profileError('账号服务未连接')
+      if (op === 'remove') return cloud.directory(op, listing, signal)
+      if (busy) profileError('请等待当前账号操作完成')
+      busy = true
+      try {
+        return await cloud.directory(op, listing, signal)
+      } finally {
+        busy = false
+      }
+    },
+  }
   return {
+    directory,
     phoneIdentity: () => cloud?.phoneIdentity(),
     cancelPhone: (id: string) => cloud?.cancelPhone(id),
     async phoneLogin(device: string, ticket?: string, code?: string) {

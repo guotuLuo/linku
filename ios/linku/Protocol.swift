@@ -287,17 +287,21 @@ struct Device: Codable {
             .split(separator: "|", omittingEmptySubsequences: false).map(String.init)
         let invalid = LinkError("请扫描电脑上「设备配对」里的 linku 二维码")
         guard value.utf8.count <= 512, parts.count == 4, parts[0] == "linku1",
-              let url = URL(string: parts[1]), let host = url.host, !host.isEmpty,
-              url.user == nil, url.password == nil, url.query == nil, url.fragment == nil,
-              url.path.isEmpty, url.absoluteString == parts[1],
               UUID(uuidString: parts[2])?.uuidString.lowercased() == parts[2],
               let secret = Data(base64URL: parts[3]), secret.count == 32 else { throw invalid }
+        return try Device(origin: relay(parts[1]), id: parts[2], key: secret)
+    }
+
+    static func relay(_ value: String) throws -> URL {
+        guard value.utf8.count < 400, let url = URL(string: value), let host = url.host, !host.isEmpty,
+              url.user == nil, url.password == nil, url.query == nil, url.fragment == nil,
+              url.path.isEmpty, url.absoluteString == value else { throw LinkError("中转地址无效") }
         var secure = url.scheme == "https"
         #if LINKU_TESTS || (DEBUG && targetEnvironment(simulator))
         secure = secure || (url.scheme == "http" && host == "127.0.0.1")
         #endif
         guard secure else { throw LinkError("中转地址必须使用 HTTPS") }
-        return Device(origin: url, id: parts[2], key: secret)
+        return url
     }
 }
 

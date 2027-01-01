@@ -23,6 +23,10 @@ struct Transport {
         return URLSession(configuration: config, delegate: NoRedirect(), delegateQueue: nil)
     }()
 
+    static func accountData(_ request: URLRequest) async throws -> (Data, URLResponse) {
+        try await session.data(for: request)
+    }
+
     static func pair(_ invitation: Device) async throws -> Device {
         let key = SymmetricKey(size: .bits256).withUnsafeBytes { Data($0) }
         var message = Request(.pair)

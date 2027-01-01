@@ -14,6 +14,8 @@ const simulator = process.argv[2] === '--simulator'
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 async function verify() {
   const { startRelay } = await import('../relay/server.mjs')
+  const { cloudMock, origin: service, publishable } = require('../tests/account-fixture.cjs')
+  const { account, directory } = cloudMock()
   const token = newPhoneKey()
   const relayConfig = {
     digest: createHash('sha256').update(token).digest('hex'),
@@ -105,6 +107,7 @@ async function verify() {
     host = await start({
       dir: path.join(dir, 'workspace'),
       desktopDir: simulator ? desktop : undefined,
+      desktopAccount: simulator ? undefined : account,
       environment: {},
       makeCatalog: () => ({
         list: async () => [local],
@@ -207,6 +210,7 @@ async function verify() {
       assert.ok(PHONE && RUNNER_TEMP && process.platform === 'darwin')
       const captures = new Set([
         'sessions',
+        'sign-in',
         'conversation',
         'review',
         'device',
@@ -398,6 +402,51 @@ async function verify() {
       console.log('iPhone Simulator UI passed')
       return
     }
+    await own('account', { op: 'connect', origin: service, key: publishable })
+    await own('account', { op: 'login', provider: 'google' })
+    await own('phone-connect', { action: 'discover' })
+    for (let i = 0; i < 100 && (await own('state')).phone.discovery !== 'ready'; i++) await sleep(50)
+    const { phoneService } = await own('account', { op: 'phone-service' })
+    assert.equal(directory.size, 1)
+    const row = [...directory.values()][0]
+    let signedOut = false
+    // Serve only synthetic login and directory data to the isolated Swift binary.
+    fixture = http.createServer(async (req, res) => {
+      const url = new URL(req.url, 'http://127.0.0.1')
+      const content = []
+      for await (const bytes of req) content.push(bytes)
+      const raw = Buffer.concat(content).toString()
+      const body = raw ? JSON.parse(raw) : undefined
+      const send = (obj) => {
+        res.setHeader('content-type', 'application/json')
+        res.end(JSON.stringify(obj))
+      }
+      assert.equal(req.headers.apikey, publishable)
+      if (url.pathname === '/auth/v1/token') {
+        assert.equal(req.method, 'POST')
+        assert.equal(url.searchParams.get('grant_type'), 'pkce')
+        assert.equal(createHash('sha256').update(body.code_verifier).digest('base64url'), body.auth_code)
+        return send({ access_token: 'device-test-session' })
+      }
+      assert.equal(req.headers.authorization, 'Bearer device-test-session')
+      if (url.pathname === '/auth/v1/user')
+        return send({ id: row.owner, app_metadata: { provider: 'google' } })
+      if (url.pathname === '/auth/v1/logout') {
+        assert.equal(url.searchParams.get('scope'), 'local')
+        signedOut = true
+        return send({})
+      }
+      assert.equal(url.pathname, '/rest/v1/linku_phone_directory')
+      assert.equal(url.searchParams.get('owner'), 'eq.' + row.owner)
+      if (req.method === 'GET') return send([row, { ...row, owner: require('node:crypto').randomUUID() }])
+      assert.equal(req.method, 'PATCH')
+      for (const name of ['slot', 'invitation', 'desktop_key'])
+        assert.equal(url.searchParams.get(name), 'eq.' + row[name])
+      assert.deepEqual(Object.keys(body), ['phone_key'])
+      row.phone_key = body.phone_key
+      return send([row])
+    })
+    await new Promise((resolve, reject) => fixture.once('error', reject).listen(0, '127.0.0.1', resolve))
     const swift = spawn(process.argv[2], [], { stdio: ['pipe', 'inherit', 'inherit'] })
     let exited = false
     const result = new Promise((resolve, reject) => {
@@ -424,12 +473,14 @@ async function verify() {
           stop: true,
         })
         const second = await own('phone-invite', { name: '个人手机', personal: true })
-        swift.stdin.end(second.code + '\n')
+        swift.stdin.end([second.code, phoneService, fixture.address().port, ''].join('\n'))
         break
       }
       await sleep(45)
     }
     assert.equal(await result, 0)
+    assert.ok(signedOut)
+    assert.notEqual(directory.get(row.slot)?.invitation, row.invitation)
     assert.deepEqual(executions, [true, false])
     assert.deepEqual(fs.readFileSync(path.join(project, 'iPhone.bin')), Buffer.alloc(49157, 42))
     assert.equal((await own('state')).devices.length, 0)

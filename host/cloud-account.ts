@@ -5,6 +5,7 @@ import { listenLocal } from './loopback'
 import fs from 'node:fs'
 import path from 'node:path'
 import type { Vault } from './phone'
+import type { Listing } from './phone-directory'
 import type { CloudRevision, Provider } from '../shared/account'
 import { profileError, profileLimit } from './portable-profile'
 
@@ -174,6 +175,73 @@ export class CloudAccount {
       .update(JSON.stringify([c.origin, c.login.id]))
       .digest('hex')
     return { provider: c.login.provider, binding }
+  }
+  phoneService() {
+    const c = this.config
+    if (!c?.login) profileError('请先在电脑上登录')
+    // This is the public client configuration. It confers no access.
+    return ['linku-login', c.origin, c.key, c.login.provider].join('|')
+  }
+  async directory(op: 'publish' | 'read' | 'remove', listing: Listing, signal?: AbortSignal) {
+    if (this.phoneIdentity()?.binding !== listing.owner) profileError('电脑账号已变化')
+    const login = op === 'remove' ? this.config?.login : await this.authorize()
+    const c = this.config
+    if (!login || !c || this.phoneIdentity()?.binding !== listing.owner) profileError('请重新登录')
+    const publish = op === 'publish'
+    const query = new URLSearchParams({
+      select: 'owner,slot,invitation,desktop_key,phone_key,relay,expires_at',
+    })
+    if (publish) query.set('on_conflict', 'owner,slot')
+    else {
+      query.set('owner', 'eq.' + login.id)
+      query.set('slot', 'eq.' + listing.slot)
+      query.set('invitation', 'eq.' + listing.invitation)
+    }
+    const response = await this.request(
+      c,
+      '/rest/v1/linku_phone_directory?' + query,
+      {
+        method: publish ? 'POST' : op === 'read' ? 'GET' : 'DELETE',
+        headers: {
+          authorization: 'Bearer ' + login.access,
+          'Content-Type': 'application/json',
+          Prefer: publish ? 'resolution=merge-duplicates,return=representation' : 'return=representation',
+        },
+        body: publish
+          ? JSON.stringify({
+              owner: login.id,
+              slot: listing.slot,
+              invitation: listing.invitation,
+              platform:
+                process.platform === 'win32' ? 'Windows' : process.platform === 'darwin' ? 'Mac' : 'Linux',
+              relay: listing.relay,
+              desktop_key: listing.desktopKey,
+              phone_key: null,
+              expires_at: new Date(Date.now() + 15 * 60000).toISOString(),
+            })
+          : undefined,
+      },
+      signal
+    )
+    if (!response.ok) profileError('账号设备目录不可用')
+    if (op === 'remove') return
+    const rows = await response.json()
+    const item = Array.isArray(rows) && rows.length === 1 ? rows[0] : null
+    const expires = Date.parse(item?.expires_at)
+    if (
+      !item ||
+      item.owner !== login.id ||
+      item.slot !== listing.slot ||
+      item.invitation !== listing.invitation ||
+      item.relay !== listing.relay ||
+      item.desktop_key !== listing.desktopKey ||
+      !Number.isFinite(expires) ||
+      expires <= Date.now() ||
+      expires > Date.now() + 20 * 60000 ||
+      this.phoneIdentity()?.binding !== listing.owner
+    )
+      profileError('电脑目录已更新，请刷新后重试')
+    return typeof item.phone_key === 'string' ? item.phone_key : undefined
   }
   cancelPhone(device: string) {
     const item = this.phoneLogins.get(device)

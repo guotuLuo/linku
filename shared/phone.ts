@@ -15,6 +15,7 @@ import type {
 
 export interface PhoneStatus {
   personalAvailable?: boolean
+  discovery?: 'connecting' | 'ready' | 'unavailable' | 'paused'
   provider?: 'google' | 'apple'
   origin: string
   phase: 'off' | 'connecting' | 'online' | 'offline' | 'occupied' | 'refused'

@@ -20,6 +20,7 @@ export interface AccountStatus {
   local: boolean
   cloud: boolean
   service?: string
+  phoneService?: string
   providers?: Provider[]
   identity?: { email: string; provider: Provider }
   remote?: CloudRevision | null
@@ -27,7 +28,7 @@ export interface AccountStatus {
   message?: string
 }
 export type AccountRequest =
-  | { op: 'state' | 'forget' | 'logout' | 'cancel' | 'check' | 'discard' }
+  | { op: 'state' | 'phone-service' | 'forget' | 'logout' | 'cancel' | 'check' | 'discard' }
   | { op: 'connect'; origin: string; key: string }
   | { op: 'login'; provider: Provider }
   | { op: 'export'; passphrase: string; snippets: boolean }

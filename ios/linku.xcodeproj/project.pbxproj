@@ -18,6 +18,7 @@
 		75D1B60A0000000000000031 /* Workspace.swift in Sources */ = {isa = PBXBuildFile; fileRef = 75D1B60A000000000000001D /* Workspace.swift */; };
 		75D1B60A00000000000000C2 /* SoftwareUpdate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 75D1B60A00000000000000C1 /* SoftwareUpdate.swift */; };
 		75D1B60A00000000000000D2 /* Library.swift in Sources */ = {isa = PBXBuildFile; fileRef = 75D1B60A00000000000000D1 /* Library.swift */; };
+		75D1B60A00000000000000E2 /* AccountDirectory.swift in Sources */ = {isa = PBXBuildFile; fileRef = 75D1B60A00000000000000E1 /* AccountDirectory.swift */; };
 		75D1B60A00000000000000B1 /* ProjectTools.swift in Sources */ = {isa = PBXBuildFile; fileRef = 75D1B60A00000000000000A1 /* ProjectTools.swift */; };
 		75D1B60A00000000000000B2 /* Files.swift in Sources */ = {isa = PBXBuildFile; fileRef = 75D1B60A00000000000000A2 /* Files.swift */; };
 		75D1B60A00000000000000B3 /* Terminal.swift in Sources */ = {isa = PBXBuildFile; fileRef = 75D1B60A00000000000000A3 /* Terminal.swift */; };
@@ -38,6 +39,7 @@
 		75D1B60A000000000000001D /* Workspace.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Workspace.swift; sourceTree = "<group>"; };
 		75D1B60A00000000000000C1 /* SoftwareUpdate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SoftwareUpdate.swift; sourceTree = "<group>"; };
 		75D1B60A00000000000000D1 /* Library.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Library.swift; sourceTree = "<group>"; };
+		75D1B60A00000000000000E1 /* AccountDirectory.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AccountDirectory.swift; sourceTree = "<group>"; };
 		75D1B60A00000000000000A1 /* ProjectTools.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProjectTools.swift; sourceTree = "<group>"; };
 		75D1B60A00000000000000A2 /* Files.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Files.swift; sourceTree = "<group>"; };
 		75D1B60A00000000000000A3 /* Terminal.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Terminal.swift; sourceTree = "<group>"; };
@@ -87,6 +89,7 @@
 				75D1B60A000000000000001D /* Workspace.swift */,
 				75D1B60A00000000000000C1 /* SoftwareUpdate.swift */,
 				75D1B60A00000000000000D1 /* Library.swift */,
+				75D1B60A00000000000000E1 /* AccountDirectory.swift */,
 				75D1B60A00000000000000A1 /* ProjectTools.swift */,
 				75D1B60A00000000000000A2 /* Files.swift */,
 				75D1B60A00000000000000A3 /* Terminal.swift */,
@@ -113,6 +116,7 @@
 				75D1B60A0000000000000031 /* Workspace.swift in Sources */,
 				75D1B60A00000000000000C2 /* SoftwareUpdate.swift in Sources */,
 				75D1B60A00000000000000D2 /* Library.swift in Sources */,
+				75D1B60A00000000000000E2 /* AccountDirectory.swift in Sources */,
 				75D1B60A00000000000000B1 /* ProjectTools.swift in Sources */,
 				75D1B60A00000000000000B2 /* Files.swift in Sources */,
 				75D1B60A00000000000000B3 /* Terminal.swift in Sources */,
