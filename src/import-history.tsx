@@ -578,7 +578,7 @@ function BatchHistory({
                         ? '已复制'
                         : !r.source.installed || !r.resumable
                           ? '仅副本'
-                          : r.count + ' 轮'}
+                          : r.truncated ? '长会话' : r.count + ' 轮'}
                 </small>
               </span>
               {r.threadId ? (

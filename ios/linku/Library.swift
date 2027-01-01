@@ -382,7 +382,8 @@ private struct HistoryBrowser: View {
                 EngineMark(engine: row.engine)
                 VStack(alignment: .leading, spacing: 4) {
                     Text(row.title).font(.body.weight(.medium)).lineLimit(2)
-                    let detail = [row.project, labels[row.id], "\(row.count) 轮"].compactMap { $0 }
+                    let count = row.truncated == true ? "长会话" : "\(row.count) 轮"
+                    let detail = [row.project, labels[row.id], count].compactMap { $0 }
                     Text(detail.joined(separator: " · ")).lineLimit(1).truncationMode(.middle)
                         .font(.caption).foregroundStyle(.secondary)
                 }
