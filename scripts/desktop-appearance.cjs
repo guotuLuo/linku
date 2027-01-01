@@ -62,6 +62,15 @@ async function verify(root, provider, requests) {
     const when = new Date(Date.now()-60000*(i+1))
     fs.utimesSync(file,when,when)
   }
+  const dsh = path.join(root,'dsh')
+  const dshId = require('node:crypto').randomUUID()
+  const dshSession = path.join(dsh,'sessions',dshId)
+  fs.mkdirSync(dshSession,{recursive:true})
+  fs.writeFileSync(path.join(dshSession,'session.v4.jsonl.zstd'),require('node:zlib').zstdCompressSync(Buffer.from([
+    {type:'session',id:dshId,cwd:workspace.projects[0].dir},
+    {type:'user/message',data:{role:'user',content:'核对重连逻辑'}},
+    {type:'assistant/message',data:{role:'assistant',content:'DSH 模拟记录'}},
+  ].map(r=>JSON.stringify(r)+'\n').join(''))))
   const answer = [
     '已给本地队列加上断线恢复。重新连接时会先核对任务状态，避免重复执行。',
     '',
@@ -115,6 +124,9 @@ async function verify(root, provider, requests) {
       BULLBEAR_CODEX: process.execPath,
       SECOND_MODEL_KEY: 'alternate-fixture',
       CODEX_HOME: home,
+      DSH_HOME: dsh,
+      OPENCODE_DB: path.join(root,'opencode.db'),
+      XDG_DATA_HOME: path.join(root,'xdg'),
       BULLBEAR_PORT: '0',
       BULLBEAR_PUBLIC_URL: '',
     },
@@ -305,7 +317,37 @@ async function verify(root, provider, requests) {
     await history.getByRole('button',{name:'打开已有会话'}).click()
     await history.waitFor({state:'hidden'})
     assert.equal(await page.locator('.thread').filter({hasText:'梳理工作区切换逻辑'}).count(),1)
-    console.log('Native history picker, keyboard import and deduplication passed')
+    await button('输入选项').click()
+    await button('导入本机会话').click()
+    await history.getByRole('button',{name:'全部',exact:true}).click()
+    const findAll=history.getByLabel('搜索全部本机会话')
+    await history.getByText('共 4 条',{exact:true}).waitFor()
+    assert.equal(await history.locator('.indexedRow').count(),4)
+    await findAll.fill('DSH')
+    assert.equal(await history.locator('.indexedRow').count(),1)
+    await findAll.fill('')
+    await button('全选未导入').click()
+    assert.equal(await history.locator('.indexedRow[aria-pressed=true]').count(),3)
+    const margins = await history.locator('.segments button').evaluateAll(items =>
+      items.map(button => {
+        const range = document.createRange()
+        range.selectNodeContents(button)
+        const content = range.getBoundingClientRect()
+        const rect = button.getBoundingClientRect()
+        return Math.min(content.left - rect.left, rect.right - content.right)
+      }))
+    assert.equal(margins.length, 4)
+    assert(Math.min(...margins) >= 5, 'source tabs must fit their contents: '+margins)
+    await shot('library')
+    await history.getByRole('button',{name:'导入副本',exact:true}).click()
+    await history.getByText('已导入 3 / 3 条',{exact:true}).waitFor()
+    assert.equal(await history.getByText('已复制',{exact:true}).count(),3)
+    await history.getByRole('button',{name:'刷新本机会话'}).click()
+    await history.getByText('共 4 条',{exact:true}).waitFor()
+    assert.equal(await button('全选未导入').isEnabled(),false)
+    await page.keyboard.press('Escape')
+    await history.waitFor({state:'hidden'})
+    console.log('Native history picker, keyboard import, cross-engine batch import and deduplication passed')
     assert.deepEqual(errors, [])
     console.log('Native desktop appearance passed', process.platform, process.arch, info)
   } finally {

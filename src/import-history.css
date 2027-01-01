@@ -3,7 +3,8 @@
   padding: 16px 20px;
 }
 .nativeHistory .segments button {
-  padding-inline: 12px;
+  flex: 0 0 auto;
+  padding-inline: 11px;
 }
 .historyFilters,
 .historyActions,
@@ -107,5 +108,64 @@
   }
   .nativeHistory .segments button {
     padding-inline: 6px;
+  }
+}
+
+.historyBulk {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.historyBulk .compactSelection {
+  display: none;
+}
+@media (max-width: 520px) {
+  .historyBulk .compactSelection {
+    display: inline;
+  }
+}
+.historyBulk small {
+  margin-right: auto;
+}
+.historyBulk button {
+  color: var(--accent);
+  min-height: 28px;
+  padding: 4px 7px;
+  font-size: 12px;
+}
+.historyList button.historyItem.indexedRow {
+  grid-template-columns: 18px minmax(0, 1fr) auto 16px;
+  gap: 10px;
+}
+.indexedRow > span:nth-child(2) {
+  text-align: left;
+}
+.historyItem .historyTick {
+  display: grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  border: 1px solid var(--edge);
+  border-radius: 5px;
+}
+.historyItem[aria-pressed='true'] .historyTick {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--on);
+}
+.historyItem .historyTick svg {
+  width: 12px;
+  height: 12px;
+}
+@media (max-width: 430px) {
+  .nativeHistory .segments button {
+    padding-inline: 5px;
+    font-size: 12px;
+  }
+  .nativeHistory .segments button svg {
+    display: none;
+  }
+  .nativeHistory.fields {
+    padding-inline: 12px;
   }
 }
