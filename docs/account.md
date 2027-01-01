@@ -1,6 +1,6 @@
 # 个人资料与同步
 
-点击工作台左下角的「我」或已设置的昵称，打开「个人资料与同步」。这里可以改名、切换外观和迁移设置。其他设置从同一窗口的导航栏进入。Windows 和 macOS 共用备份格式。iPhone 继续通过设备配对访问已授权的会话，登录个人账号不会获得对另一台电脑的控制权。
+点击工作台左下角的「我」或昵称可编辑资料、切换外观和迁移设置。Windows 和 macOS 共用备份格式。个人 iPhone 可通过同一账号连接在线电脑，也可以扫码配对。手机直接访问所选电脑的会话，云端设置备份不包含会话。
 
 ## 用文件迁移
 
@@ -13,15 +13,30 @@
 
 ## 可选的 Google 和 Apple 登录
 
-个人桌面版默认不连接账号服务。通过系统浏览器登录，账号服务使用你自己管理的 Supabase 项目。登录只用于识别个人设置的所有者。引擎的账号、模型和订阅依旧由各自的客户端管理。使用组织策略文件或企业单点登录时，个人备份与云端入口关闭。
+个人桌面版默认不连接账号服务。登录使用你自己管理的 Supabase 项目，可用于识别设置备份的所有者、让本人 iPhone 访问在线工作台。登录不会启用项目文件工具或终端。引擎账号、模型和订阅仍由各自的客户端管理。配置组织策略或企业单点登录时，个人备份、账号登录和个人手机模式关闭。
 
 ### 管理员首次准备
 
 1. 在自己信任的 Supabase 项目中启用所需的身份提供方。可只开一种。按 [Google 设置](https://supabase.com/docs/guides/auth/social-sign-in/auth-google) 或 [Apple 设置](https://supabase.com/docs/guides/auth/social-sign-in/auth-apple) 配置应用，并在提供方后台登记项目控制台给出的 HTTPS 回调。Apple 网页登录需要启用 Sign in with Apple 的主 App ID、Services ID 和网页配置，详见 [Apple 开发者文档](https://developer.apple.com/help/account/capabilities/configure-sign-in-with-apple-for-the-web)。
-2. 在 Supabase 的 Authentication → URL Configuration → Redirect URLs 中添加 `http://127.0.0.1:*/linku/*`，只开放本机随机端口和这段路径。这个地址用于最后一步回到桌面。可查阅 [回调地址说明](https://supabase.com/docs/guides/auth/redirect-urls) 和 [PKCE 流程](https://supabase.com/docs/guides/auth/sessions/pkce-flow)。
+2. 在 Supabase 的 Authentication → URL Configuration → Redirect URLs 添加 `http://127.0.0.1:*/linku/*`，让授权回到桌面。需要 iPhone 登录时再添加 `linku://phone/sign-in`。手机和电脑都通过系统浏览器登录。参阅 [回调地址说明](https://supabase.com/docs/guides/auth/redirect-urls) 和 [PKCE 流程](https://supabase.com/docs/guides/auth/sessions/pkce-flow)。
 3. 查看并在新项目的 SQL Editor 中执行一次 [account-schema.sql](account-schema.sql)。它只新建个人设置表和行级访问策略。若表已经存在，先核对结构，脚本不会替换已有表。项目需要允许 Data API 访问 public 中的此表。个人部署请同时限制允许注册的用户。
 4. 在 linku 的「配置登录」填入形如 `https://项目引用.supabase.co` 的项目地址和以 `sb_publishable_` 开头的可发布密钥。桌面程序只接收该类可发布密钥。Google 客户端密钥、Apple 签名密钥、service_role 和数据库密码都应留在服务端。参阅 [密钥类型](https://supabase.com/docs/guides/api/api-keys) 和 [行级访问策略](https://supabase.com/docs/guides/database/postgres/row-level-security)。
-5. 点「检查并连接」。linku 只展示项目已经启用的登录方式。另一台电脑需要配置同一个项目，并登录同一用户。
+5. 点「检查并连接」。linku 只展示项目已启用的登录方式。另一台电脑需要配置同一个项目，并登录同一用户。
+
+### 同账号连接 iPhone
+
+**手机已经配对**时，在桌面登录后，打开 iPhone 的「设备」，用相同的 Google 或 Apple 账号登录。验证成功后自动显示全部未归档会话和项目。这个方式不需要下面的设备目录。
+
+**新手机免扫码连接**需要两端升级到 v1.8.1 或更高版本，并且电脑已连接个人中转。首次设置按以下步骤操作。
+
+1. 在同一 Supabase 项目查看并执行一次 [phone-directory.sql](phone-directory.sql)。允许 Data API 访问该表，保留脚本内的行级策略。只需设备连接时可跳过设置备份表。设备目录独立于设置备份。
+2. 在电脑上登录，在「我 → 设备配对」开启「同账号免扫码连接」。登记成功后点「复制登录配置」。它只含项目 URL、可发布密钥和登录方式，单凭这段配置无法连接电脑。
+3. 在 iPhone 的连接页点「账号登录」，首次粘贴登录配置，核对服务地址。登录同一账号后，选择中转地址与自己电脑相符的条目。后续登录沿用配置，可用「更换登录配置」清除。
+4. 在手机「设备」查看同步范围，或退出账号同步。电脑退出账号会停止账号关联手机的访问。关闭「同账号免扫码连接」只阻止新登录，要移除已连接的设备，可在电脑的「已配对设备」撤销。
+
+两端核对同一账号服务中的用户 ID。设备目录只允许本人访问，登记中包括用户与随机设备标识、中转地址、操作系统类型、公钥和到期时间。电脑约每 12 分钟刷新，单次登记 15 分钟到期。异常断网后过期的登记行可能保留，重新连接会更新。会话正文、代码、配对私钥和中转连接密钥不会写入目录。请使用自己信任的登录服务，并保护账号。
+
+手机取得的登录令牌只在本次验证或选电脑时使用，完成后尝试注销这次登录。App 在钥匙串里保留独立的设备凭据。手机授权有效期为 7 天。到期后可再次登录。项目工具、审批、终端和编辑仍需另行授权。详见 [iPhone 使用指南](iphone.md)。
 
 ### 同步一份设置
 
