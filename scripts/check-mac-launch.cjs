@@ -17,6 +17,7 @@ async function check(root, previous, current) {
   const env = {
     ...process.env,
     BULLBEAR_DATA: profile,
+    BULLBEAR_CODEX: process.execPath,
     BULLBEAR_TEST_HIDDEN: '1',
     BULLBEAR_PORT: '0',
     BULLBEAR_PUBLIC_URL: '',
@@ -28,8 +29,10 @@ async function check(root, previous, current) {
   const launch = (bundle) =>
     _electron.launch({
       executablePath: executable(bundle),
-      args: [],
-      cwd: root,
+      // The ad-hoc signatures of the two builds differ. Use Chromium's
+      // in-memory keychain so the runner never needs an interactive prompt.
+      args: ['--use-mock-keychain'],
+      cwd: path.dirname(executable(bundle)),
       env,
       timeout: 30000,
       chromiumSandbox: true,
@@ -56,7 +59,11 @@ async function check(root, previous, current) {
     await old.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].close())
     await delay(400)
     assert.equal(await old.evaluate(({ app }) => app.hasSingleInstanceLock()), true)
-    const attempt = spawn(executable(current), [], { cwd: root, env, stdio: ['ignore', 'pipe', 'pipe'] })
+    const attempt = spawn(executable(current), ['--use-mock-keychain'], {
+      cwd: root,
+      env,
+      stdio: ['ignore', 'pipe', 'pipe'],
+    })
     let logs = ''
     for (const stream of [attempt.stdout, attempt.stderr])
       stream.on('data', (d) => {
