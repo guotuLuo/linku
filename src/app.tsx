@@ -1,3 +1,4 @@
+import { launchCover } from './launch'
 import { ChoiceGroup, useSelectionMotion } from './motion'
 import { isMac, shortcut } from './platform'
 import { TaskDesk, taskList } from './operations'
@@ -1675,6 +1676,9 @@ function App() {
       })
       .catch((err) => setReason(err.message))
   }, [])
+  useLayoutEffect(() => {
+    if (data || reason) launchReady()
+  }, [!!data, reason])
   const loaded = !!data,
     working = !!data?.running?.length
   useEffect(() => {
@@ -1741,4 +1745,5 @@ if (location.protocol === 'https:' && 'serviceWorker' in navigator)
   navigator.serviceWorker.register('/sw.js').catch(() => {})
 const root = document.getElementById('root')
 if (!root) throw Error('找不到应用挂载点')
+const launchReady = launchCover()
 createRoot(root).render(<App />)

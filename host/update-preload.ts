@@ -20,3 +20,19 @@ const bridge: UpdateBridge = {
   },
 }
 contextBridge.exposeInMainWorld('linkuUpdates', bridge)
+
+// Paint the cover before the first document frame. A restored window,
+// a renderer reload or a second window on macOS is not a cold start.
+if (process.argv.includes('--linku-cold-start') &&
+    (performance.getEntriesByType('navigation')[0] as PerformanceNavigationTiming | undefined)?.type !== 'reload') {
+  const mark = () => document.documentElement.setAttribute('data-cold-start', '')
+  if (document.documentElement) mark()
+  else {
+    const observer = new MutationObserver(() => {
+      if (!document.documentElement) return
+      observer.disconnect()
+      mark()
+    })
+    observer.observe(document, { childList: true })
+  }
+}

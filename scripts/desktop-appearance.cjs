@@ -149,6 +149,37 @@ async function verify(root, provider, requests) {
       }
       return { version: app.getVersion(), packaged: app.isPackaged, menus: !!Menu.getApplicationMenu() }
     })
+    await page.waitForFunction(() => performance.getEntriesByName('linku-launch').length === 1)
+    const startup = await page.evaluate(() => {
+      const frame = document.getElementById('desktopLaunch')
+      if (!frame) return null
+      const arc = frame.querySelector('path')
+      return {
+        centered: Math.abs(frame.querySelector('circle').getBoundingClientRect().width - 59.5) < 1 &&
+          getComputedStyle(arc).strokeWidth === '10px',
+        visible: frame.checkVisibility() && frame.clientWidth === innerWidth && frame.clientHeight === innerHeight,
+        background: getComputedStyle(frame).backgroundColor,
+        ring: frame.querySelector('circle').getAttribute('stroke'),
+        arc: arc.getAttribute('stroke'),
+        reduced: matchMedia('(prefers-reduced-motion: reduce)').matches,
+        rotation: arc.getAnimations()[0]?.effect?.getKeyframes().at(-1)?.transform,
+      }
+    })
+    if (startup) {
+      assert.ok(startup.centered, 'Launch mark retains its own stroke and scale')
+      assert.ok(startup.visible, 'Launch cover fills the visible client area')
+      assert.equal(startup.background, 'rgb(0, 0, 0)')
+      assert.equal(startup.ring, '#fff')
+      assert.equal(startup.arc, '#287bff')
+      if (!startup.reduced) assert.match(startup.rotation, /rotate\((?:1turn|360deg)\)/)
+      if (shots) {
+        const png = await app.evaluate(async ({ BrowserWindow }) =>
+          (await BrowserWindow.getAllWindows()[0].webContents.capturePage()).toPNG().toString('base64'))
+        fs.writeFileSync(path.join(shots, 'desktop-launch.png'), Buffer.from(png, 'base64'))
+      }
+    }
+    await page.waitForFunction(() => performance.getEntriesByName('linku-ready').length === 1)
+    assert.equal(await page.locator('#desktopLaunch, #root[inert]').count(), 0)
     assert.equal(info.version, version)
     if (target) assert.ok(info.packaged)
     if (process.platform === 'darwin') assert.ok(info.menus)

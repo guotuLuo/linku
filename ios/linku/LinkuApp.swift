@@ -32,10 +32,15 @@ struct LinkuApp: App {
             .allowsHitTesting(!launching && phase == .active)
             .accessibilityHidden(launching || phase != .active)
             .overlay {
-                if launching || phase != .active {
+                if launching {
                     LaunchCover(launching: $launching, active: phase == .active)
                         .ignoresSafeArea()
                         .transition(.opacity)
+                        .accessibilityHidden(true)
+                } else if phase == .background {
+                    // Keep the interactive home gesture live. Only the actual
+                    // background snapshot needs an opaque privacy cover.
+                    Color(uiColor: .systemBackground).ignoresSafeArea()
                         .accessibilityHidden(true)
                 }
             }
@@ -52,6 +57,10 @@ struct LinkuApp: App {
             })) { Button("好", role: .cancel) { store.problem = nil } }
                message: { Text(store.problem ?? "") }
             .onChange(of: phase, initial: true) { _, next in
+                if next == .inactive {
+                    store.pauseForTransition()
+                    return
+                }
                 if next == .background { unlocked = false }
                 store.foreground(next == .active && (!lock || unlocked))
             }
@@ -75,7 +84,7 @@ struct LinkuApp: App {
 }
 
 // The first SwiftUI frame matches the centered, 112 pt mark in LaunchScreen.
-// Foregrounding an already running app only removes the privacy cover.
+// Returning from the switcher never replays the launch animation.
 private struct LaunchCover: View {
     @Binding var launching: Bool
     let active: Bool

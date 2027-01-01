@@ -210,3 +210,17 @@ dialog footer{display:flex;justify-content:flex-end;gap:10px;top:auto;bottom:0;b
  .profile .inline{align-items:flex-start;flex-direction:column}
  .draftbar .meta{flex-basis:100%}
 }
+
+#desktopLaunch { display:none }
+html[data-cold-start] #desktopLaunch {
+  display:grid;
+  place-items:center;
+  position:fixed;
+  inset:0;
+  background:#000;
+  color-scheme:dark;
+  z-index:2147483646;
+  -webkit-app-region:drag;
+}
+#desktopLaunch svg { width:112px; height:112px; stroke-width:10; transform:translate(3.5px,-3.5px) }
+#desktopLaunch path { transform-origin:60px 68px; transform-box:view-box }

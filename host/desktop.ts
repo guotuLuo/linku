@@ -58,15 +58,18 @@ const chooseDirectory: ChooseDirectory = async (kind) => {
   return chosen.canceled ? null : chosen.filePaths[0]
 }
 
+let firstWindow = true
 async function createWindow() {
   if (main) return
+  const cold = firstWindow
+  firstWindow = false
   main = new BrowserWindow({
     title: 'linku',
     width: 1240,
     height: 824,
     minWidth: 780,
     minHeight: 580,
-    backgroundColor: '#f6f6f6',
+    backgroundColor: cold ? '#000000' : '#f6f6f6',
     ...(process.platform === 'win32'
       ? {
           titleBarStyle: 'hidden',
@@ -79,6 +82,7 @@ async function createWindow() {
     show: false,
     webPreferences: {
       preload: path.join(__dirname, 'update-preload' + path.extname(__filename)),
+      additionalArguments: cold ? ['--linku-cold-start'] : [],
       nodeIntegration: false,
       sandbox: true,
       contextIsolation: true,

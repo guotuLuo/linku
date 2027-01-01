@@ -52,6 +52,13 @@ final class Store: ObservableObject {
         drafts[screen] = text.isEmpty ? nil : text
     }
 
+    func pauseForTransition() {
+        // A partially completed swipe can be cancelled. Suspend polling
+        // without changing the rendered connection state or dismissing sheets.
+        active = false
+        poll?.cancel()
+    }
+
     func foreground(_ value: Bool) {
         active = value
         if value && device == nil {
