@@ -93,8 +93,10 @@ struct Overview: Decodable {
     let expires: Int64
     let rights: Access
     let engines: [String]
-    let projects: [Project]
-    let records: [Session]
+    let pageKey: String?
+    var next: Int?
+    var projects: [Project]
+    var records: [Session]
     let thread: Page?
 }
 
@@ -240,7 +242,7 @@ struct Response: Decodable {
     let time: Int64
     let id, error: String?
     let status: Int?
-    let view: Overview?
+    var view: Overview?
     let models: ModelMenu?
     let diff: Patch?
     let folder: Folder?

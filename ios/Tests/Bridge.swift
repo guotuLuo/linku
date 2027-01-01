@@ -151,6 +151,20 @@ struct Bridge {
             _ = try await execute(Request(.sync))
             throw LinkError("Revocation did not take effect")
         } catch let e as LinkError where e.status == 401 {}
-        print("Swift / Node cross-platform pairing, diff, model, file transfer, shell, approve, answer, stop and revoke passed")
+        guard let second = readLine() else { throw LinkError("Missing personal test invitation") }
+        let phone = try await Transport.pair(Device.invitation(second))
+        let synced = try await Transport.call(Request(.sync), using: phone)
+        guard let overview = synced.view, overview.rights.personal == true, overview.next == nil,
+              overview.records.count == 1032, let oldest = overview.records.last else {
+            throw LinkError("Personal library was not completely loaded")
+        }
+        precondition(Set(overview.records.map(\.id)).count == 1032 && oldest.title == "历史会话 0")
+        let archive = try await Transport.call(Request(.sync, session: oldest), using: phone)
+        precondition(archive.view?.thread?.turns.first?.a == "A0")
+        var revoke = Request(.logout)
+        revoke.epoch = archive.epoch
+        revoke.time = archive.time
+        _ = try await Transport.call(revoke, using: phone)
+        print("Swift / Node pairing, 1032 sessions, diff, model, file transfer, shell, approve, answer, stop and revoke passed")
     }
 }

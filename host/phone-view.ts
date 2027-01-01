@@ -13,7 +13,8 @@ export function phoneView(
   writes: boolean,
   id?: string,
   before?: number,
-  terminal = false
+  terminal = false,
+  offset = 0
 ): PhoneView {
   const rights = { ...(phone.rights || emptyRights) }
   if (!approvals) {
@@ -25,8 +26,9 @@ export function phoneView(
     rights.upload = false
   }
   if (!terminal || !writes) rights.terminal = false
-  const projects = state.projects
-    .filter((p) => !p.retired && (rights.personal || rights.projects?.includes(p.id)))
+  const activeProjects = new Map(state.projects.filter((p) => !p.retired).map((p) => [p.id, p]))
+  const projects = [...activeProjects.values()]
+    .filter((p) => rights.personal || rights.projects?.includes(p.id))
     .map(({ id, name, git }) => {
       const tools = !!rights.projects?.includes(id)
       return { id, name, git: tools && rights.diff ? git : undefined, tools: tools ? undefined : false }
@@ -36,7 +38,7 @@ export function phoneView(
   for (const t of state.threads) {
     const last = t.pairs.at(-1)
     if (!last || !allowed(phone, t)) continue
-    const project = state.projects.find((p) => p.id === t.projectId && !p.retired)
+    const project = t.projectId ? activeProjects.get(t.projectId) : undefined
     if (t.projectId && !project) continue
     const job = jobs.get(t.id)?.progress,
       active = t.id === id
@@ -67,7 +69,7 @@ export function phoneView(
       approval: active && project && rights.approve ? job?.approval : undefined,
       input: active && rights.answer ? job?.input : undefined,
     })
-    if (!active) continue
+    if (!active || offset) continue
     // Return only the selected page. No paths, draft text, attachment bytes, native
     // session IDs, raw tool commands/output or configuration objects cross this boundary.
     const turns: PhoneTurn[] = []
@@ -97,17 +99,22 @@ export function phoneView(
     }
     thread = { id: t.id, turns, more: i >= 0 }
   }
-  rights.ids = records.map((t) => t.id)
-  rights.projects = projects.filter((p) => p.tools !== false).map((p) => p.id)
+  // Keep encrypted replies below the relay's 2 MiB frame ceiling even
+  // after bulk imports. Swift joins whole pages before rendering or pruning drafts.
+  const end = offset + 512
   records.sort((a, b) => b.at - a.at)
+  const page = records.slice(offset, end)
+  rights.ids = page.map((t) => t.id)
+  rights.projects = projects.filter((p) => p.tools !== false).map((p) => p.id)
   return {
     revision,
     name: phone.name,
     expires: phone.expires,
     rights,
-    projects,
+    projects: projects.slice(offset, end),
     engines: rights.start ? engines : [],
-    records,
+    records: page,
+    next: Math.max(records.length, projects.length) > end ? end : undefined,
     thread,
   }
 }

@@ -34,6 +34,37 @@ struct Transport {
     }
 
     static func call(_ request: Request, using device: Device) async throws -> Response {
+        var reply = try await packet(request, using: device)
+        guard request.op == .sync, request.before == nil, request.offset == nil,
+              var view = reply.view, view.next != nil else { return reply }
+        // An incomplete index would wrongly discard drafts and close the
+        // selected thread. Never publish a page after the grant has changed.
+        while let offset = view.next {
+            try Task.checkCancellation()
+            guard let key = view.pageKey, offset > 0,
+                  offset == max(view.records.count, view.projects.count) else {
+                throw LinkError("会话列表分页无效")
+            }
+            var next = Request(.sync)
+            next.id = request.id
+            next.offset = offset
+            next.revision = key
+            let response = try await packet(next, using: device)
+            guard let page = response.view, page.pageKey == key else {
+                // Data changed during paging. Let the next poll read a fresh snapshot.
+                reply.view = nil
+                return reply
+            }
+            if let following = page.next, following <= offset { throw LinkError("会话列表分页无效") }
+            view.records.append(contentsOf: page.records)
+            view.projects.append(contentsOf: page.projects)
+            view.next = page.next
+        }
+        reply.view = view
+        return reply
+    }
+
+    private static func packet(_ request: Request, using device: Device) async throws -> Response {
         var http = URLRequest(url: device.origin.appendingPathComponent("v1/phone"))
         http.httpMethod = "POST"
         http.cachePolicy = .reloadIgnoringLocalCacheData

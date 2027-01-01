@@ -779,6 +779,64 @@ test('historical fractional and repeated milliseconds permit scrolling to the ol
   await until(async () => !(await own('state')).running.length)
 })
 
+test('personal indexes page through the relay and never merge across visibility changes', async (t) => {
+  const { own, dir, invite, configure, restart } = await setup(t)
+  await configure()
+  const phone = await invite(true)
+  await phone.pair()
+  const file = path.join(dir, 'workspace.json')
+  const data = JSON.parse(fs.readFileSync(file, 'utf8'))
+  const at = Date.now() - 10000
+  for (let i = 0; i < 5200; i++) {
+    const id = randomUUID()
+    const project = { id: randomUUID(), name: '项目-' + i, dir: path.join(dir, 'folder' + i), git: false }
+    if (i < 520) data.projects.push(project)
+    data.threads.push({
+      id,
+      title: '历史'.repeat(34) + i,
+      engine: 'Codex',
+      privateLocal: true,
+      at: at + i,
+      projectId: data.projects[i % 520].id,
+      pairs: [{ q: 'turn' + i, a: 'ok', at: at + i + 0.45, status: 'done', inherited: true }],
+    })
+  }
+  fs.writeFileSync(file, JSON.stringify(data))
+  await restart()
+  const id = data.threads[0].id
+  const first = await phone.sync(id)
+  assert.equal(first.thread.turns[0].q, 'turn0')
+  assert.ok(first.next && first.pageKey)
+  assert.equal(first.records.length, first.next)
+  let view = first
+  const records = [...view.records]
+  const projects = [...view.projects]
+  while (view.next) {
+    const response = await phone.call({ op: 'sync', id, offset: view.next, revision: first.pageKey })
+    assert.ok(response.view)
+    view = response.view
+    assert.equal(view.pageKey, first.pageKey)
+    assert.equal(view.thread, undefined)
+    records.push(...view.records)
+    projects.push(...view.projects)
+    assert.ok(records.length <= data.threads.length)
+  }
+  assert.deepEqual(
+    records.map((r) => r.id),
+    data.threads.map((t) => t.id).reverse()
+  )
+  assert.deepEqual(
+    projects.map((p) => p.id),
+    data.projects.map((p) => p.id)
+  )
+  const next = { op: 'sync', id, offset: first.next, revision: first.pageKey }
+  assert.equal((await phone.call({ ...next, offset: -1 })).status, 403)
+  assert.equal((await phone.call({ ...next, id: records[0].id })).view, undefined)
+  await own('remote-rights', { id: phone.id, ids: [] })
+  assert.equal((await phone.call(next)).view, undefined)
+  assert.equal((await phone.sync()).records.length, 0)
+})
+
 test('personal iPhone follows current and future threads and projects, separately from host tool grants', async (t) => {
   const { own, invite, configure, restart } = await setup(t)
   await configure()

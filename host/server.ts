@@ -469,9 +469,15 @@ async function start({
     if (req.op === 'sync') {
       requireThat(req.before === undefined || Number.isSafeInteger(req.before))
       const revision = epoch + '-' + state.seq + '-' + (req.id || '')
-      if (req.before === undefined && req.revision === revision) return {}
+      const offset = req.offset ?? 0
+      requireThat(Number.isSafeInteger(offset) && offset >= 0 && (!offset || req.before === undefined))
+      // In-flight token deltas only change state.seq. A list or grant change
+      // invalidates the rest of the pages so the phone can't merge two scopes.
+      const pageKey = epoch + '-' + structural + '-' + dev.id + '-' + (req.id || '')
+      if (offset ? req.revision !== pageKey : req.before === undefined && req.revision === revision) return {}
       return {
         view: {
+          pageKey,
           provider: personalPhones ? personal.phoneIdentity()?.provider : undefined,
           signedIn: dev.ownerBinding ? true : undefined,
           ...phoneView(
@@ -484,7 +490,8 @@ async function start({
             policy.writes !== false,
             req.id,
             req.before,
-            policy.terminal !== false
+            policy.terminal !== false,
+            offset
           ),
         },
       }

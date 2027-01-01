@@ -87,6 +87,21 @@ async function verify() {
     requestApproval = resolve
   })
   try {
+    if (!simulator) {
+      // The first, restricted pairing must see none of these records. The
+      // personal pairing checks the Swift client joins multiple encrypted pages.
+      const workspace = require('../build/host/data').seed()
+      workspace.threads = Array.from({ length: 1030 }, (_, i) => ({
+        id: require('node:crypto').randomUUID(),
+        engine: 'Codex',
+        title: '历史会话 ' + i,
+        at: 1700000000000 + i,
+        privateLocal: true,
+        pairs: [{ q: 'Q' + i, a: 'A' + i, at: 1700000000000.25 + i, status: 'done', inherited: true }],
+      }))
+      fs.mkdirSync(path.join(dir, 'workspace'))
+      fs.writeFileSync(path.join(dir, 'workspace', 'workspace.json'), JSON.stringify(workspace))
+    }
     host = await start({
       dir: path.join(dir, 'workspace'),
       desktopDir: simulator ? desktop : undefined,
@@ -392,7 +407,7 @@ async function verify() {
         resolve(code)
       })
     })
-    swift.stdin.end(request.code + '\n')
+    swift.stdin.write(request.code + '\n')
     for (let i = 0; i < 120 && !exited; i++) {
       const device = (await own('state')).devices.find((d) => d.id === request.id)
       if (device) {
@@ -408,6 +423,8 @@ async function verify() {
           reply: true,
           stop: true,
         })
+        const second = await own('phone-invite', { name: '个人手机', personal: true })
+        swift.stdin.end(second.code + '\n')
         break
       }
       await sleep(45)

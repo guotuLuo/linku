@@ -49,6 +49,9 @@ export interface PhoneTurn {
 export interface PhoneView {
   provider?: 'google' | 'apple'
   signedIn?: boolean
+  /** All metadata pages must belong to the same device grant and project/thread list. */
+  pageKey?: string
+  next?: number
   revision: string
   name: string
   expires: number

@@ -77,7 +77,8 @@ export function phoneLibrary(places: Root[], projects: () => Project[], store: s
       return Array.from(available.values())
     }
     function eligible(dir: string, list: Root[], includeRoot = false) {
-      if (!local(dir) || same(dir, store) || dir.startsWith(store + path.sep)) return false
+      if (!local(dir) || same(dir, store) || directoryKey(dir).startsWith(directoryKey(store) + path.sep))
+        return false
       return list.some((root) => {
         const rel = path.relative(root.dir, dir)
         if (!rel) return includeRoot || !!project(dir)
