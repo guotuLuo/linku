@@ -34,7 +34,7 @@ await fs.unlink(join(runtime,'electron.exe'))
 const metadata={
   icon:resolve('build/host/web/linku.ico'),
   'file-version':pkg.version,'product-version':pkg.version,
-  'version-string':{ProductName:'linku',FileDescription:pkg.description,OriginalFilename:'linku.exe',CompanyName:'linku',InternalName:'linku'}
+  'version-string':{ProductName:'linku',FileDescription:pkg.productName,OriginalFilename:'linku.exe',CompanyName:'linku',InternalName:'linku'}
 }
 await rcedit(desktop,metadata)
 await createPackage(stage,join(runtime,'resources/app.asar'))
@@ -43,7 +43,7 @@ await launcher(dest,metadata)
 await fs.copyFile('docs/guide.md',join(dest,'README.md'))
 for (const file of ['account.md','account-schema.sql']) await fs.copyFile(join('docs',file),join(dest,file))
 for (const doc of ['ENTERPRISE.md','policy.example.json']) await fs.copyFile(doc,join(dest,doc))
-await fs.copyFile('scripts/windows/install.ps1',join(dest,'Install-linku.ps1'))
+await fs.writeFile(join(dest,'Install-linku.ps1'),'\ufeff'+(await fs.readFile('scripts/windows/install.ps1','utf8')).replace(/^\uFEFF/,''))
 for(const name of ['linku-Web.cmd','linku-Desktop.cmd']){
   const launcher=await fs.readFile(join('scripts',name),'utf8')
   await fs.writeFile(join(dest,name),launcher.replace(/\r?\n/g,'\r\n'))

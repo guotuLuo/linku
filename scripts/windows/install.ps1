@@ -1,4 +1,4 @@
-﻿# Install the versioned desktop application for the current Windows user.
+# Install the versioned desktop application for the current Windows user.
 # No elevation, login changes or background services. Never copy a live profile.
 [CmdletBinding()]
 param(
@@ -106,14 +106,44 @@ if ($existing -and !(Test-Path -LiteralPath $marker)) {
 }
 if ($UpdateShortcut) {
     $ws = New-Object -ComObject WScript.Shell
-    $shortcut = $ws.CreateShortcut((Join-Path $parent 'linku 工作台.lnk'))
-    $shortcut.TargetPath = $exe
-    $shortcut.WorkingDirectory = $dest
-    $shortcut.Arguments = ''
-    $shortcut.IconLocation = $exe + ',0'
-    $shortcut.WindowStyle = 1
-    $shortcut.Description = 'linku 工作台 ' + $version
-    $shortcut.Save()
+    function Test-LinkuShortcut([string]$Path) {
+        if (!(Test-Path -LiteralPath $Path -PathType Leaf)) { return $false }
+        if ((Get-Item -LiteralPath $Path -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) { return $false }
+        $link = $ws.CreateShortcut($Path)
+        if ($link.Arguments -or !$link.TargetPath) { return $false }
+        $target = [IO.Path]::GetFullPath($link.TargetPath)
+        if ($target -eq $sourceExe -or $target -eq $exe) { return $true }
+        $targetDir = [IO.Path]::GetDirectoryName($target)
+        return ([IO.Path]::GetFileName($target) -eq 'linku.exe' -and
+            [IO.Path]::GetFileName($targetDir) -match '^\d+\.\d+\.\d+$' -and
+            [IO.Path]::GetDirectoryName($targetDir) -eq $base)
+    }
+    function Set-LinkuShortcut([string]$Path) {
+        $shortcut = $ws.CreateShortcut($Path)
+        $shortcut.TargetPath = $exe
+        $shortcut.WorkingDirectory = $dest
+        $shortcut.Arguments = ''
+        $shortcut.IconLocation = $exe + ',0'
+        $shortcut.WindowStyle = 1
+        $shortcut.Description = 'linku'
+        $shortcut.Save()
+        if ($ws.CreateShortcut($Path).TargetPath -ne $exe) { throw 'Shortcut verification failed.' }
+    }
+    $desktop = [Environment]::GetFolderPath('Desktop')
+    foreach ($folder in @($parent,$desktop) | Select-Object -Unique) {
+        if (!$folder -or !(Test-Path -LiteralPath $folder -PathType Container)) { continue }
+        Assert-PlainDirectory $folder
+        $entry = Join-Path $folder 'linku.lnk'
+        $old = Join-Path $folder 'linku 工作台.lnk'
+        if (!(Test-Path -LiteralPath $entry) -or (Test-LinkuShortcut $entry)) {
+            Set-LinkuShortcut $entry
+            if (Test-LinkuShortcut $old) { Remove-Item -LiteralPath $old }
+        } elseif (Test-LinkuShortcut $old) {
+            Set-LinkuShortcut $old
+        }
+        $codex = Join-Path $folder 'linku 本机 Codex.lnk'
+        if (Test-LinkuShortcut $codex) { Set-LinkuShortcut $codex }
+    }
 }
 Write-Output "Verified $($files.Count) installed files. Existing portable data: $existing"
 Write-Output $exe

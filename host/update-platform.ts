@@ -94,6 +94,27 @@ export function windowsInstallation(options: Windows) {
   }
   return {
     onExit: shortcuts().length > 0,
+    // Older updaters change only the target. Rename their unmodified launch
+    // links on the first run, including an update delivered by an older build.
+    normalizeShortcuts() {
+      for (const { link, prior } of shortcuts()) {
+        if (path.basename(link) !== 'linku 工作台.lnk') continue
+        const next = path.join(path.dirname(link), 'linku.lnk')
+        try {
+          directory(path.dirname(link))
+          if (fs.existsSync(next)) continue
+          // COPYFILE_EXCL prevents replacing an unrelated link created meanwhile.
+          fs.copyFileSync(link, next, fs.constants.COPYFILE_EXCL)
+          if (!shell.writeShortcutLink(next, 'update', { ...prior, description: 'linku' })) continue
+          const check = shell.readShortcutLink(next)
+          const legacy = shell.readShortcutLink(link)
+          if (!check.args && !legacy.args && same(legacy.target, previous) && same(check.target, previous))
+            fs.unlinkSync(link)
+        } catch {
+          // A read-only desktop should not block opening the installed app.
+        }
+      }
+    },
     async install(file: string, release: Release, guard: () => void, restart: boolean) {
       if (
         path.basename(exe) !== 'linku.Host.exe' ||
@@ -131,14 +152,14 @@ export function windowsInstallation(options: Windows) {
         const target = path.join(dest, 'linku.exe')
         const links = shortcuts()
         if (!links.length && !restart) throw new UpdateError('需要在工作台中重启以完成更新。')
-        const extra = path.join(base, 'linku 工作台.lnk')
+        const extra = path.join(base, 'linku.lnk')
         const info = {
           target,
           cwd: dest,
           args: '',
           icon: target,
           iconIndex: 0,
-          description: 'linku 工作台 ' + release.version,
+          description: 'linku',
         }
         const changed: typeof links = []
         let created = false

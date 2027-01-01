@@ -74,6 +74,16 @@ async function verify(file, root, shell) {
       assert.equal(after.target, next)
       assert.equal(after.cwd, dest)
     }
+    const upgraded = windowsInstallation({ ...options, current: version, exe: path.join(dest, 'runtime/linku.Host.exe') })
+    upgraded.normalizeShortcuts()
+    upgraded.normalizeShortcuts()
+    for (const old of links.slice(0, 2)) {
+      assert.equal(fs.existsSync(old), false)
+      const currentLink = shell.readShortcutLink(path.join(path.dirname(old), 'linku.lnk'))
+      assert.equal(currentLink.target, next)
+      assert.equal(currentLink.description, 'linku')
+    }
+    assert.equal(shell.readShortcutLink(links[2]).target, next)
     assert.deepEqual(launches, [[next, ['--after-update']]])
     assert.equal(fs.readFileSync(pointer, 'utf8'), path.dirname(data))
     assert.equal(fs.readFileSync(exe, 'utf8'), 'previous')

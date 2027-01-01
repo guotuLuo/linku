@@ -36,6 +36,8 @@ export function desktopUpdates(
         ),
       })
     : macInstallation(options)
+  if (!test && app.isPackaged && 'normalizeShortcuts' in system && typeof system.normalizeShortcuts === 'function')
+    system.normalizeShortcuts()
   const target =
     win && process.arch === 'x64'
       ? 'win-x64'

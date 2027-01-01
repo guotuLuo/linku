@@ -193,7 +193,7 @@ internal static class Launcher
                     if (first) {
                         if (portable) ImportOnce(profile);
                         int code = Run(profile, signal, args);
-                        if (code != 0) Report("桌面进程已退出。请检查程序和工作区权限。若从解压目录启动，请运行 Install-linku.ps1 -UpdateShortcut 后使用工作台快捷方式。", code);
+                        if (code != 0) Report("桌面进程已退出。请检查程序和工作区权限。若从解压目录启动，请运行 Install-linku.ps1 -UpdateShortcut 后使用 linku 快捷方式。", code);
                         return code;
                     }
                     if (attempts-- <= 0) { signal.Set(); return 0; }
