@@ -36,6 +36,8 @@ Extract `-mac-arm64.zip` and move `linku.app` to Applications. The Mac build use
 
 Press **Ctrl+K** on Windows or **⌘K** on macOS to search previous sessions. linku stores history and attachments on your computer. Depending on your CLI configuration, prompts, files and command output may go to a model provider.
 
+### Resume an existing agent session
+
 Open the composer menu and choose **导入本机会话** to find local Codex, DSH or OpenCode sessions. Pick the original account and folder, then select **续接原会话** to continue using the same native session ID. Confirm the folder if it is new to linku. Nothing is sent during import. **导入副本** creates a separate text copy. Imported sessions stay on the host. From session details, **同步本机记录** can append completed turns from another client.
 
 ## Move personal settings
