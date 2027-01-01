@@ -150,8 +150,8 @@ export function phoneLink({ dir, vault, changed, device, accept, handle, disconn
         if (socket !== ws || device(id) !== dev) throw Object.assign(Error('设备已断开'), { status: 403 })
       }
       try {
+        const now = Date.now()
         if (data.op !== 'sync') {
-          const now = Date.now()
           if (
             data.epoch !== epoch ||
             typeof data.time !== 'number' ||
@@ -159,11 +159,14 @@ export function phoneLink({ dir, vault, changed, device, accept, handle, disconn
             Math.abs(data.time - now) > 90000
           )
             throw Object.assign(Error('连接已更新，请刷新后再操作'), { status: 409 })
-          for (const [key, expires] of used) if (expires < now) used.delete(key)
-          if (used.has(data.request) || used.size >= 4096)
-            throw Object.assign(Error('操作已处理，请刷新'), { status: 409 })
-          used.set(data.request, data.time + 90000)
         }
+        // Initial sync learns the clock and epoch. Deduplicate encrypted reads
+        // too, but do not require an epoch before the first successful sync.
+        for (const [key, expires] of used) if (expires < now) used.delete(key)
+        const stamp = id + ':' + data.request
+        if (used.has(stamp) || used.size >= 4096)
+          throw Object.assign(Error('操作已处理，请刷新'), { status: 409 })
+        used.set(stamp, data.op === 'sync' ? now + 90000 : data.time! + 90000)
         const payload = await handle(dev, data, check)
         if (data.op !== 'logout') check()
         Object.assign(response, payload)

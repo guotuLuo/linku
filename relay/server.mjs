@@ -19,7 +19,14 @@ export function startRelay({ digest, origin, port = 0, timeout = 25000, heartbea
   if (!/^[a-f0-9]{64}$/.test(digest)) throw Error('Invalid desktop token digest')
   if (new URL(origin).origin !== origin) throw Error('Invalid relay origin')
   const key = Buffer.from(digest, 'hex')
-  const sockets = new WebSocketServer({ noServer: true, maxPayload: MAX_REPLY, perMessageDeflate: false })
+  const sockets = new WebSocketServer({
+    noServer: true,
+    maxPayload: MAX_REPLY,
+    maxFragments: 256,
+    maxBufferedChunks: 4096,
+    closeTimeout: 3000,
+    perMessageDeflate: false,
+  })
   let desktop,
     alive = false
   const pending = new Map()
@@ -28,6 +35,7 @@ export function startRelay({ digest, origin, port = 0, timeout = 25000, heartbea
     if (!target) return
     clearTimeout(target.timer)
     pending.delete(request)
+    if (target.res.destroyed || target.res.writableEnded) return
     target.res.writeHead(status)
     target.res.end(box ? JSON.stringify({ box }) : '{}')
   }
@@ -36,7 +44,7 @@ export function startRelay({ digest, origin, port = 0, timeout = 25000, heartbea
     for (const id of pending.keys()) finish(id, 503)
   }
   const server = http.createServer(
-    { requestTimeout: 10000, headersTimeout: 8000, maxHeaderSize: 4096 },
+    { requestTimeout: 10000, headersTimeout: 8000, maxHeaderSize: 4096, connectionsCheckingInterval: 2000 },
     (req, res) => {
       res.setHeader('content-type', 'application/json')
       res.setHeader('cache-control', 'no-store')
@@ -64,6 +72,7 @@ export function startRelay({ digest, origin, port = 0, timeout = 25000, heartbea
         if (
           typeof data?.id !== 'string' ||
           !device.test(data.id) ||
+          Object.keys(data).length !== 2 ||
           typeof data.box !== 'string' ||
           !packet.test(data.box)
         )
@@ -82,8 +91,17 @@ export function startRelay({ digest, origin, port = 0, timeout = 25000, heartbea
       })
     }
   )
+  server.maxConnections = 64
+  server.keepAliveTimeout = 5000
+  server.setTimeout(35000)
   server.on('upgrade', (req, socket, head) => {
-    if (req.url !== '/v1/desktop' || req.headers.origin || sockets.clients.size >= 8) return socket.destroy()
+    if (
+      req.url !== '/v1/desktop' ||
+      req.headers.origin ||
+      req.headers['sec-websocket-protocol'] ||
+      sockets.clients.size >= 8
+    )
+      return socket.destroy()
     sockets.handleUpgrade(req, socket, head, (ws) => {
       const authTimeout = setTimeout(() => ws.terminate(), 7000)
       ws.on('error', () => ws.terminate())
@@ -95,12 +113,15 @@ export function startRelay({ digest, origin, port = 0, timeout = 25000, heartbea
         if (ws === desktop) alive = true
       })
       ws.on('message', (data, binary) => {
-        if (binary || (desktop !== ws && data.length > 128)) return ws.terminate()
+        if (ws.readyState !== WebSocket.OPEN || binary || (desktop !== ws && data.length > 128))
+          return ws.terminate()
         const msg = decode(data.toString())
         if (!msg) return ws.terminate()
         if (ws !== desktop) {
           if (
             typeof msg.token !== 'string' ||
+            !/^[A-Za-z0-9_-]{43}$/.test(msg.token) ||
+            Object.keys(msg).length !== 1 ||
             !timingSafeEqual(key, createHash('sha256').update(msg.token).digest())
           )
             return ws.close(4003, 'Refused')
@@ -113,7 +134,8 @@ export function startRelay({ digest, origin, port = 0, timeout = 25000, heartbea
         }
         if (msg.ping === true) return ws.send('{"pong":true}')
         if (typeof msg.request !== 'string' || !pending.has(msg.request)) return
-        if (typeof msg.box !== 'string' || !packet.test(msg.box)) return finish(msg.request, 401)
+        if (typeof msg.box !== 'string' || !packet.test(msg.box) || Object.keys(msg).length !== 2)
+          return finish(msg.request, 401)
         finish(msg.request, 200, msg.box)
       })
     })
