@@ -75,7 +75,30 @@ export interface PhoneModels {
   effort?: Effort
   serviceTier?: ServiceTier
 }
+export interface PhoneLibrarySource {
+  id: string
+  label: string
+  engine: Engine
+}
+export interface PhoneHistory {
+  id: string
+  engine: Engine
+  title: string
+  project?: string
+  at: number
+  count: number
+  resumable: boolean
+  addProject?: boolean
+  threadId?: string
+  copiedId?: string
+  archived?: boolean
+  truncated?: boolean
+}
 export interface PhoneResult {
+  sources?: PhoneLibrarySource[]
+  history?: PhoneHistory[]
+  next?: number
+  folders?: {id:string; name:string; projectId?:string; root?:boolean}[]
   login?: { ticket: string; url: string }
   view?: PhoneView
   id?: string
@@ -100,6 +123,10 @@ export interface PhoneRequest {
   revision?: string
   op:
     | 'pair'
+    | 'library'
+    | 'importHistory'
+    | 'projectFolders'
+    | 'addProject'
     | 'signIn'
     | 'verifySignIn'
     | 'signOut'
@@ -116,6 +143,7 @@ export interface PhoneRequest {
     | 'download'
     | 'upload'
     | 'terminal'
+  mode?: 'resume' | 'copy'
   ticket?: string
   code?: string
   source?: string

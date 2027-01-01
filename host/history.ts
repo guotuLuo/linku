@@ -16,6 +16,7 @@ export const keyOf = (engine: Engine, id: string, account = 'default') =>
 
 interface History {
   rows: NativeHistory[]
+  next?: number
   pairs?: Turn[]
   // This never leaves the host. A renderer only supplies the opaque selection key.
   nativeId?: string
@@ -118,7 +119,8 @@ export function readHistory(
   folder?: string,
   key?: string,
   root?: string,
-  account = 'default'
+  account = 'default',
+  offset = 0
 ) {
   const result: History = { rows: [] }
   function add(
@@ -165,9 +167,18 @@ export function readHistory(
       const messages = db.prepare(
         "SELECT * FROM (SELECT json_extract(m.data,'$.role') role,substr(json_extract(p.data,'$.text'),1,30000) body,m.time_created stamp,p.time_created partstamp FROM message m JOIN part p ON m.id=p.message_id WHERE m.session_id=? AND json_extract(p.data,'$.type')='text' AND coalesce(json_extract(p.data,'$.synthetic'),0)=0 ORDER BY stamp DESC,partstamp DESC LIMIT 600) ORDER BY stamp,partstamp"
       )
-      for (const s of db
-        .prepare('SELECT id,title,directory,time_updated FROM session ORDER BY time_updated DESC LIMIT 200')
-        .all()) {
+      // Page the source, not only the matches. A project with older records
+      // may have no entries on the first page. Keyed lookups must find them too.
+      const sessions = 'SELECT id,title,directory,time_updated FROM session ORDER BY time_updated DESC,id'
+      const index = key
+        ? db.prepare(sessions).iterate()
+        : db.prepare(sessions + ' LIMIT 201 OFFSET ?').all(offset)
+      let scanned = 0
+      for (const s of index) {
+        if (!key && scanned++ === 200) {
+          result.next = offset + 200
+          break
+        }
         if (key && keyOf(engine, String(s.id)) !== key) continue
         if (folder && directoryKey(folder) !== directoryKey(String(s.directory))) continue
         const pairs: Turn[] = []
@@ -182,6 +193,7 @@ export function readHistory(
           /^ses_[a-zA-Z0-9_-]{5,96}$/.test(String(s.id)),
           parts.length === 600
         )
+        if (key && result.pairs) break
       }
     } finally {
       db.close()
@@ -218,11 +230,20 @@ export function readHistory(
     }
     walk(path.join(storage, 'sessions'), 0)
     let budget = 224 * MiB
-    for (const { file, time, size } of files.sort((a, b) => b.time - a.time).slice(0, folder ? 800 : 200)) {
-      if (result.rows.length >= 200 || budget <= 0) break
+    files.sort((a, b) => b.time - a.time || a.file.localeCompare(b.file))
+    for (let i = key ? 0 : offset; i < files.length; i++) {
+      if (result.rows.length >= 200 || budget <= 0 || (!key && i - offset >= 800)) {
+        if (!key) result.next = i
+        break
+      }
+      const { file, time, size } = files[i]
       const compressed = file.endsWith('.zstd')
       const max = compressed ? 32 * MiB : key ? 24 * MiB : MiB
-      if ((compressed && size > max) || Math.min(size, max) > budget) continue
+      if (compressed && size > max) continue
+      if (Math.min(size, max) > budget) {
+        if (!key) result.next = i
+        break
+      }
       const truncated = size > max
       const headBytes = truncated ? Math.min(max / 2, MiB) : size
       const tailBytes = truncated ? max - headBytes : 0

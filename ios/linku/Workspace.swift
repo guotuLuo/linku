@@ -81,9 +81,10 @@ private struct Sessions: View {
             HStack(spacing: 8) {
                 Text(pending ? "待处理" : "会话").font(.title.bold())
                 Spacer()
+                if !pending, store.overview?.rights.personal == true { LibraryLauncher() }
                 if !pending { ToolLauncher() }
                 if !pending && store.canStart {
-                    Button { searching = false; store.path.append(.compose) } label: {
+                    Button { searching = false; store.path.append(.compose(nil)) } label: {
                         Image(systemName: "square.and.pencil").font(.title3)
                             .frame(width: 44, height: 44).contentShape(.rect)
                     }.buttonStyle(ToolButtonStyle(prominent: true)).disabled(!store.online).accessibilityLabel("新建会话")

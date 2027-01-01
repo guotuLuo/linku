@@ -293,6 +293,12 @@ export type Pending = {
   context: boolean
   at: number
 }
+export interface HistorySource {
+  engine: Engine
+  configId: string
+  label: string
+  installed: boolean
+}
 export interface NativeHistory {
   key: string
   title: string
@@ -302,6 +308,9 @@ export interface NativeHistory {
   truncated?: boolean
   resumable?: boolean
   linked?: boolean
+  threadId?: string
+  copiedId?: string
+  archived?: boolean
 }
 export type PlanStep = { step: string; status: 'pending' | 'inProgress' | 'completed' }
 export type PromptQuestion = {
@@ -626,9 +635,10 @@ export interface Api {
     }
   >
   fork: Endpoint<ById & { index: number; side?: boolean; native?: boolean; recoverAt?: number }, ById>
+  'history-sources': Endpoint<Record<string, never>, {sources: HistorySource[]}>
   history: Endpoint<
-    { engine: Engine; projectId?: string; key?: string; mode?: 'resume' | 'copy'; configId?: string; model?: string },
-    { rows: NativeHistory[]; id?: string; cancelled?: boolean }
+    { engine: Engine; projectId?: string; offset?: number; key?: string; mode?: 'resume' | 'copy'; configId?: string; model?: string },
+    { rows: NativeHistory[]; next?: number; id?: string; cancelled?: boolean }
   >
   private: Endpoint<
     Selection & {

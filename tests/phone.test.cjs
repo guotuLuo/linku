@@ -819,3 +819,239 @@ test('verified phone login binds to the exact desktop account and device, no bea
   assert.equal((await phone.sync()).records.length, 0)
   assert.equal((await phone.sync()).provider, undefined)
 })
+
+test('iPhone project picker uses scoped handles, never follows links or grants file tools', async (t) => {
+  const root = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'linku-places-')))
+  t.after(() => fs.promises.rm(root, { recursive: true, force: true }))
+  const desktopDir = path.join(root, 'Desktop')
+  const folder = path.join(desktopDir, '新项目')
+  fs.mkdirSync(path.join(folder, 'src'), { recursive: true })
+  fs.mkdirSync(path.join(desktopDir, '.ssh'))
+  fs.writeFileSync(path.join(desktopDir, 'private.txt'), 'hidden')
+  fs.symlinkSync(folder, path.join(desktopDir, 'link'), process.platform === 'win32' ? 'junction' : 'dir')
+  const { own, configure, invite } = await setup(t, undefined, { desktopDir })
+  await configure()
+  const phone = await invite(true)
+  await phone.pair()
+  const second = await invite()
+  await second.pair()
+  for (const op of ['projectFolders', 'addProject', 'library', 'importHistory'])
+    assert.equal((await second.call({ op, personal: true })).status, 403)
+  const folders = async (key) => (await phone.call({ op: 'projectFolders', key })).folders
+  const [desktop] = await folders()
+  assert.equal(desktop.name, '桌面')
+  assert.equal((await phone.call({ op: 'addProject', key: desktop.id })).status, 409)
+  const children = await folders(desktop.id)
+  assert.deepEqual(
+    children.map((c) => c.name),
+    ['新项目']
+  )
+  const key = children[0].id
+  assert.ok(!JSON.stringify(children).includes(root))
+  assert.equal((await phone.call({ op: 'addProject', key: folder })).status, 409)
+  await own('remote-rights', { id: second.id, ids: [], personal: true, start: true })
+  assert.equal((await second.call({ op: 'addProject', key })).status, 409)
+  const result = await phone.call({ op: 'addProject', key, path: root })
+  assert.ok(result.id)
+  assert.equal((await phone.call({ op: 'addProject', key })).id, result.id)
+  const projects = (await own('state')).projects
+  assert.equal(projects.length, 1)
+  assert.equal(projects[0].dir, folder)
+  assert.equal((await phone.call({ op: 'folder', projectId: result.id })).status, 403)
+  const nested = (await folders(key))[0]
+  fs.renameSync(path.join(folder, 'src'), path.join(folder, 'old'))
+  fs.symlinkSync(root, path.join(folder, 'src'), process.platform === 'win32' ? 'junction' : 'dir')
+  assert.equal((await phone.call({ op: 'addProject', key: nested.id })).status, 409)
+  await own('remote-rights', { id: phone.id, ids: [], personal: true })
+  assert.equal((await phone.call({ op: 'addProject', key })).status, 409)
+})
+
+test('personal iPhone scans three engines, links each native session once and sends only the new question', async (t) => {
+  const root = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'linku-index-')))
+  t.after(() => fs.promises.rm(root, { recursive: true, force: true }))
+  for (const name of ['CODEX_HOME', 'DSH_HOME', 'OPENCODE_DB']) {
+    const old = process.env[name]
+    t.after(() => {
+      if (old === undefined) delete process.env[name]
+      else process.env[name] = old
+    })
+    process.env[name] = path.join(root, name)
+  }
+  const desktopDir = path.join(root, 'Desktop'),
+    folder = path.join(desktopDir, '工程')
+  fs.mkdirSync(folder, { recursive: true })
+  const ids = { Codex: randomUUID(), DSH: randomUUID(), OpenCode: 'ses_testpreview' }
+  const codex = path.join(process.env.CODEX_HOME, 'sessions')
+  fs.mkdirSync(codex, { recursive: true })
+  const dump = (id, cwd) =>
+    fs.writeFileSync(
+      path.join(codex, 'rollout-2027-' + id + '.jsonl'),
+      [
+        { type: 'session_meta', payload: { id, cwd } },
+        { type: 'response_item', payload: { role: 'user', type: 'message', content: 'Codex preview' } },
+        {
+          type: 'response_item',
+          payload: { role: 'assistant', type: 'message', content: 'historical answer' },
+        },
+      ]
+        .map((s) => JSON.stringify(s) + '\n')
+        .join('')
+    )
+  dump(ids.Codex, folder)
+  dump(randomUUID(), root)
+  const dsh = path.join(process.env.DSH_HOME, 'sessions', ids.DSH)
+  fs.mkdirSync(dsh, { recursive: true })
+  fs.writeFileSync(
+    path.join(dsh, 'session.v4.jsonl.zstd'),
+    require('node:zlib').zstdCompressSync(
+      Buffer.from(
+        [
+          { type: 'session', id: ids.DSH, cwd: folder },
+          { type: 'user/message', data: { role: 'user', content: 'DSH preview' } },
+          { type: 'assistant/message', data: { role: 'assistant', content: 'historical answer' } },
+        ]
+          .map((s) => JSON.stringify(s) + '\n')
+          .join('')
+      )
+    )
+  )
+  const db = new (require('node:sqlite').DatabaseSync)(process.env.OPENCODE_DB)
+  db.exec(
+    'CREATE TABLE session(id,title,directory,time_updated);CREATE TABLE message(id,session_id,data,time_created);CREATE TABLE part(message_id,data,time_created)'
+  )
+  db.prepare('INSERT INTO session VALUES (?,?,?,?)').run(ids.OpenCode, 'OpenCode preview', folder, Date.now())
+  for (const [idx, role] of ['user', 'assistant'].entries()) {
+    db.prepare('INSERT INTO message VALUES (?,?,?,?)').run(
+      idx,
+      ids.OpenCode,
+      JSON.stringify({ role }),
+      Date.now() + idx
+    )
+    db.prepare('INSERT INTO part VALUES (?,?,?)').run(
+      idx,
+      JSON.stringify({ type: 'text', text: idx ? 'historical answer' : 'OpenCode preview' }),
+      idx
+    )
+  }
+  db.close()
+  const calls = []
+  const { own, invite, configure } = await setup(
+    t,
+    async (_, engine, prompt, _signal, options) => {
+      calls.push([
+        engine,
+        prompt,
+        (options.session || options.dshSession || options.openSession)?.existing?.id,
+        options.write,
+      ])
+      return 'latest'
+    },
+    {
+      desktopDir,
+      makeCatalog: () => ({ select: async (engine, id = 'default') => ({ id, label: engine, model: '' }) }),
+    }
+  )
+  await configure()
+  const phone = await invite(true)
+  await phone.pair()
+  const other = await invite()
+  await other.pair()
+  const sources = (await phone.call({ op: 'library' })).sources
+  assert.deepEqual(sources.map((s) => s.engine).sort(), Object.keys(ids))
+  assert.equal((await own('history-sources')).sources.length, 3)
+  const threads = {}
+  for (const source of sources) {
+    const list = await phone.call({ op: 'library', source: source.id })
+    assert.ok(list.history?.length)
+    const row = list.history.find((r) => r.project === '工程')
+    assert.ok(row?.resumable)
+    assert.ok(!JSON.stringify(list).includes(ids[source.engine]))
+    assert.doesNotMatch(JSON.stringify(list), /historical answer|Desktop|linku-index-|CODEX_HOME/)
+    const connect = { op: 'importHistory', key: row.id, mode: 'resume' }
+    if (source.engine === 'Codex') {
+      const outside = list.history.find((r) => r.id !== row.id)
+      assert.equal(outside.resumable, false)
+      assert.equal((await phone.call({ ...connect, key: outside.id })).status, 409)
+    }
+    const item = await phone.call(connect)
+    assert.ok(item.id, JSON.stringify(item))
+    assert.equal((await phone.call(connect)).id, item.id)
+    assert.equal((await phone.sync(item.id)).thread.turns[0].a, 'historical answer')
+    assert.equal((await other.sync(item.id)).thread, undefined)
+    threads[source.engine] = item.id
+    const copy = await phone.call({ ...connect, mode: 'copy' })
+    assert.ok(copy.id && copy.id !== item.id)
+    assert.equal((await phone.call({ ...connect, mode: 'copy' })).id, copy.id)
+    const linked = (await phone.call({ op: 'library', source: source.id })).history.find(
+      (r) => r.id === row.id
+    )
+    assert.equal(linked.threadId, item.id)
+    assert.equal(linked.copiedId, copy.id)
+  }
+  assert.equal((await own('state')).threads.length, 6)
+  assert.equal((await own('state')).projects.length, 1)
+  assert.equal(calls.length, 0)
+  for (const [engine, id] of Object.entries(threads)) {
+    const record = (await phone.sync(id)).records.find((r) => r.id === id)
+    assert.equal((await phone.call({ op: 'send', id, at: record.at, question: 'new question' })).id, id)
+    await until(() => calls.some((c) => c[0] === engine))
+    const call = calls.at(-1)
+    assert.equal(call[2], ids[engine])
+    assert.ok(!call[3])
+    assert.match(call[1], /new question/)
+    assert.doesNotMatch(call[1], /historical answer|preview/)
+  }
+  assert.equal(calls.length, 3)
+})
+
+test('paged catalog reaches old Codex and OpenCode records outside the first 200', async (t) => {
+  const root = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'linku-history-pages-')))
+  t.after(() => fs.promises.rm(root, { recursive: true, force: true }))
+  const old = process.env.OPENCODE_DB
+  process.env.OPENCODE_DB = path.join(root, 'fixture.db')
+  t.after(() => {
+    if (old === undefined) delete process.env.OPENCODE_DB
+    else process.env.OPENCODE_DB = old
+  })
+  const { scanHistory } = require('../build/host/history')
+  const logs = path.join(root, 'sessions')
+  fs.mkdirSync(logs)
+  const db = new (require('node:sqlite').DatabaseSync)(process.env.OPENCODE_DB)
+  db.exec(
+    'CREATE TABLE session(id,title,directory,time_updated);CREATE TABLE message(id,session_id,data,time_created);CREATE TABLE part(message_id,data,time_created); BEGIN'
+  )
+  const session = db.prepare('INSERT INTO session VALUES (?,?,?,?)'),
+    message = db.prepare('INSERT INTO message VALUES (?,?,?,?)'),
+    part = db.prepare('INSERT INTO part VALUES (?,?,?)')
+  for (let i = 0; i < 204; i++) {
+    const id = randomUUID()
+    const f = path.join(logs, 'rollout-fixture-' + id + '.jsonl')
+    fs.writeFileSync(
+      f,
+      JSON.stringify({ type: 'session_meta', payload: { id, cwd: root } }) +
+        '\n' +
+        JSON.stringify({
+          type: 'response_item',
+          payload: { role: 'user', type: 'message', content: 'item ' + i },
+        }) +
+        '\n'
+    )
+    fs.utimesSync(f, Date.now() / 1000 - i, Date.now() / 1000 - i)
+    session.run('ses_' + id, 'item ' + i, root, 1234 - i)
+    message.run(i, 'ses_' + id, JSON.stringify({ role: 'user' }), i + 1)
+    part.run(i, JSON.stringify({ type: 'text', text: 'item ' + i }), i + 1)
+  }
+  db.exec('COMMIT')
+  db.close()
+  for (const engine of ['Codex', 'OpenCode']) {
+    const read = (offset, key) => scanHistory(engine, undefined, key, root, 'default', offset)
+    const first = await read(0),
+      second = await read(first.next)
+    assert.equal(first.next, 200)
+    assert.equal(second.next, undefined)
+    assert.equal(new Set(first.rows.concat(second.rows).map((x) => x.key)).size, 204)
+    const match = await read(0, second.rows.at(-1).key)
+    assert.equal(match.nativeId.length >= 36, true)
+    assert.equal(match.pairs.length, 1)
+  }
+})

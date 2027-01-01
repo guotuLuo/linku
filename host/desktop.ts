@@ -153,6 +153,12 @@ if (!app.requestSingleInstanceLock()) {
       server = await start({
         dir: path.join(app.getPath('userData'), 'store'),
         desktopDir: hidden ? path.join(app.getPath('userData'), 'test-desktop') : app.getPath('desktop'),
+        phonePlaces: hidden ? [] : [
+          { name: '文稿', dir: app.getPath('documents') },
+          { name: '下载', dir: app.getPath('downloads') },
+          { name: 'Developer', dir: path.join(app.getPath('home'), 'Developer') },
+          { name: 'Projects', dir: path.join(app.getPath('home'), 'Projects') },
+        ],
         port: Number(process.env.BULLBEAR_PORT || 0),
         publicUrl: process.env.BULLBEAR_PUBLIC_URL,
         chooseDirectory,

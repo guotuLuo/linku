@@ -102,6 +102,7 @@ struct Request: Encodable {
     enum Operation: String, Encodable {
         case pair, sync, send, decide, answer, stop, logout
         case signIn, verifySignIn, signOut
+        case library, importHistory, projectFolders, addProject
         case models, diff, folder, preview, download, upload, terminal
     }
     let request = UUID().uuidString.lowercased()
@@ -109,7 +110,7 @@ struct Request: Encodable {
     var epoch: String?
     var time: Int64?
     var key, id, revision: String?
-    var ticket, code: String?
+    var ticket, code, mode: String?
     var before, at: Int64?
     var question, engine, projectId, requestId: String?
     var edit, allow: Bool?
@@ -208,7 +209,32 @@ struct PhoneLogin: Decodable {
     }
 }
 
+struct RemoteDirectory: Decodable, Identifiable, Hashable {
+    let id, name: String
+    let projectId: String?
+    let root: Bool?
+}
+
+struct LibrarySource: Decodable, Identifiable {
+    let id, label, engine: String
+}
+
+struct NativeRecord: Decodable, Identifiable {
+    let id, engine, title: String
+    let project: String?
+    let at: Int64
+    let count: Int
+    let resumable: Bool
+    let addProject, archived, truncated: Bool?
+    let threadId, copiedId: String?
+    var date: Date { Date(timeIntervalSince1970: Double(at) / 1000) }
+}
+
 struct Response: Decodable {
+    let folders: [RemoteDirectory]?
+    let sources: [LibrarySource]?
+    let history: [NativeRecord]?
+    let next: Int?
     let login: PhoneLogin?
     let request, epoch: String
     let time: Int64

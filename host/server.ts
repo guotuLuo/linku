@@ -2,6 +2,7 @@ import { phoneLink, type Vault } from './phone'
 import { phoneWorkspace, phoneDiff } from './phone-workspace'
 import { phoneDirectories, phoneModels } from './phone-models'
 import { phoneView } from './phone-view'
+import { phoneLibrary, normalizeHistoryPath } from './phone-library'
 import type { PhoneRequest } from '../shared/phone'
 import { enterprise } from './enterprise'
 import { personalAccount } from './account'
@@ -48,6 +49,7 @@ import {
   isEffort,
   isEngine,
   unsentCodexTurn,
+  type HistorySource,
   type Agent,
   type Device,
   type Activity,
@@ -85,6 +87,7 @@ interface Options {
   runner?: typeof run
   installed?: Installed
   desktopDir?: string
+  phonePlaces?: {name:string;dir:string}[]
   chooseDirectory?: ChooseDirectory
   confirmHistoryFolder?: (folder: string) => Promise<boolean>
   makeCatalog?: typeof catalog
@@ -143,6 +146,7 @@ async function start({
   runner = run,
   installed = detect(),
   desktopDir,
+  phonePlaces = [],
   chooseDirectory,
   confirmHistoryFolder,
   makeCatalog = catalog,
@@ -298,9 +302,14 @@ async function start({
       )
   }
   const mobileProjects = phoneWorkspace(dir)
+  const library=phoneLibrary(
+    desktopDir ? [{name:'桌面',dir:desktopDir}, ...phonePlaces] : phonePlaces,
+    ()=>state.projects,dir
+  )
   const personalPhones = !environment.BULLBEAR_POLICY_FILE && !org.sso && !policy.requireSSO
   function resetPhoneAccess(dev: StoredDevice) {
     personal.cancelPhone(dev.id)
+    library.drop(dev)
     delete dev.ownerBinding
     dev.rights = { ...emptyRights, ids: [] }
     mobileProjects.drop(dev.id)
@@ -389,6 +398,7 @@ async function start({
   function removeDevices(devices: StoredDevice[]) {
     for (const device of devices) if (device.relay) {
       mobileProjects.drop(device.id)
+      library.drop(device)
       personal.cancelPhone(device.id)
     }
     const members = new Set(devices.filter((d) => d.role === 'member' && !d.realm).map((d) => d.user))
@@ -486,6 +496,10 @@ async function start({
         'answer',
         'decide',
         'logout',
+        'library',
+        'importHistory',
+        'projectFolders',
+        'addProject',
         'signIn',
         'verifySignIn',
         'signOut',
@@ -507,6 +521,65 @@ async function start({
       }
       const rights = dev.rights
       requireThat(rights)
+      if (
+        req.op === 'library' ||
+        req.op === 'importHistory' ||
+        req.op === 'projectFolders' ||
+        req.op === 'addProject'
+      ) {
+        requireThat(personalPhones && dev.relay && dev.user === 'owner' && rights.personal)
+        const session = library.open(dev)
+        const guard = () => {
+          check()
+          requireThat(
+            !closing &&
+              dev.rights === rights &&
+              (!dev.ownerBinding || dev.ownerBinding === personal.phoneIdentity()?.binding),
+            '设备权限已变化，请刷新',
+            409
+          )
+        }
+        const offset = req.offset ?? 0
+        requireThat(Number.isSafeInteger(offset) && offset >= 0)
+        if (req.op === 'projectFolders') {
+          const list = await session.folders(req.key, offset)
+          guard()
+          return list
+        }
+        if (req.op === 'addProject') {
+          const folder = session.directory(req.key)
+          const git = await isGitRoot(folder)
+          guard()
+          requireThat(session.directory(req.key) === folder)
+          const existing = state.projects.find(
+            (p) => !p.retired && directoryKey(p.dir) === directoryKey(folder)
+          )
+          if (existing) return { id: existing.id }
+          const project = { id: id(), name: path.basename(folder), dir: folder, git }
+          state.projects.push(project)
+          commit()
+          return { id: project.id }
+        }
+        requireThat(policy.history !== false)
+        if (req.op === 'library') {
+          if (!req.source) return { sources: session.sources(historySources()) }
+          const source = session.source(req.source)
+          const { rows, next } = await importLocal(
+            { engine: source.engine, configId: source.configId, offset },
+            guard
+          )
+          guard()
+          return { history: session.catalog(source, rows), next }
+        }
+        requireThat(req.mode === 'resume' || req.mode === 'copy')
+        const { source, folder, key } = session.session(req.key)
+        const result = await importLocal(
+          { engine: source.engine, configId: source.configId, key, mode: req.mode },
+          guard,
+          (dir) => session.confirm(folder, dir)
+        )
+        return { id: result.id }
+      }
       if (req.op === 'signIn' || req.op === 'verifySignIn' || req.op === 'signOut') {
         requireThat(personalPhones && dev.relay && dev.user === 'owner')
         if (req.op === 'signOut') {
@@ -1094,6 +1167,22 @@ async function start({
     config.disabled = preset?.disabled
     return preset
   }
+  function historySources(): HistorySource[] {
+    return engines.filter(enabled).flatMap((engine) => {
+      const options =
+        engine === 'Codex'
+          ? [{ id: 'default', name: '本机 Codex' }, ...state.accounts.filter((a) => !a.retired)]
+          : [{ id: 'default', name: engine }]
+      return options.flatMap(({ id, name }) => {
+        const configId = policy.configs
+          ? policy.configs
+              .find((k) => k === engine + ':' + id || k.startsWith(engine + ':' + id + ':'))
+              ?.slice(engine.length + 1)
+          : id
+        return configId ? [{ engine, configId, label: name, installed: !!installed[engine] }] : []
+      })
+    })
+  }
   function historySource(engine: Engine, configId = 'default') {
     const account = engine === 'Codex' ? configId.split(':')[0] : 'default'
     const home =
@@ -1109,10 +1198,11 @@ async function start({
     engine: Engine,
     folder: string | undefined,
     key: string | undefined,
-    source: ReturnType<typeof historySource>
+    source: ReturnType<typeof historySource>,
+    offset = 0
   ) {
     try {
-      return await scanHistory(engine, folder, key, source.home, source.account)
+      return await scanHistory(engine, folder, key, source.home, source.account, offset)
     } catch (err) {
       invalid(errorMessage(err), 422)
     }
@@ -1120,7 +1210,7 @@ async function start({
   function localHistoryFolder(dir: string) {
     // Normalize only the extended local Win32 drive form. No network shares,
     // relative paths, symlink substitutions or control characters from a log.
-    const cleanDir = process.platform === 'win32' ? dir.replace(/^\\\\\?\\(?=[a-z]:\\)/i, '') : dir
+    const cleanDir = normalizeHistoryPath(dir)
     requireThat(
       path.isAbsolute(cleanDir) &&
         !/[\u0000-\u001f\u202a-\u202e\u2066-\u2069]/.test(cleanDir) &&
@@ -1133,6 +1223,151 @@ async function start({
     } catch {
       invalid('原项目目录不可用，可导入副本', 422)
     }
+  }
+  async function importLocal(
+    b: RequestBody,
+    guard?: () => void,
+    verifyDirectory?: (folder: string) => void
+  ): Promise<Result<'history'>> {
+    requireThat(policy.history !== false && isEngine(b.engine) && enabled(b.engine))
+    const offset = b.offset ?? 0
+    requireThat(typeof offset === 'number' && Number.isSafeInteger(offset) && offset >= 0)
+    const engine = b.engine
+    requireThat(!b.mode || b.mode === 'copy' || b.mode === 'resume', '请选择导入方式', 422)
+    const target = state.projects.find((p) => p.id === b.projectId)
+    requireThat(!b.projectId || (target && !target.retired), '项目已不可用', 409)
+    const key = b.key === undefined ? undefined : clean(b.key, 64)
+    requireThat(!key || /^[a-f0-9]{64}$/.test(key), '请选择本机会话', 422)
+    const configId = b.configId ? clean(b.configId, 190) : 'default'
+    requireThat(!policy.configs || policy.configs.includes(engine + ':' + configId))
+    const source = historySource(engine, configId)
+    const current = state
+    const check = () => {
+      guard?.()
+      requireThat(
+        !closing &&
+          state === current &&
+          (!target || (state.projects.includes(target) && !target.retired)) &&
+          historySource(engine, configId).home === source.home,
+        '配置或项目已变化，请刷新',
+        409
+      )
+    }
+    const { rows, pairs: history, nativeId, next } = await readLocal(engine, target?.dir, key, source, offset)
+    check()
+    const links = new Map<string, Thread>()
+    for (const t of state.threads) {
+      if (
+        t.engine !== engine ||
+        (engine === 'Codex' && (t.configId || 'default').split(':')[0] !== source.account)
+      )
+        continue
+      const prior = t.codexSession || t.dshSession || t.openSession
+      if (prior?.storage === 'native') links.set(keyOf(engine, prior.id, source.account), t)
+    }
+    if (!key) {
+      const copies = new Map(
+        state.threads
+          .filter((t) => t.sourceKey && t.projectId === target?.id && !t.archived)
+          .map((t) => [t.sourceKey, t.id])
+      )
+      return {
+        next,
+        rows: rows.map((r) => {
+          const linked = links.get(r.key)
+          return {
+            ...r,
+            linked: linked ? true : undefined,
+            threadId: linked && !linked.archived ? linked.id : undefined,
+            archived: linked?.archived || undefined,
+            copiedId: copies.get(r.key),
+          }
+        }),
+      }
+    }
+    const item = rows.find((r) => r.key === key)
+    requireThat(item && history, '找不到会话，请刷新', 404)
+    const resume = b.mode === 'resume'
+    const old = resume
+      ? links.get(key)
+      : state.threads.find((t) => t.sourceKey === key && t.projectId === target?.id)
+    if (old) {
+      requireThat(!old.archived, '该会话已归档，请在「我 → 已归档会话」中恢复', 409)
+      return { rows: [], id: old.id }
+    }
+    const thread: Thread = {
+      id: id(),
+      at: Date.now(),
+      title: item.title,
+      engine,
+      pairs: history,
+      projectId: target?.id,
+      privateLocal: true,
+    }
+    if (resume) {
+      requireThat(installed[engine], '本机引擎未就绪，可先导入副本', 422)
+      requireThat(item.resumable && nativeId, '这条记录无法直接续接，可导入副本', 422)
+      const config = await chooseConfig(engine, { configId, model: b.model })
+      check()
+      requireThat(
+        engine !== 'Codex' || directoryKey(config.home || codexHome()) === directoryKey(source.home!),
+        '账号目录已变化',
+        409
+      )
+      const folder = localHistoryFolder(item.folder)
+      verifyDirectory?.(folder)
+      let project =
+        target || state.projects.find((p) => !p.retired && directoryKey(p.dir) === directoryKey(folder))
+      if (!project) {
+        // Personal phones explicitly confirm the catalog entry on the phone.
+        // Only an eligible local subdirectory can be accepted remotely.
+        if (!verifyDirectory) {
+          requireThat(confirmHistoryFolder, '请先在工作台打开原项目文件夹，或导入副本', 422)
+          if (!(await confirmHistoryFolder(folder))) return { rows: [], cancelled: true }
+        }
+        check()
+        const git = await isGitRoot(folder)
+        check()
+        verifyDirectory?.(folder)
+        project = state.projects.find((p) => !p.retired && directoryKey(p.dir) === directoryKey(folder))
+        project ??= { id: id(), name: path.basename(folder), dir: folder, git }
+      }
+      requireThat(
+        directoryKey(project.dir) === directoryKey(localHistoryFolder(folder)),
+        '原项目目录已变化，请刷新',
+        409
+      )
+      applyPreset(engine, config, project.id)
+      // Do not create two owners even when a second dialog was open during confirmation.
+      const now = state.threads.find((t) => {
+        const n = t.codexSession || t.dshSession || t.openSession
+        return (
+          t.engine === engine &&
+          n?.storage === 'native' &&
+          n.id === nativeId &&
+          (engine !== 'Codex' || (t.configId || 'default').split(':')[0] === source.account)
+        )
+      })
+      requireThat(!now?.archived, '该会话已归档，请在电脑上先恢复', 409)
+      if (now) return { rows: [], id: now.id }
+      thread.nativeImport = true
+      thread.projectId = project.id
+      thread.configId = config.id
+      const binding = { id: nativeId, storage: 'native' as const }
+      if (engine === 'Codex') thread.codexSession = { ...binding, scope: sessionScope(source.home!, config) }
+      else if (engine === 'DSH')
+        thread.dshSession = { ...binding, scope: dshSessionScope(project.dir, config) }
+      else thread.openSession = { ...binding, scope: sessionScope(project.dir, config) }
+      thread.preset = { configId, model: config.model, base: config.base, label: config.label }
+      if (!state.projects.includes(project)) state.projects.push(project)
+      if (!verifyDirectory) state.lastProjectId = project.id
+    } else {
+      thread.sourceKey = key
+      if (engine === 'Codex' && configId !== 'default') thread.configId = configId
+    }
+    state.threads.unshift(thread)
+    commit()
+    return { rows: [], id: thread.id }
   }
   async function chooseConfig(engine: Engine, b: RequestBody) {
     const { configId, model, serviceTier } = b
@@ -1444,6 +1679,7 @@ async function start({
       )
       requireThat(b.personal !== true || (personalPhones && dev.relay && dev.user === 'owner'))
       personal.cancelPhone(dev.id)
+      library.drop(dev)
       if (b.personal !== true) delete dev.ownerBinding
       dev.rights = {
         ...(b.personal === true ? { personal: true } : {}),
@@ -1901,120 +2137,13 @@ async function start({
       }
       return { added: more.length }
     }
+    if(api==='history-sources'){
+      requireThat(host && policy.history!==false)
+      return {sources:historySources()}
+    }
     if (api === 'history') {
-      requireThat(host && isEngine(b.engine))
-      const engine = b.engine
-      requireThat(!b.mode || b.mode === 'copy' || b.mode === 'resume', '请选择导入方式', 422)
-      const target = state.projects.find((p) => p.id === b.projectId)
-      requireThat(!b.projectId || (target && !target.retired), '项目已不可用', 409)
-      const key = b.key === undefined ? undefined : clean(b.key, 64)
-      requireThat(!key || /^[a-f0-9]{64}$/.test(key), '请选择本机会话', 422)
-      const configId = b.configId ? clean(b.configId, 190) : 'default'
-      requireThat(!policy.configs || policy.configs.includes(engine + ':' + configId))
-      const source = historySource(engine, configId)
-      const current = state
-      const check = () => {
-        requireThat(
-          !closing &&
-            state === current &&
-            (!target || (state.projects.includes(target) && !target.retired)) &&
-            historySource(engine, configId).home === source.home,
-          '配置或项目已变化，请刷新',
-          409
-        )
-      }
-      const { rows, pairs: history, nativeId } = await readLocal(engine, target?.dir, key, source)
-      check()
-      const links = new Map<string, Thread>()
-      for (const t of state.threads) {
-        if (
-          t.engine !== engine ||
-          (engine === 'Codex' && (t.configId || 'default').split(':')[0] !== source.account)
-        )
-          continue
-        const prior = t.codexSession || t.dshSession || t.openSession
-        if (prior?.storage === 'native') links.set(keyOf(engine, prior.id, source.account), t)
-      }
-      if (!key) return { rows: rows.map((r) => ({ ...r, linked: links.has(r.key) || undefined })) }
-      const item = rows.find((r) => r.key === key)
-      requireThat(item && history, '找不到会话，请刷新', 404)
-      const resume = b.mode === 'resume'
-      const old = resume
-        ? links.get(key)
-        : state.threads.find((t) => t.sourceKey === key && t.projectId === target?.id)
-      if (old) {
-        requireThat(!old.archived, '该会话已归档，请在「我 → 已归档会话」中恢复', 409)
-        return { rows: [], id: old.id }
-      }
-      const thread: Thread = {
-        id: id(),
-        at: Date.now(),
-        title: item.title,
-        engine,
-        pairs: history,
-        projectId: target?.id,
-        privateLocal: true,
-      }
-      if (resume) {
-        requireThat(installed[engine], '本机引擎未就绪，可先导入副本', 422)
-        requireThat(item.resumable && nativeId, '这条记录无法直接续接，可导入副本', 422)
-        const config = await chooseConfig(engine, { configId, model: b.model })
-        check()
-        requireThat(
-          engine !== 'Codex' || directoryKey(config.home || codexHome()) === directoryKey(source.home!),
-          '账号目录已变化',
-          409
-        )
-        const folder = localHistoryFolder(item.folder)
-        let project =
-          target || state.projects.find((p) => !p.retired && directoryKey(p.dir) === directoryKey(folder))
-        if (!project) {
-          // A record alone never grants access to an unknown directory. Only
-          // the desktop's native prompt can introduce a new trusted project.
-          requireThat(confirmHistoryFolder, '请先在工作台打开原项目文件夹，或导入副本', 422)
-          if (!(await confirmHistoryFolder(folder))) return { rows: [], cancelled: true }
-          check()
-          const git = await isGitRoot(folder)
-          check()
-          project = state.projects.find((p) => !p.retired && directoryKey(p.dir) === directoryKey(folder))
-          project ??= { id: id(), name: path.basename(folder), dir: folder, git }
-        }
-        requireThat(
-          directoryKey(project.dir) === directoryKey(localHistoryFolder(folder)),
-          '原项目目录已变化，请刷新',
-          409
-        )
-        applyPreset(engine, config, project.id)
-        // Do not create two owners even when a second dialog was open during confirmation.
-        const now = state.threads.find((t) => {
-          const n = t.codexSession || t.dshSession || t.openSession
-          return (
-            t.engine === engine &&
-            n?.storage === 'native' &&
-            n.id === nativeId &&
-            (engine !== 'Codex' || (t.configId || 'default').split(':')[0] === source.account)
-          )
-        })
-        if (now) return { rows: [], id: now.id }
-        thread.nativeImport = true
-        thread.projectId = project.id
-        thread.configId = config.id
-        const binding = { id: nativeId, storage: 'native' as const }
-        if (engine === 'Codex')
-          thread.codexSession = { ...binding, scope: sessionScope(source.home!, config) }
-        else if (engine === 'DSH')
-          thread.dshSession = { ...binding, scope: dshSessionScope(project.dir, config) }
-        else thread.openSession = { ...binding, scope: sessionScope(project.dir, config) }
-        thread.preset = { configId, model: config.model, base: config.base, label: config.label }
-        if (!state.projects.includes(project)) state.projects.push(project)
-        state.lastProjectId = project.id
-      } else {
-        thread.sourceKey = key
-        if (engine === 'Codex' && configId !== 'default') thread.configId = configId
-      }
-      state.threads.unshift(thread)
-      commit()
-      return { rows: [], id: thread.id }
+      requireThat(host)
+      return importLocal(b)
     }
     if (api === 'fork') {
       requireThat(host && thread)

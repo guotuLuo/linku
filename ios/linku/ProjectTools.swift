@@ -40,7 +40,8 @@ struct ToolLauncher: View {
                     .font(.subheadline.weight(.medium)).padding(.horizontal, 12).frame(minHeight: 40)
                     .background(.tint.opacity(0.08), in: .rect(cornerRadius: 12))
                 } else {
-                    Image(systemName: session == nil && projectId == nil ? "folder" : "square.grid.2x2")
+                    Image(systemName: session == nil && projectId == nil && store.overview?.rights.personal != true
+                          ? "folder" : "square.grid.2x2")
                         .font(.title3).frame(width: 44, height: 44).contentShape(.rect)
                         .accessibilityLabel("项目工具")
                 }

@@ -24,6 +24,48 @@ async function verify() {
   const origin = 'http://127.0.0.1:' + port
   const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'linku-ios-')))
   const project = path.join(dir, '测试项目')
+  const desktop = path.join(dir, 'Desktop')
+  const selected = path.join(desktop, '行情服务')
+  if (simulator) {
+    fs.mkdirSync(path.join(selected, 'src'), { recursive: true })
+    fs.mkdirSync(path.join(desktop, '报表工具'))
+    process.env.CODEX_HOME = path.join(dir, 'codex')
+    process.env.DSH_HOME = path.join(dir, 'dsh')
+    process.env.OPENCODE_DB = path.join(dir, 'opencode.db')
+    const logs = path.join(process.env.CODEX_HOME, 'sessions')
+    fs.mkdirSync(logs, { recursive: true })
+    const codexId = require('node:crypto').randomUUID()
+    fs.writeFileSync(
+      path.join(logs, 'rollout-ui-' + codexId + '.jsonl'),
+      [
+        { type: 'session_meta', payload: { id: codexId, cwd: selected } },
+        { type: 'response_item', payload: { role: 'user', type: 'message', content: '核对行情推送延迟' } },
+        {
+          type: 'response_item',
+          payload: { role: 'assistant', type: 'message', content: '从接收和分发两个环节核对' },
+        },
+      ]
+        .map((r) => JSON.stringify(r) + '\n')
+        .join('')
+    )
+    const dshId = require('node:crypto').randomUUID()
+    const dsh = path.join(process.env.DSH_HOME, 'sessions', dshId)
+    fs.mkdirSync(dsh, { recursive: true })
+    fs.writeFileSync(
+      path.join(dsh, 'session.v4.jsonl.zstd'),
+      require('node:zlib').zstdCompressSync(
+        Buffer.from(
+          [
+            { type: 'session', id: dshId, cwd: project },
+            { type: 'user/message', data: { role: 'user', content: '整理接口文档' } },
+            { type: 'assistant/message', data: { role: 'assistant', content: '已整理' } },
+          ]
+            .map((r) => JSON.stringify(r) + '\n')
+            .join('')
+        )
+      )
+    )
+  }
   fs.mkdirSync(project)
   const entry = path.join(project, 'app.ts')
   fs.writeFileSync(entry, "export const mode = 'draft'\n")
@@ -47,6 +89,7 @@ async function verify() {
   try {
     host = await start({
       dir: path.join(dir, 'workspace'),
+      desktopDir: simulator ? desktop : undefined,
       environment: {},
       makeCatalog: () => ({
         list: async () => [local],
@@ -119,7 +162,10 @@ async function verify() {
     async function own(name, body = {}) {
       const res = await fetch(host.origin + '/api/' + name, {
         method: 'POST',
-        headers: { 'content-type': 'application/json', authorization: 'Bearer ' + host.url.split('#key=')[1] },
+        headers: {
+          'content-type': 'application/json',
+          authorization: 'Bearer ' + host.url.split('#key=')[1],
+        },
         body: JSON.stringify(body),
       })
       assert.equal(res.status, 200, name)
@@ -150,6 +196,9 @@ async function verify() {
         'review',
         'device',
         'updates',
+        'personal',
+        'folders',
+        'history',
         'model',
         'diff',
         'files',
@@ -170,6 +219,18 @@ async function verify() {
         }
         if (req.url === '/approve' && delivered) {
           requestApproval()
+          res.end('ok')
+          return
+        }
+        if (req.method === 'GET' && req.url === '/trust-phone' && delivered && !captures.has('sessions')) {
+          await own('remote-rights', {
+            id: request.id,
+            ids: [],
+            personal: true,
+            start: true,
+            models: true,
+            reply: true,
+          })
           res.end('ok')
           return
         }
@@ -238,7 +299,9 @@ async function verify() {
           res.end('Simulator fixture failed')
         })
       })
-      await new Promise((resolve, reject) => fixture.once('error', reject).listen(19772, '127.0.0.1', resolve))
+      await new Promise((resolve, reject) =>
+        fixture.once('error', reject).listen(19772, '127.0.0.1', resolve)
+      )
       const test = spawn(
         'xcodebuild',
         [
@@ -312,6 +375,9 @@ async function verify() {
       assert.equal(captures.size, 0)
       assert.equal(outage, 'restored')
       assert.deepEqual(executions, [false])
+      const after = await own('state')
+      assert.ok(after.projects.some((p) => p.dir === selected))
+      assert.equal(after.threads.filter((t) => t.nativeImport && t.title === '核对行情推送延迟').length, 1)
       assert.equal((await own('state')).devices.length, 0)
       console.log('iPhone Simulator UI passed')
       return

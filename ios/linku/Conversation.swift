@@ -14,7 +14,7 @@ struct Conversation: View {
     @State private var viewportHeight: CGFloat = 0
     @FocusState private var focus: Bool
 
-    private var composing: Bool { screen == .compose }
+    private var composing: Bool { screen.composing }
     private var current: Session? {
         if case .conversation(let id) = screen { return store.records.first { $0.id == id } }
         return nil
@@ -63,7 +63,10 @@ struct Conversation: View {
             }
         }
         .navigationBarTitleDisplayMode(.inline)
-        .onAppear { text = store.draft(screen) }
+        .onAppear {
+            text = store.draft(screen)
+            if case .compose(let preferred) = screen, let preferred { project = preferred }
+        }
         .onChange(of: text) { _, value in store.remember(value, for: screen) }
         .onChange(of: project) { _, _ in model = nil }
         .onChange(of: chosenEngine) { _, _ in model = nil }

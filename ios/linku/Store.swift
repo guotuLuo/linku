@@ -3,7 +3,10 @@ import Combine
 
 @MainActor
 final class Store: ObservableObject {
-    enum Screen: Hashable { case conversation(String), compose }
+    enum Screen: Hashable {
+        case conversation(String), compose(String?)
+        var composing: Bool { if case .compose = self { return true }; return false }
+    }
     enum Tab: String { case sessions = "会话", pending = "待处理", device = "设备" }
 
     @Published private(set) var device: Device?
@@ -139,6 +142,7 @@ final class Store: ObservableObject {
             overview = view
             drafts = drafts.filter { key, _ in
                 if case .conversation(let id) = key { return records.contains { $0.id == id } }
+                if case .compose(let id?) = key { return canStart && view.projects.contains { $0.id == id } }
                 return canStart
             }
             if let id = selected {
@@ -151,7 +155,8 @@ final class Store: ObservableObject {
                 if let first = page.turns.first, !older.isEmpty {
                     older = (older + prior).filter { $0.at < first.at }
                 } else { more = page.more }
-            } else if path.last == .compose && !canStart {
+            } else if case .compose(let project) = path.last,
+                      !canStart || (project != nil && !view.projects.contains { $0.id == project }) {
                 path = []
                 problem = "新建会话权限已更新。"
             }
@@ -179,7 +184,8 @@ final class Store: ObservableObject {
             let status = (error as? LinkError)?.status ?? 0
             if status == 401 { failed(error, mutation: false) }
             if status == 403 || status == 409 { refresh() }
-            let write = action.op == .upload || (action.op == .terminal && action.action != "read")
+            let write = [.upload, .importHistory, .addProject, .verifySignIn, .signOut].contains(action.op)
+                || (action.op == .terminal && action.action != "read")
             if write && (status == 0 || status >= 500) {
                 throw LinkError("操作结果未确认，请检查电脑上的状态后再决定是否重试。")
             }
@@ -222,7 +228,7 @@ final class Store: ObservableObject {
             online = false
             if action.op == .send, let id = result.id, let source {
                 drafts[source] = nil
-                if source == .compose && path.last == source {
+                if source.composing && path.last == source {
                     tab = .sessions
                     path = [.conversation(id)]
                 }
