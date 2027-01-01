@@ -28,9 +28,9 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/guotuLuo/linku/releases/download/v1.8.0/linku-1.8.0-win-x64.zip"><img src="docs/assets/windows.svg" width="188" alt="下载 Windows x64 v1.8.0"></a>
-  <a href="https://github.com/guotuLuo/linku/releases/download/v1.8.0/linku-1.8.0-mac-arm64.zip"><img src="docs/assets/macos.svg" width="188" alt="下载 macOS Apple Silicon v1.8.0"></a>
-  <a href="https://github.com/guotuLuo/linku/releases/download/v1.8.0/linku-1.8.0-ios-source.zip"><img src="docs/assets/iphone.svg" width="188" alt="下载 iPhone Xcode 工程 v1.8.0"></a>
+  <a href="https://github.com/guotuLuo/linku/releases/download/v1.8.1/linku-1.8.1-win-x64.zip"><img src="docs/assets/windows.svg" width="188" alt="下载 Windows x64 v1.8.1"></a>
+  <a href="https://github.com/guotuLuo/linku/releases/download/v1.8.1/linku-1.8.1-mac-arm64.dmg"><img src="docs/assets/macos.svg" width="188" alt="下载 macOS Apple Silicon DMG v1.8.1"></a>
+  <a href="https://github.com/guotuLuo/linku/releases/download/v1.8.1/linku-1.8.1-ios-source.zip"><img src="docs/assets/iphone.svg" width="188" alt="下载 iPhone Xcode 工程 v1.8.1"></a>
 </p>
 
 <p align="center">
