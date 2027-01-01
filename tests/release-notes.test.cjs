@@ -66,3 +66,16 @@ test('仅在提供 iPhone 工程校验值时加入相应的下载和安装链接
   assert.ok(!releaseNotes(notes, 'v2.0.0', digest).body.includes('ios-source'))
   assert.throws(()=>releaseNotes(notes,'v2.0.0',digest,'','bad'),/iOS/)
 })
+
+test('DMG 优先用于手动升级，ZIP 与磁盘映像各有对应的链接和校验值', async () => {
+  const {releaseNotes} = await import('../scripts/release-notes.mjs')
+  const zip = '40'.repeat(32)
+  const dmg = 'ab'.repeat(32)
+  const {body} = releaseNotes(notes, 'v2.0.0', digest, zip, '', dmg)
+  const path = repo + '/releases/download/v2.0.0/linku-2.0.0-mac-arm64'
+  assert.ok(body.includes(path + '.dmg') && body.includes(path + '.zip'))
+  assert.ok(body.indexOf(path + '.dmg') < body.indexOf(path + '.zip'))
+  assert.ok(body.includes('⌘Q') && body.includes(dmg) && body.includes(zip))
+  assert.throws(() => releaseNotes(notes, 'v2.0.0', digest, zip, '', 'bad'), /DMG/)
+  assert.throws(() => releaseNotes(notes, 'v2.0.0', digest, '', '', dmg), /DMG/)
+})

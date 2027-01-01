@@ -96,26 +96,26 @@ npm run dist
 BULLBEAR_VERSIONED=1 npm run dist:mac
 ```
 
-输出 `release/linku-<版本号>-mac-arm64/linku.app` 和同名的 `.zip`（含 `linku.app`、指南和许可文件）。脚本还会打印 ZIP 的 SHA-256。没有 Apple Developer ID，因此不能公证；首次启动需在 Finder 中按住 Control 点按再「打开」。本机验证可直接运行 `.app/Contents/MacOS/linku`；如果终端运行在受限的沙箱中，需要加 `--no-sandbox` 才能启动 Chromium。
+输出 `release/linku-<版本号>-mac-arm64/linku.app`、用于应用内更新的 ZIP 和用于手动安装的 DMG。磁盘映像内含应用及「应用程序」链接。脚本校验映像并打印两个制品的 SHA-256。构建使用 ad-hoc 签名，未公证。macOS 验证流程还会挂载映像，检查版本号、菜单和安装位置，使用隔离工作区验证关闭旧窗口后再启动新版的行为。
 
 macOS 从 Finder 启动时只有精简的 `PATH`。`host/agents.ts` 的 `macPath()` 会在继承的 `PATH` 之后补上 Homebrew、`~/.local/bin`、`~/.opencode/bin`、npm 全局目录及 nvm/fnm 的 bin，`host/desktop.ts` 在启动服务前调用 `preparePath()`。改引擎探测时请保留显式的 `BULLBEAR_CODEX`、`BULLBEAR_OPENCODE`、`BULLBEAR_DSH` 覆盖，并运行 `tests/mac.test.cjs`。
 
 ## 维护发布说明
 
 1. 同步 `package.json`、锁文件和相关说明。在[版本记录](../CHANGELOG.md)最上方沿用现有二级标题格式，写一段读者能直接验证的变化。需要注意的兼容性或升级限制写在该版本正文里。
-2. 测试、打包并验证升级后历史。给通过验证的提交打 `vX.Y.Z` 标签。Windows 压缩包命名为 `linku-X.Y.Z-win-x64.zip`，macOS Apple Silicon 压缩包命名为 `linku-X.Y.Z-mac-arm64.zip`。
+2. 测试、打包并验证升级后历史。给通过验证的提交打 `vX.Y.Z` 标签。Windows 压缩包命名为 `linku-X.Y.Z-win-x64.zip`，Apple Silicon Mac 使用 `linku-X.Y.Z-mac-arm64.zip` 和同名的 `.dmg`。
 3. 从 v1.8.0 起，稳定版同时提供 Windows、Mac、iOS 源码包和签名清单。保持 Xcode 两处版本号与 `package.json` 一致。iOS 压缩包只包含发布提交中的工程、配套源码与许可文件。使用 `node scripts/check-update.cjs <当前平台的完整 ZIP 路径>` 测试隔离目录下的升级与回退，Windows 测试要求同名解压目录位于 ZIP 旁。Mac 验证流程已包含这一步。下载并核对 Mac 制品后，在 Windows 发布机上运行以下命令。
 
    ```powershell
    $version = (Get-Content -Raw package.json | ConvertFrom-Json).version
    node scripts/sign-update.mjs --check
    npm run sign:update
-   $notes = node scripts/release-notes.mjs "release/linku-$version-win-x64.zip" "release/linku-$version-mac-arm64.zip" "release/linku-$version-ios-source.zip" | ConvertFrom-Json
+   $notes = node scripts/release-notes.mjs "release/linku-$version-win-x64.zip" "release/linku-$version-mac-arm64.zip" "release/linku-$version-ios-source.zip" "release/linku-$version-mac-arm64.dmg" | ConvertFrom-Json
    $notes.name
    $notes.body
    ```
 
-4. `sign:update` 读取三个已验证的 ZIP，签发 `release/linku-update.json`，不会联网。创建 GitHub Release 草稿，上传这三个 ZIP 原件及该 JSON，逐个核对远端标签、附件大小和 SHA-256 后再公开。保持清单名称不带版本号。发布后核对 [latest 更新入口](https://github.com/guotuLuo/linku/releases/latest/download/linku-update.json) 返回的是这份清单。保留旧版供回退。
+4. `sign:update` 读取三个已验证的 ZIP，签发 `release/linku-update.json`，不会联网。DMG 的校验值由发布说明单独列出。创建 GitHub Release 草稿，上传三个 ZIP 原件、DMG 及该 JSON，逐个核对远端标签、附件大小和 SHA-256 后再公开。保持清单名称不带版本号。发布后核对 [latest 更新入口](https://github.com/guotuLuo/linku/releases/latest/download/linku-update.json) 返回的是这份清单。保留旧版供回退。
    签名私钥只保存在发布机当前 Windows 用户的 `%LOCALAPPDATA%\linku-publisher\update-v1.dpapi`，由 DPAPI 保护。保留该用户配置和受保护的机器备份。不要把密钥、凭据或本地配置上传到代码仓库、Release 或 CI。桌面和 iPhone 均固定了对应的公钥。首次建钥后不要再次初始化。更换签名密钥前需要使用旧密钥发布包含新公钥的过渡版。旧密钥丢失时已有安装需要手动升级一次。
 
-5. [首页](../README.md)的徽章由 Shields.io 从 GitHub 读取，更新可能有延迟。三个下载按钮分别指向各平台最近发布的 ZIP。只更新本次提供了附件的平台，同步 README 中的链接、替代文字和[按钮图](assets/)里的版本号。逐个打开链接，核对文件名。
+5. [首页](../README.md)的徽章由 Shields.io 从 GitHub 读取，更新可能有延迟。下载按钮指向 Windows ZIP、Mac DMG 和 iPhone 工程 ZIP。只更新本次提供了附件的平台，同步 README 中的链接、替代文字和[按钮图](assets/)里的版本号。逐个打开链接，核对文件名。
