@@ -51,15 +51,23 @@ jobs:
           test "$(plutil -extract UILaunchStoryboardName raw -o - "$app/Info.plist")" = LaunchScreen
           test -d "$app/LaunchScreen.storyboardc"
           xcrun simctl install "$PHONE" "$app"
-          # Only capture the fresh installation. The pairing test starts after recording.
-          xcrun simctl io "$PHONE" recordVideo --codec=h264 "$RUNNER_TEMP/linku-launch.mp4" &
+          # Headless Simulator may only render the single frame requested by
+          # "screenshot". Attach its display and wait for video capture to start.
+          open -gj -a Simulator --args -CurrentDeviceUDID "$PHONE"
+          sleep 5
+          xcrun simctl io "$PHONE" recordVideo --codec=h264 "$RUNNER_TEMP/linku-launch.mp4" > "$RUNNER_TEMP/recording.log" 2>&1 &
           recording=$!
-          sleep 1
+          for i in {1..40}; do
+            if grep -q 'Recording started' "$RUNNER_TEMP/recording.log"; then break; fi
+            sleep 0.25
+          done
+          sleep 2
           xcrun simctl launch "$PHONE" io.github.guotuLuo.linku -AppleLanguages '(zh-Hans)' -AppleLocale zh_CN -linkuAutomaticUpdates NO
-          sleep 4
+          sleep 8
           xcrun simctl io "$PHONE" screenshot "$RUNNER_TEMP/pairing.png"
           kill -INT "$recording" || true
           wait "$recording" || true
+          cat "$RUNNER_TEMP/recording.log"
           xcrun simctl terminate "$PHONE" io.github.guotuLuo.linku
       - name: Save cold launch video
         uses: actions/upload-artifact@v4
