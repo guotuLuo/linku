@@ -218,6 +218,8 @@ async function verify(root, provider, requests) {
     await page.keyboard.press('Escape')
     await nested.waitFor({ state: 'hidden' })
     await profile.waitFor()
+    const backup = profile.getByRole('button', { name: '导出', exact: true })
+    assert.ok(await backup.evaluate((el) => el.matches(':focus')))
     await openProfile('导出')
     assert.equal(await nested.locator('[type="password"]').first().inputValue(), '')
     await page.mouse.click(4, 54)

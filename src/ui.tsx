@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import {
   BookOpen,
   Ellipsis,
@@ -286,7 +286,9 @@ export function Dialog({
       (e.clientX < left || e.clientY < top || e.clientX >= right || e.clientY >= bottom)
     )
   }
-  useEffect(() => {
+  // Close before React detaches the element so the browser can restore
+  // focus to the invoking control, including inside a parent dialog.
+  useLayoutEffect(() => {
     const d = ref.current
     if (!d) return
     d.showModal()
