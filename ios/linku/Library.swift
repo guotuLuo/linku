@@ -35,6 +35,7 @@ private struct LibraryHome: View {
     @EnvironmentObject private var store: Store
     let open: OpenScreen
     @State private var added: String?
+    @State private var editing: EditMode = .inactive
 
     var body: some View {
         let groups = Dictionary(grouping: store.records, by: \.projectId)
@@ -55,6 +56,7 @@ private struct LibraryHome: View {
                         Label("导入本机会话", systemImage: "tray.and.arrow.down")
                     }.accessibilityIdentifier("import-history")
                 }
+                .disabled(editing.isEditing)
                 if let projects = store.overview?.projects, !projects.isEmpty {
                     Section("电脑上的项目") {
                         ForEach(projects) { project in
@@ -84,13 +86,21 @@ private struct LibraryHome: View {
                     }
                 }
             }
+            .environment(\.editMode, $editing)
             .navigationTitle("项目与导入")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                if store.overview?.canOrganize == true && (store.overview?.projects.count ?? 0) > 1 {
-                    ToolbarItem(placement: .topBarLeading) { EditButton().disabled(!store.online) }
+                if !editing.isEditing, store.overview?.canOrganize == true, (store.overview?.projects.count ?? 0) > 1 {
+                    ToolbarItem(placement: .topBarLeading) {
+                        Button("编辑") { withAnimation { editing = .active } }.disabled(!store.online)
+                    }
                 }
-                ToolbarItem(placement: .confirmationAction) { Button("完成") { open(nil) } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("完成") {
+                        if editing.isEditing { withAnimation { editing = .inactive } }
+                        else { open(nil) }
+                    }
+                }
             }
         }
         .onChange(of: store.overview?.rights.personal) { _, value in

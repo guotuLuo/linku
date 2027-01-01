@@ -26,7 +26,7 @@ type Props = {
   newChat: (id: string) => void
   perform: Perform
 }
-type Anchor = Pick<MenuAnchor, 'trigger' | 'point'> & { id: string }
+type Anchor = Pick<MenuAnchor, 'trigger' | 'point'> & { id: string; expand: () => void }
 type Target = { id: string; after: boolean }
 
 export function ProjectList({
@@ -131,7 +131,12 @@ export function ProjectList({
             <button
               role="menuitem"
               disabled={current.syncStatus === 'scanning'}
-              onClick={() => act(() => void perform('sync-project', { projectId: current.id }))}
+              onClick={() =>
+                act(() => {
+                  menu.expand()
+                  void perform('sync-project', { projectId: current.id })
+                })
+              }
             >
               <RefreshCw />
               {current.syncStatus === 'scanning' ? '正在同步会话' : '同步本机会话'}
@@ -203,6 +208,7 @@ function FolderRow({
           event.preventDefault()
           show({
             id: project.id,
+            expand: () => fold(false),
             trigger: event.currentTarget.querySelector<HTMLButtonElement>('.folderName')!,
             point: event.clientX || event.clientY ? { x: event.clientX, y: event.clientY } : undefined,
           })
@@ -263,7 +269,11 @@ function FolderRow({
           aria-label={project.name + ' 的项目选项'}
           aria-expanded={menuOpen}
           aria-haspopup="menu"
-          onClick={(e) => show(menuOpen ? undefined : { trigger: e.currentTarget, id: project.id })}
+          onClick={(e) =>
+            show(
+              menuOpen ? undefined : { trigger: e.currentTarget, id: project.id, expand: () => fold(false) }
+            )
+          }
         >
           <Ellipsis />
         </button>

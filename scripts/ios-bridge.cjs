@@ -222,6 +222,7 @@ async function verify() {
         'updates',
         'personal',
         'projects',
+        'projects-night',
         'folders',
         'history',
         'imported',

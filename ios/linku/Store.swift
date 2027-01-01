@@ -203,6 +203,12 @@ final class Store: ObservableObject {
         var request = Request(.moveProject)
         request.projectId = id
         request.beforeId = anchor
+        // Match the native List move immediately. Never restore stale project
+        // data over a later desktop snapshot or newly paired device.
+        var ordered = view.projects
+        let moved = ordered.remove(at: from)
+        ordered.insert(moved, at: to > from ? to - 1 : to)
+        overview?.projects = ordered
         arranging = true
         let paired = device?.id
         Task {
@@ -211,9 +217,11 @@ final class Store: ObservableObject {
                 _ = try await remote(request)
                 // Poll again for the canonical order, including changes from another device.
                 refresh()
-            } catch is CancellationError {
             } catch {
-                if paired == device?.id { problem = error.localizedDescription }
+                guard paired == device?.id else { return }
+                if overview?.revision == view.revision { overview?.projects = view.projects }
+                if !(error is CancellationError) { problem = error.localizedDescription }
+                refresh()
             }
         }
     }

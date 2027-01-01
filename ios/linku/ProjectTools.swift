@@ -130,6 +130,9 @@ private struct ProjectTools: View {
                 ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() } }
             }
         }
+        // An order update from the computer must never retarget an open
+        // browser, diff or terminal to the new first folder.
+        .onAppear { if chosen == nil { chosen = projects.first?.id } }
         .onChange(of: store.overview?.rights) { _, _ in dismiss() }
         .onChange(of: Set(projects.map(\.id))) { _, _ in dismiss() }
         .onChange(of: store.records.map(\.id)) { _, ids in

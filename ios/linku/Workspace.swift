@@ -322,7 +322,7 @@ private struct SessionProjects: View {
                 Button {
                     searching = false
                     if sessions.isEmpty && store.canStart && store.online {
-                        store.path.append(.compose(project.id))
+                        start(project)
                     } else if term.isEmpty {
                         withAnimation(motion) { toggle(project.id, in: $expanded) }
                     }
@@ -333,7 +333,7 @@ private struct SessionProjects: View {
                 .accessibilityIdentifier("project-" + project.name)
                 .contextMenu { projectMenu(project) }
                 if store.canStart {
-                    Button { searching = false; store.path.append(.compose(project.id)) } label: {
+                    Button { start(project) } label: {
                         Image(systemName: "plus").font(.subheadline).foregroundStyle(.secondary)
                             .frame(width: 44, height: 44).contentShape(.rect)
                     }
@@ -360,6 +360,12 @@ private struct SessionProjects: View {
         }
     }
 
+    private func start(_ project: Project) {
+        searching = false
+        expanded.insert(project.id)
+        store.path.append(.compose(project.id))
+    }
+
     private func toggle(_ id: String, in set: Binding<Set<String>>) {
         if set.wrappedValue.contains(id) { set.wrappedValue.remove(id) }
         else { set.wrappedValue.insert(id) }
@@ -368,7 +374,10 @@ private struct SessionProjects: View {
     @ViewBuilder
     private func projectMenu(_ project: Project) -> some View {
         if store.overview?.canSyncProjects == true {
-            Button { store.syncProject(project.id) } label: {
+            Button {
+                expanded.insert(project.id)
+                store.syncProject(project.id)
+            } label: {
                 Label("同步本机会话", systemImage: "arrow.triangle.2.circlepath")
             }.disabled(!store.online || project.syncStatus == "scanning")
         }

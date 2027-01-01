@@ -396,6 +396,11 @@ async function verify(root, provider, requests) {
     const added = page.locator('.projectGroup').last()
     await added.getByText('核对委托状态',{exact:true}).waitFor()
     seed('检查撤单回报')
+    const plusCenters = await page.locator('.projectTree > .label > .icon, .projectHeading > .icon:last-child, .recentThreads > .label > .icon').evaluateAll(items =>
+      items.map(item => {const r=item.getBoundingClientRect(); return r.left + r.width/2}))
+    assert.ok(plusCenters.length >= 5 && Math.max(...plusCenters) - Math.min(...plusCenters) < 1,'Project plus alignment')
+    await added.locator('.folderFold').click()
+    assert.equal(await added.locator('.historyRow').count(),0)
     const more = added.locator('.projectOptions')
     await more.click()
     await more.click()

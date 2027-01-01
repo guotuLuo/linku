@@ -89,7 +89,7 @@
   scrollbar-color: var(--control-line) transparent;
 }
 .navbody .label.split {
-  margin: 1px 5px 6px;
+  margin: 1px 4px 6px 5px;
   min-height: 28px;
 }
 .navbody > section + section {
