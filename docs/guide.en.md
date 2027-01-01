@@ -31,8 +31,10 @@ Save drafts and wait for active tasks to finish. Quit the old version with **⌘
 ## Start a session
 
 1. Click **我** (Me) or your nickname at the bottom of the sidebar to open your profile and appearance preferences. Select **引擎与账号** (Engines and accounts) and check that linku detects your CLI. `Ctrl+,` on Windows or `⌘,` on Mac opens General directly.
-2. Choose **打开文件夹** (Open folder), select a project and pick an agent below the message box. Use **只读** (Read-only) to explore the project.
+2. Click **+** beside **项目** (Projects), select a folder and pick an agent below the message box. Use **只读** (Read-only) to explore the project. The **+** on a project row starts a conversation in that folder.
 3. After an edit, open **本轮变更** (Changes this turn) to accept or reject individual hunks. Click a line to comment on it.
+
+Drag a project name to reorder it, or focus the name and use **Alt+↑/↓** (Option on Mac). Adding a folder links resumable Codex and DSH sessions with that exact working directory. Right-click an existing project and choose **同步本机会话** to find new sessions without changing existing titles or restoring archived threads. linku displays up to 200 recent readable turns per import and uses the native session ID for follow-ups.
 
 Press **Ctrl+K** on Windows or **⌘K** on macOS to search previous sessions. linku stores history and attachments on your computer. Depending on your CLI configuration, prompts, files and command output may go to a model provider.
 
@@ -54,7 +56,7 @@ The iPhone download is an **Xcode project**. Use Xcode 16 or later, iOS 17 or la
 
 1. Extract `-ios-source.zip`, open `linku.xcodeproj` and select your signing team under **Signing & Capabilities**. Select your iPhone and press **⌘R**. See the [device setup guide](../ios/README.md) for signing details.
 2. On the desktop open **我 → 设备配对 → 手机远程** and connect your relay. For direct sign-in, [configure the private account directory](account.md#同账号连接-iphone), then enable **同账号免扫码连接** and copy the public login configuration. Tap **账号登录** on the iPhone, paste the configuration once, sign in and pick your computer. If already paired, sign in from the Device tab.
-3. Without an account service, select **信任这台 iPhone** and scan a QR code in the app. Personal phones see existing and new unarchived sessions. Use the folder icon to add desktop projects or import native sessions. Restricted pairing still starts with an empty list. Select individual sessions under **会话与权限** and save.
+3. Without an account service, select **信任这台 iPhone** and scan a QR code in the app. Personal phones show all projects in desktop order, even empty folders. Tap **+** beside **项目** to add a folder. Long-press a project to reorder it or sync native sessions. The folder icon opens the manual import picker. Restricted pairing still starts with an empty list. Select individual sessions under **会话与权限** and save.
 4. Enable model selection and diff review as needed. Grant individual projects under **授权项目** for file browsing and downloads, uploads of new files (8 MiB per file), or a separate remote terminal. Shell commands run with your desktop account privileges and can access files outside the project. The desktop reconnects after relay downtime without replaying messages or commands.
 
 [Build from source](development.md) · [Report an issue](https://github.com/guotuLuo/linku/issues) · [AGPL-3.0](../LICENSE)
