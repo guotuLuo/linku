@@ -54,7 +54,11 @@ async function check(root, previous, current) {
   assert.equal(installedMac(home)?.version, '1.6.0')
   const old = await launch(previous)
   try {
-    await old.firstWindow({ timeout: 30000 })
+    // The legacy startup handler quits on ERR_ABORTED if the window closes
+    // while loadURL is still pending. Exercise a fully loaded workspace.
+    const previousPage = await old.firstWindow({ timeout: 30000 })
+    await previousPage.waitForLoadState('load')
+    await previousPage.locator('.brandHome').waitFor({ timeout: 20000 })
     assert.equal(await old.evaluate(({ app }) => app.getVersion()), '1.6.0')
     await old.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].close())
     await delay(400)
