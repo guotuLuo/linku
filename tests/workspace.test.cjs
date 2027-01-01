@@ -1,3 +1,4 @@
+require('./isolated-homes.cjs')
 const {test}=require('node:test')
 const assert=require('node:assert/strict')
 const os=require('node:os')
@@ -350,7 +351,9 @@ test('local folders stay scoped to the selected directory and retain history aft
   },{chooseDirectory:async()=>pick})
   const {id:projectId}=await own('add-project',{dir})
   assert.equal((await own('add-project')).id,projectId)
-  assert.deepEqual((await own('state')).projects,[{id:projectId,name:'资料 A',dir:fs.realpathSync.native(folder),git:false}])
+  const [{syncStatus,...added},...rest]=(await own('state')).projects
+  assert.ok(syncStatus===undefined||syncStatus==='scanning')
+  assert.deepEqual([added,...rest],[{id:projectId,name:'资料 A',dir:fs.realpathSync.native(folder),git:false}])
   assert.equal(fs.existsSync(path.join(folder,'.git')),false)
   pick=file
   await assert.rejects(own('add-project'),/422/)

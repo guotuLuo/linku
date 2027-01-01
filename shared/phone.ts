@@ -59,7 +59,8 @@ export interface PhoneView {
   rights: RemoteRights
   engines: Engine[]
   canOrganize?: boolean
-  projects: { id: string; name: string; git?: boolean; tools?: boolean }[]
+  canSyncProjects?: boolean
+  projects: { id: string; name: string; git?: boolean; tools?: boolean; syncStatus?: 'scanning' | 'incomplete' }[]
   records: PhoneRecord[]
   thread?: { id: string; turns: PhoneTurn[]; more: boolean }
 }
@@ -133,6 +134,7 @@ export interface PhoneRequest {
     | 'projectFolders'
     | 'addProject'
     | 'moveProject'
+    | 'syncProject'
     | 'signIn'
     | 'verifySignIn'
     | 'signOut'

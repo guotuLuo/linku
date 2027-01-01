@@ -123,6 +123,7 @@ export interface Capabilities {
 export interface Project {
   tree?: { parent: string; branch: string; base: string }
   retired?: boolean
+  syncStatus?: 'scanning' | 'incomplete'
   memories?: Memory[]
   id: string
   name: string
@@ -488,6 +489,7 @@ export interface Snapshot {
   projects: Project[]
   lastProjectId?: string
   canBrowse: boolean
+  canSyncProjects?: boolean
   canUsePowerShell?: boolean
   codexViews?: Record<string, 'held' | 'occupied'>
   canEditProjects?: boolean
@@ -578,6 +580,7 @@ export interface Api {
   'recent-folder': Endpoint<{ id?: string; target: 'default' | 'desktop' | 'pick' | 'read' }>
   'add-project': Endpoint<Empty, DirectoryResult>
   'select-project': Endpoint<{ projectId: string }>
+  'sync-project': Endpoint<{ projectId: string }>
   'move-project': Endpoint<{ projectId: string; beforeId?: string }>
   'project-files': Endpoint<{ projectId: string; relative: string }, ProjectContent>
   review: Endpoint<

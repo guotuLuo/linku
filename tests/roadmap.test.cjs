@@ -1,3 +1,4 @@
+require('./isolated-homes.cjs')
 const { test } = require('node:test')
 const assert = require('node:assert/strict')
 const os = require('node:os')

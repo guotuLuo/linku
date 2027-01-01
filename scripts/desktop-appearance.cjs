@@ -122,6 +122,7 @@ async function verify(root, provider, requests) {
       BULLBEAR_TEST_HIDDEN: '1',
       BULLBEAR_DATA: root,
       BULLBEAR_CODEX: process.execPath,
+      BULLBEAR_DSH: process.execPath,
       SECOND_MODEL_KEY: 'alternate-fixture',
       CODEX_HOME: home,
       DSH_HOME: dsh,
@@ -373,6 +374,38 @@ async function verify(root, provider, requests) {
     await page.getByRole('menu').waitFor({state:'hidden'})
     await order(samples)
     console.log('Add-project location, mouse reorder, keyboard reorder and native drag-and-drop passed')
+    // Stub only the OS chooser. The renderer, host, index worker and reload
+    // operate on the same isolated data as an installed build.
+    const projectDir = path.join(root, 'order-service')
+    fs.mkdirSync(projectDir)
+    const seed = (text) => {
+      const id = require('node:crypto').randomUUID()
+      const lines = [
+        {type:'session_meta',payload:{id,cwd:projectDir}},
+        {type:'response_item',payload:{role:'user',type:'message',content:text}},
+        {type:'response_item',payload:{role:'assistant',type:'message',content:'本机项目中的会话'}},
+      ]
+      fs.writeFileSync(path.join(sessions,'rollout-project-'+id+'.jsonl'),lines.map(x=>JSON.stringify(x)).join('\n')+'\n')
+    }
+    seed('核对委托状态')
+    await app.evaluate(({dialog},dir)=>{
+      dialog.showOpenDialog = async () => ({ canceled:false, filePaths:[dir] })
+    },projectDir)
+    await button('添加项目').click()
+    await order([...samples,'order-service'])
+    const added = page.locator('.projectGroup').last()
+    await added.getByText('核对委托状态',{exact:true}).waitFor()
+    seed('检查撤单回报')
+    const more = added.locator('.projectOptions')
+    await more.click()
+    await more.click()
+    await page.getByRole('menu').waitFor({state:'hidden'})
+    await headers.last().click({button:'right'})
+    await page.getByRole('menuitem',{name:'同步本机会话'}).click()
+    await added.getByText('检查撤单回报',{exact:true}).waitFor()
+    assert.equal(await added.locator('.historyRow').count(),2)
+    await shot('project-sync')
+    console.log('Folder picker, background native import, project menu toggle and re-sync passed')
     assert.deepEqual(errors, [])
     console.log('Native desktop appearance passed', process.platform, process.arch, info)
   } finally {

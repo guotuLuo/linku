@@ -50,6 +50,7 @@ import {
   isEngine,
   unsentCodexTurn,
   type HistorySource,
+  type Project,
   type Agent,
   type Device,
   type Activity,
@@ -240,6 +241,10 @@ async function start({
   }
   const epoch = id()
   let structural = 0
+  const projectSync = new Map<string, 'scanning' | 'incomplete'>()
+  let syncQueue = Promise.resolve()
+  const canSyncProjects =
+    policy.history !== false && (['Codex', 'DSH'] as const).some((e) => enabled(e) && installed[e])
   function commit() {
     try {
       structural = ++state.seq
@@ -493,7 +498,8 @@ async function start({
             req.id,
             req.before,
             policy.terminal !== false,
-            offset
+            offset,
+            canSyncProjects ? projectSync : undefined
           ),
         },
       }
@@ -510,6 +516,7 @@ async function start({
         'projectFolders',
         'addProject',
         'moveProject',
+        'syncProject',
         'signIn',
         'verifySignIn',
         'signOut',
@@ -536,7 +543,8 @@ async function start({
         req.op === 'importHistory' ||
         req.op === 'projectFolders' ||
         req.op === 'addProject' ||
-        req.op === 'moveProject'
+        req.op === 'moveProject' ||
+        req.op === 'syncProject'
       ) {
         requireThat(personalPhones && dev.relay && dev.user === 'owner' && rights.personal)
         if (req.op === 'moveProject') {
@@ -555,6 +563,11 @@ async function start({
             409
           )
         }
+        if (req.op === 'syncProject') {
+          guard()
+          syncProject(req.projectId, guard)
+          return {}
+        }
         const offset = req.offset ?? 0
         requireThat(Number.isSafeInteger(offset) && offset >= 0)
         if (req.op === 'projectFolders') {
@@ -570,10 +583,12 @@ async function start({
           const existing = state.projects.find(
             (p) => !p.retired && directoryKey(p.dir) === directoryKey(folder)
           )
-          if (existing) return { id: existing.id }
-          const project = { id: id(), name: path.basename(folder), dir: folder, git }
-          state.projects.push(project)
-          commit()
+          const project = existing || { id: id(), name: path.basename(folder), dir: folder, git }
+          if (!existing) {
+            state.projects.push(project)
+            commit()
+          }
+          if (canSyncProjects) syncProject(project.id, guard)
           return { id: project.id }
         }
         requireThat(policy.history !== false)
@@ -989,7 +1004,10 @@ async function start({
               notifications: !!push,
             }))
         : [],
-      projects: host ? state.projects.filter((p) => !p.retired) : [],
+      projects: host
+        ? state.projects.filter((p) => !p.retired).map((p) => ({ ...p, syncStatus: projectSync.get(p.id) }))
+        : [],
+      canSyncProjects: host && canSyncProjects,
       lastProjectId: host ? state.lastProjectId : undefined,
       canBrowse: host && !!chooseDirectory,
       canUsePowerShell: host && policy.terminal !== false,
@@ -1260,6 +1278,123 @@ async function start({
       invalid('原项目目录不可用，可导入副本', 422)
     }
   }
+  function nativeLinks(engine: Engine, account: string) {
+    const links = new Map<string, Thread>()
+    for (const t of state.threads) {
+      if (t.engine !== engine || (engine === 'Codex' && (t.configId || 'default').split(':')[0] !== account))
+        continue
+      const prior = t.codexSession || t.dshSession || t.openSession
+      if (prior?.storage === 'native') links.set(keyOf(engine, prior.id, account), t)
+    }
+    return links
+  }
+  function bindNative(thread: Thread, project: Project, config: Config, nativeId: string, home?: string) {
+    thread.nativeImport = true
+    thread.projectId = project.id
+    thread.configId = config.id
+    const binding = { id: nativeId, storage: 'native' as const }
+    if (thread.engine === 'Codex') thread.codexSession = { ...binding, scope: sessionScope(home!, config) }
+    else if (thread.engine === 'DSH')
+      thread.dshSession = { ...binding, scope: dshSessionScope(project.dir, config) }
+    else thread.openSession = { ...binding, scope: sessionScope(project.dir, config) }
+    thread.preset = { configId: config.id, model: config.model, base: config.base, label: config.label }
+  }
+  // One background reader leaves room for the manual picker and live resume
+  // checks. Folder selection, draft editing and the current thread stay independent.
+  function syncProject(projectId: unknown, guard?: () => void) {
+    requireThat(canSyncProjects)
+    const project = state.projects.find((p) => !p.retired && p.id === projectId)
+    requireThat(project, '项目已不可用', 409)
+    if (projectSync.get(project.id) === 'scanning') return
+    const current = state
+    const check = () => {
+      guard?.()
+      requireThat(!closing && current === state && state.projects.includes(project) && !project.retired)
+    }
+    projectSync.set(project.id, 'scanning')
+    structural = ++state.seq
+    syncQueue = syncQueue.then(async () => {
+      let incomplete = false
+      try {
+        check()
+        for (const option of historySources()) {
+          if (!option.installed || option.engine === 'OpenCode') continue
+          check()
+          try {
+            await syncSource(project, option, check)
+          } catch {
+            // A missing account must not hide working sources from another engine.
+            incomplete = true
+          }
+        }
+      } catch {
+        incomplete = true
+      } finally {
+        if (incomplete && state.projects.includes(project) && !project.retired)
+          projectSync.set(project.id, 'incomplete')
+        else projectSync.delete(project.id)
+        structural = ++state.seq
+      }
+    })
+  }
+  async function syncSource(project: Project, { engine, configId }: HistorySource, check: () => void) {
+    const source = historySource(engine, configId)
+    const preset = state.presets?.find((p) => p.projectId === project.id)
+    const matches =
+      preset?.engine === engine && (engine !== 'Codex' || preset.configId.split(':')[0] === source.account)
+    if (preset?.locked && !matches) return
+    // Keep the exclusion set fixed across pages so pagination stays stable.
+    const skip = new Set(nativeLinks(engine, source.account).keys())
+    let config: Config | undefined
+    let offset: number | undefined = 0
+    do {
+      const page = await scanHistory(
+        engine,
+        project.dir,
+        undefined,
+        source.home,
+        source.account,
+        offset,
+        { skip }
+      )
+      check()
+      offset = page.next
+      if (!page.batch?.length) continue
+      if (!config) {
+        // Respect the project's saved provider, otherwise use the active DSH
+        // desktop configuration just as the new-conversation picker does.
+        let selected = matches ? preset.configId : configId
+        if (!matches && engine === 'DSH' && !policy.configs) {
+          const [first] = await models.list(engine)
+          if (first?.id.startsWith('desktop:') && first.base) selected = first.id
+        }
+        config = await chooseConfig(engine, { configId: selected, model: matches ? preset.model : undefined })
+        check()
+      }
+      requireThat(historySource(engine, config.id).home === source.home)
+      requireThat(
+        engine !== 'Codex' || directoryKey(config.home || codexHome()) === directoryKey(source.home!)
+      )
+      applyPreset(engine, config, project.id)
+      const folder = directoryKey(checkedFolder(project.dir))
+      // Re-read bindings after every await, including archived and live threads.
+      const links = nativeLinks(engine, source.account)
+      const rows = new Map(page.rows.map((row) => [row.key, row]))
+      const added: Thread[] = []
+      for (const { key, nativeId, pairs } of page.batch) {
+        const item = rows.get(key)
+        if (!item?.resumable || links.has(key) || directoryKey(localHistoryFolder(item.folder)) !== folder)
+          continue
+        const thread: Thread = { id: id(), at: item.at, title: item.title, engine, pairs, privateLocal: true }
+        bindNative(thread, project, config, nativeId, source.home)
+        added.push(thread)
+      }
+      if (added.length) {
+        state.threads.push(...added)
+        commit()
+      }
+    } while (offset !== undefined)
+  }
   async function importLocal(
     b: RequestBody,
     guard?: () => void,
@@ -1291,16 +1426,7 @@ async function start({
     }
     const { rows, pairs: history, nativeId, next } = await readLocal(engine, target?.dir, key, source, offset)
     check()
-    const links = new Map<string, Thread>()
-    for (const t of state.threads) {
-      if (
-        t.engine !== engine ||
-        (engine === 'Codex' && (t.configId || 'default').split(':')[0] !== source.account)
-      )
-        continue
-      const prior = t.codexSession || t.dshSession || t.openSession
-      if (prior?.storage === 'native') links.set(keyOf(engine, prior.id, source.account), t)
-    }
+    const links = nativeLinks(engine, source.account)
     if (!key) {
       const copies = new Map(
         state.threads
@@ -1375,26 +1501,10 @@ async function start({
       )
       applyPreset(engine, config, project.id)
       // Do not create two owners even when a second dialog was open during confirmation.
-      const now = state.threads.find((t) => {
-        const n = t.codexSession || t.dshSession || t.openSession
-        return (
-          t.engine === engine &&
-          n?.storage === 'native' &&
-          n.id === nativeId &&
-          (engine !== 'Codex' || (t.configId || 'default').split(':')[0] === source.account)
-        )
-      })
+      const now = nativeLinks(engine, source.account).get(key)
       requireThat(!now?.archived, '该会话已归档，请在电脑上先恢复', 409)
       if (now) return { rows: [], id: now.id }
-      thread.nativeImport = true
-      thread.projectId = project.id
-      thread.configId = config.id
-      const binding = { id: nativeId, storage: 'native' as const }
-      if (engine === 'Codex') thread.codexSession = { ...binding, scope: sessionScope(source.home!, config) }
-      else if (engine === 'DSH')
-        thread.dshSession = { ...binding, scope: dshSessionScope(project.dir, config) }
-      else thread.openSession = { ...binding, scope: sessionScope(project.dir, config) }
-      thread.preset = { configId, model: config.model, base: config.base, label: config.label }
+      bindNative(thread, project, config, nativeId, source.home)
       if (!state.projects.includes(project)) state.projects.push(project)
       if (!verifyDirectory) state.lastProjectId = project.id
     } else {
@@ -2523,6 +2633,11 @@ async function start({
         invalid(errorMessage(e), 422)
       }
     }
+    if (api === 'sync-project') {
+      requireThat(host)
+      syncProject(b.projectId)
+      return {}
+    }
     if (api === 'move-project') {
       requireThat(host)
       moveProject(b.projectId, b.beforeId)
@@ -2596,6 +2711,7 @@ async function start({
           state.lastProjectId = match.id
           commit()
         }
+        if (!account && canSyncProjects) syncProject(match.id)
         return account ? { id: match.id, duplicate: true } : { id: match.id }
       }
       if (account) {
@@ -2620,6 +2736,7 @@ async function start({
       if (account) models.clear('Codex')
       else state.lastProjectId = item.id
       commit()
+      if (!account && canSyncProjects) syncProject(item.id)
       return restored ? { id: item.id, restored: true } : { id: item.id }
     }
     if (api === 'remove-account') {

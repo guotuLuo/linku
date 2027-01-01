@@ -1270,6 +1270,7 @@ function Workspace({
               {!projectsFolded && (
                 <ProjectList
                   projects={data.projects}
+                  canSync={data.canSyncProjects}
                   threads={threads}
                   activeId={thread?.archived ? undefined : project?.id}
                   selectedId={thread?.id}

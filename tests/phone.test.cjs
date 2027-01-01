@@ -1,3 +1,4 @@
+require('./isolated-homes.cjs')
 const { test } = require('node:test')
 const assert = require('node:assert/strict')
 const { createHash, randomUUID } = require('node:crypto')
@@ -1044,7 +1045,7 @@ test('iPhone project picker uses scoped handles, never follows links or grants f
   assert.equal((await phone.call({ op: 'addProject', key })).status, 409)
 })
 
-test('personal iPhone scans three engines, links each native session once and sends only the new question', async (t) => {
+function nativeHistoryFixture(t) {
   const root = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'linku-index-')))
   t.after(() => fs.promises.rm(root, { recursive: true, force: true }))
   for (const name of ['CODEX_HOME', 'DSH_HOME', 'OPENCODE_DB']) {
@@ -1112,6 +1113,11 @@ test('personal iPhone scans three engines, links each native session once and se
     )
   }
   db.close()
+  return { root, desktopDir, folder, ids, dump }
+}
+
+test('personal iPhone scans three engines, links each native session once and sends only the new question', async (t) => {
+  const { desktopDir, ids } = nativeHistoryFixture(t)
   const calls = []
   const { own, invite, configure } = await setup(
     t,
@@ -1235,6 +1241,16 @@ test('paged catalog reaches old Codex and OpenCode records outside the first 200
     const match = await read(0, second.rows.at(-1).key)
     assert.equal(match.nativeId.length >= 36, true)
     assert.equal(match.pairs.length, 1)
+    if (engine === 'Codex') {
+      const bulk = (offset, skip) => scanHistory(engine, root, undefined, root, 'default', offset, { skip })
+      const batch = await bulk(0, new Set())
+      assert.equal(batch.batch.length, 200)
+      assert.equal((await bulk(batch.next, new Set())).batch.length, 4)
+      const missing = await bulk(0, new Set(batch.batch.map((r) => r.key)))
+      assert.equal(missing.batch.length, 4)
+      assert.ok(missing.batch.some((r) => r.nativeId === match.nativeId))
+      await assert.rejects(scanHistory(engine, undefined, undefined, root, 'default', 0, { skip: new Set() }))
+    }
   }
 })
 
@@ -1299,4 +1315,127 @@ test('desktop and personal iPhone share the empty and populated project order ac
   await own('remote-rights', { id: personal.id, ids: [] })
   assert.equal((await personal.call({ op: 'moveProject', projectId: b, beforeId: c })).status, 403)
   assert.deepEqual(order(await own('state')), [c, b, a])
+})
+
+async function syncedProject(own, id) {
+  const result = await until(async () => {
+    const snapshot = await own('state')
+    const project = snapshot.projects.find((p) => p.id === id)
+    return project && project.syncStatus !== 'scanning' && snapshot
+  })
+  assert.equal(result.projects.find((p) => p.id === id).syncStatus, undefined)
+  return result
+}
+
+test('adding a folder attaches exact, resumable Codex and DSH histories in place without running them', async (t) => {
+  const { desktopDir, folder, root, ids, dump } = nativeHistoryFixture(t)
+  const child = path.join(folder, '工程')
+  const other = path.join(root, 'other', '工程')
+  for (const dir of [child, other]) {
+    fs.mkdirSync(dir, { recursive: true })
+    dump(randomUUID(), dir)
+  }
+  const calls = []
+  let selected = folder
+  const { own, configure, invite, restart, dir } = await setup(
+    t,
+    async (_, engine, prompt, _signal, options) => {
+      calls.push([engine, prompt, (options.session || options.dshSession)?.existing?.id])
+      return 'continued'
+    },
+    { desktopDir, chooseDirectory: async () => selected }
+  )
+  await configure()
+  const phone = await invite(true)
+  await phone.pair()
+  const limited = await invite()
+  await limited.pair()
+  const { id } = await own('add-project')
+  await own('sync-project', { projectId: id })
+  const first = await syncedProject(own, id)
+  assert.equal(first.lastProjectId, id)
+  assert.deepEqual(first.threads.map((t) => t.engine).sort(), ['Codex', 'DSH'])
+  assert.ok(
+    first.threads.every(
+      (t) => t.projectId === id && t.pairs[0].a === 'historical answer' && t.pairs[0].inherited
+    )
+  )
+  assert.equal(calls.length, 0)
+  const linked = JSON.parse(fs.readFileSync(path.join(dir, 'workspace.json'), 'utf8')).threads
+  for (const t of linked) {
+    const binding = t.codexSession || t.dshSession
+    assert.ok(t.privateLocal && t.nativeImport)
+    assert.equal(binding.id, ids[t.engine])
+    assert.equal(binding.storage, 'native')
+    const item = (await own('history', { engine: t.engine, projectId: id })).rows.find((row) => row.linked)
+    assert.equal(item.threadId, t.id)
+  }
+  assert.equal((await limited.call({ op: 'syncProject', projectId: id })).status, 403)
+  assert.equal((await limited.sync()).records.length, 0)
+  const [codex, dsh] = ['Codex', 'DSH'].map((engine) => linked.find((t) => t.engine === engine))
+  await own('update-thread', { id: codex.id, archived: true })
+  await own('update-thread', { id: dsh.id, title: '我改过的标题' })
+  const extraId = randomUUID()
+  dump(extraId, folder)
+  selected = other
+  const another = await own('add-project')
+  await syncedProject(own, another.id)
+  await phone.call({ op: 'syncProject', projectId: id })
+  const after = await syncedProject(own, id)
+  assert.equal(after.lastProjectId, another.id)
+  assert.equal(after.threads.length, 4)
+  assert.equal(after.threads.filter((t) => t.projectId === id).length, 3)
+  assert.ok(after.threads.find((t) => t.id === codex.id).archived)
+  assert.equal(after.threads.find((t) => t.id === dsh.id).title, '我改过的标题')
+  assert.equal(calls.length, 0)
+  await restart()
+  assert.equal((await own('state')).threads.length, 4)
+  await phone.sync()
+  for (const t of after.threads.filter((t) => t.projectId === id && !t.archived)) {
+    const view = await phone.sync(t.id)
+    const at = view.records.find((r) => r.id === t.id).at
+    assert.equal((await phone.call({ op: 'send', id: t.id, at, question: 'continue' })).id, t.id)
+    await until(() => calls.some((c) => c[0] === t.engine))
+    const call = calls.at(-1)
+    assert.equal(call[2], t.engine === 'Codex' ? extraId : ids.DSH)
+    assert.doesNotMatch(call[1], /historical answer|preview/)
+  }
+  assert.equal(calls.length, 2)
+})
+
+test('the iPhone add action syncs empty and populated projects, without issuing a file grant', async (t) => {
+  const { desktopDir, folder } = nativeHistoryFixture(t)
+  const { own, configure, invite } = await setup(t, undefined, { desktopDir })
+  await configure()
+  const phone = await invite(true)
+  await phone.pair()
+  const [desktop] = (await phone.call({ op: 'projectFolders' })).folders
+  const key = (await phone.call({ op: 'projectFolders', key: desktop.id })).folders.find(
+    (p) => p.name === path.basename(folder)
+  ).id
+  const { id } = await phone.call({ op: 'addProject', key })
+  await syncedProject(own, id)
+  assert.equal((await phone.call({ op: 'addProject', key })).id, id)
+  await syncedProject(own, id)
+  const view = await phone.sync()
+  assert.ok(view.canSyncProjects)
+  assert.equal(view.projects[0].tools, false)
+  assert.deepEqual(view.records.map((r) => r.engine).sort(), ['Codex', 'DSH'])
+  assert.ok(view.records.every((t) => t.projectId === id))
+  assert.equal((await phone.call({ op: 'folder', projectId: id })).status, 403)
+})
+
+test('disabling native history also disables automatic project imports and manual re-sync', async (t) => {
+  const { root, folder } = nativeHistoryFixture(t)
+  const file = path.join(root, 'policy.json')
+  fs.writeFileSync(file, JSON.stringify({ history: false }))
+  const { own } = await setup(t, undefined, {
+    chooseDirectory: async () => folder,
+    environment: { BULLBEAR_POLICY_FILE: file },
+  })
+  const { id } = await own('add-project')
+  await assert.rejects(own('sync-project', { projectId: id }), /403/)
+  const state = await syncedProject(own, id)
+  assert.equal(state.canSyncProjects, false)
+  assert.deepEqual(state.threads, [])
 })

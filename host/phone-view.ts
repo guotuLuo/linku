@@ -14,7 +14,8 @@ export function phoneView(
   id?: string,
   before?: number,
   terminal = false,
-  offset = 0
+  offset = 0,
+  sync?: ReadonlyMap<string, 'scanning' | 'incomplete'>
 ): PhoneView {
   const rights = { ...(phone.rights || emptyRights) }
   if (!approvals) {
@@ -31,7 +32,13 @@ export function phoneView(
     .filter((p) => rights.personal || rights.projects?.includes(p.id))
     .map(({ id, name, git }) => {
       const tools = !!rights.projects?.includes(id)
-      return { id, name, git: tools && rights.diff ? git : undefined, tools: tools ? undefined : false }
+      return {
+        id,
+        name,
+        git: tools && rights.diff ? git : undefined,
+        tools: tools ? undefined : false,
+        syncStatus: rights.personal ? sync?.get(id) : undefined,
+      }
     })
   const records: PhoneRecord[] = []
   let thread: PhoneView['thread']
@@ -112,6 +119,7 @@ export function phoneView(
     expires: phone.expires,
     rights,
     canOrganize: rights.personal || undefined,
+    canSyncProjects: (rights.personal && !!sync) || undefined,
     projects: projects.slice(offset, end),
     engines: rights.start ? engines : [],
     records: page,

@@ -1,3 +1,4 @@
+require('./isolated-homes.cjs')
 const {test}=require('node:test')
 const assert=require('node:assert/strict')
 const {execFileSync}=require('node:child_process')
@@ -40,7 +41,9 @@ test('Desktop accepts folders only from the native chooser and respects cancella
   const {id}=await pick
   const {projects}=await request('state')
   assert.equal(projects[0].git,true)
-  assert.deepEqual(projects[1],{name:'普通 文件夹',dir:fs.realpathSync.native(folder),git:false,id})
+  const {syncStatus,...plain}=projects[1]
+  assert.ok(syncStatus===undefined||syncStatus==='scanning')
+  assert.deepEqual(plain,{name:'普通 文件夹',dir:fs.realpathSync.native(folder),git:false,id})
   const cancelFolder=request('add-project',{dir:folder})
   assert.equal((await cancelFolder).cancelled,true)
   assert.equal((await request('state')).projects.length,2)

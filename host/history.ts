@@ -21,6 +21,7 @@ interface History {
   pairs?: Turn[]
   // This never leaves the host. A renderer only supplies the opaque selection key.
   nativeId?: string
+  batch?: { key: string; nativeId: string; pairs: Turn[] }[]
 }
 
 let readers = 0
@@ -121,9 +122,15 @@ export function readHistory(
   key?: string,
   root?: string,
   account = 'default',
-  offset = 0
+  offset = 0,
+  projectBatch?: { skip: Set<string> }
 ) {
   const result: History = { rows: [] }
+  if (projectBatch) {
+    if (!folder || key || engine === 'OpenCode') throw Error('请选择要同步的项目')
+    result.batch = []
+  }
+  let remaining = 2 * MiB
   function add(
     id: string,
     dir: string,
@@ -140,6 +147,8 @@ export function readHistory(
       (folder && directoryKey(folder) !== directoryKey(dir))
     )
       return
+    resumable = resumable && path.isAbsolute(dir) && !dir.includes('\0')
+    if (projectBatch && !resumable) return
     const tag = keyOf(engine, id, account)
     if ((key && key !== tag) || result.rows.some((x) => x.key === tag)) return
     result.rows.push({
@@ -149,19 +158,25 @@ export function readHistory(
       count: pairs.length,
       at: millis(time),
       truncated: truncated || undefined,
-      resumable: resumable && path.isAbsolute(dir) && !dir.includes('\0'),
+      resumable,
     })
-    if (key === tag) {
-      result.pairs = pairs.slice(-200)
+    if (key === tag || result.batch) {
+      const recent = pairs.slice(-200)
       // Missing timestamps fall back to the file mtime. Keep message IDs
       // distinct even when many turns share the same (fractional) mtime.
       let next = Number.MAX_SAFE_INTEGER
-      for (let i = result.pairs.length - 1; i >= 0; i--) {
-        const turn = result.pairs[i]
+      for (let i = recent.length - 1; i >= 0; i--) {
+        const turn = recent[i]
         turn.at = Math.min(millis(turn.at) || millis(time), next - 1)
         next = turn.at
       }
-      if (resumable) result.nativeId = id
+      if (result.batch) {
+        result.batch.push({ key: tag, nativeId: id, pairs: recent })
+        for (const turn of recent) remaining -= turn.q.length + turn.a.length
+      } else {
+        result.pairs = recent
+        if (resumable) result.nativeId = id
+      }
     }
   }
   const home = os.homedir()
@@ -231,6 +246,7 @@ export function readHistory(
             : f.name === 'session.v4.jsonl.zstd' && validHarnessId(path.basename(dir))
               ? path.basename(dir)
               : ''
+          if (projectBatch && (!hint || projectBatch.skip.has(keyOf(engine, hint, account)))) continue
           if (key && hint && keyOf(engine, hint, account) !== key) continue
           const info = fs.lstatSync(file, { throwIfNoEntry: false })
           if (info?.isFile()) files.push({ file, time: info.mtimeMs, size: info.size })
@@ -241,13 +257,13 @@ export function readHistory(
     let budget = 224 * MiB
     files.sort((a, b) => b.time - a.time || a.file.localeCompare(b.file))
     for (let i = key ? 0 : offset; i < files.length; i++) {
-      if (result.rows.length >= 200 || budget <= 0 || (!key && i - offset >= 800)) {
+      if (result.rows.length >= 200 || remaining <= 0 || budget <= 0 || (!key && i - offset >= 800)) {
         if (!key) result.next = i
         break
       }
       const { file, time, size } = files[i]
       const compressed = file.endsWith('.zstd')
-      const max = compressed ? 32 * MiB : key ? 24 * MiB : MiB
+      const max = compressed ? 32 * MiB : key || projectBatch ? 24 * MiB : MiB
       if (compressed && size > max) continue
       if (Math.min(size, max) > budget) {
         if (!key) result.next = i
@@ -259,6 +275,19 @@ export function readHistory(
       try {
         const fd = fs.openSync(file, 'r')
         try {
+          // Inspect only the metadata of unrelated Codex logs. Large session_meta
+          // records fall through to the normal bounded reader.
+          if (projectBatch && codex && !compressed && headBytes > 65536) {
+            const prefix = readPart(fd, 0, 65536)
+            const end = prefix.indexOf(10)
+            if (end >= 0) {
+              const dir = JSON.parse(prefix.subarray(0, end).toString()).payload?.cwd
+              if (typeof dir === 'string' && directoryKey(dir) !== directoryKey(folder!)) {
+                budget -= prefix.length
+                continue
+              }
+            }
+          }
           const head = readPart(fd, 0, headBytes)
           budget -= head.length
           const read = chunks(head, compressed)
@@ -291,6 +320,7 @@ export function readHistory(
             : validHarnessId(id) &&
               path.basename(path.dirname(file)) === id &&
               path.basename(file) === 'session.v4.jsonl.zstd'
+          if (projectBatch && !native) continue
           let title = names?.get(id) || ''
           const pairs: Turn[] = []
           function collect(text: string, turns: Turn[]) {

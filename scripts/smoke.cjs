@@ -396,6 +396,7 @@ async function attachmentUI(){
   }finally{await browser.close();srv.close()}
 }
 async function testUI(){
+  process.env.DSH_HOME=path.join(root,'dsh')
   process.env.CODEX_HOME=path.join(root,'codex')
   fs.mkdirSync(process.env.CODEX_HOME)
   fs.writeFileSync(path.join(process.env.CODEX_HOME,'config.toml'),'model="fixture"\nmodel_reasoning_effort="max"\nservice_tier="priority"\n')

@@ -1,5 +1,16 @@
 import { useCallback, useEffect, useState } from 'react'
-import { ArrowDown, ArrowUp, ArrowUpToLine, ChevronRight, Ellipsis, Folder, Plus } from 'lucide-react'
+import {
+  ArrowDown,
+  ArrowUp,
+  ArrowUpToLine,
+  ChevronRight,
+  Ellipsis,
+  Folder,
+  LoaderCircle,
+  Plus,
+  RefreshCw,
+  CircleAlert,
+} from 'lucide-react'
 import type { Perform, Project, Thread } from '../shared/contracts'
 import { ThreadList } from './projects'
 import { SidebarMenu, type MenuAnchor } from './thread-menu'
@@ -7,6 +18,7 @@ import './project-tree.css'
 
 type Props = {
   projects: Project[]
+  canSync?: boolean
   threads: Thread[]
   render: (thread: Thread) => React.ReactNode
   selectedId?: string
@@ -17,7 +29,16 @@ type Props = {
 type Anchor = Pick<MenuAnchor, 'trigger' | 'point'> & { id: string }
 type Target = { id: string; after: boolean }
 
-export function ProjectList({ projects, threads, activeId, selectedId, render, newChat, perform }: Props) {
+export function ProjectList({
+  projects,
+  canSync,
+  threads,
+  activeId,
+  selectedId,
+  render,
+  newChat,
+  perform,
+}: Props) {
   const [menu, show] = useState<Anchor>()
   const dismiss = useCallback(() => show(undefined), [])
   const [dragged, drag] = useState<string>()
@@ -69,7 +90,10 @@ export function ProjectList({ projects, threads, activeId, selectedId, render, n
               if (target?.id !== id || target.after !== after) mark({ id, after })
             }}
             onDragLeave={(event) => {
-              if (!event.currentTarget.contains(event.relatedTarget as Node | null) && target?.id === id)
+              if (
+                target?.id === id &&
+                (!(event.relatedTarget instanceof Node) || !event.currentTarget.contains(event.relatedTarget))
+              )
                 mark(undefined)
             }}
             onDrop={(event) => {
@@ -103,6 +127,16 @@ export function ProjectList({ projects, threads, activeId, selectedId, render, n
             <Plus />
             新建项目会话
           </button>
+          {canSync && (
+            <button
+              role="menuitem"
+              disabled={current.syncStatus === 'scanning'}
+              onClick={() => act(() => void perform('sync-project', { projectId: current.id }))}
+            >
+              <RefreshCw />
+              {current.syncStatus === 'scanning' ? '正在同步会话' : '同步本机会话'}
+            </button>
+          )}
           <div role="separator" />
           <button role="menuitem" disabled={!index} onClick={() => act(() => move(current.id, 0))}>
             <ArrowUpToLine />
@@ -151,6 +185,8 @@ function FolderRow({
   onEnd: () => void
 }) {
   const [collapsed, fold] = useState(!active)
+  const syncing = project.syncStatus === 'scanning'
+  const incomplete = project.syncStatus === 'incomplete'
   useEffect(() => {
     if (active) fold(false)
   }, [active, selectedId])
@@ -209,10 +245,16 @@ function FolderRow({
           aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown"
           aria-label={'打开项目 ' + project.name}
           aria-current={active && !selectedId ? 'page' : undefined}
-          title={project.dir}
+          title={incomplete ? '部分会话未同步，右键可重试' : project.dir}
           onClick={() => (active && !selectedId ? fold(false) : start())}
         >
-          <Folder />
+          {syncing ? (
+            <LoaderCircle className="spin" aria-label="正在同步会话" />
+          ) : incomplete ? (
+            <CircleAlert aria-label="部分会话未同步" />
+          ) : (
+            <Folder />
+          )}
           <span>{project.name}</span>
         </button>
         <button

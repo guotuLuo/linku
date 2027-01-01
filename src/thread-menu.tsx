@@ -62,6 +62,7 @@ export function SidebarMenu({
     menu.style.top = Math.max(top, y + menu.offsetHeight + edge > innerHeight ? above : y) + 'px'
     menu.querySelector<HTMLButtonElement>('button:enabled')?.focus({ preventScroll: true })
     const outside = (e: Event) => {
+      if (!point && trigger.getAttribute('aria-expanded') === 'true' && trigger.contains(e.target as Node)) return
       if (!menu.contains(e.target as Node)) dismiss()
     }
     // The browser may deliver the scroll that revealed the row after contextmenu.
