@@ -201,6 +201,27 @@ async function nativeProjects(installed,temp) {
       const {rows}=await own('history',{engine,projectId:second})
       assert.ok(rows.some(x=>x.key===key&&x.resumable),engine+' external record missing')
       const link={engine,key,projectId:second,mode:'resume'}
+      if(process.argv.includes('--auto-import') && engine!=='OpenCode'){
+        // Re-select the exact folder. Opening a project must discover the
+        // external log without needing a second import dialog or model turn.
+        choice=other
+        assert.equal((await own('add-project')).id,second)
+        for(let i=0;i<300;i++){
+          const current=await own('state')
+          const project=current.projects.find(p=>p.id===second)
+          if(project.syncStatus==='scanning'){
+            await new Promise(resolve=>setTimeout(resolve,80))
+            continue
+          }
+          assert.equal(project.syncStatus,undefined)
+          assert.equal(current.threads.filter(t=>t[slot]?.id===external.id&&t.projectId===second).length,1)
+          break
+        }
+        const linked=(await own('history',{engine,projectId:second})).rows.find(x=>x.key===key)
+        assert.ok(linked?.threadId && linked.linked,engine+' auto-import missing')
+        assert.equal(requests.length,before)
+        console.log(engine,'project automatically linked existing local session without sending a prompt')
+      }
       const {id}=await own('history',link)
       const thread=await get(id)
       assert.equal(thread[slot]?.id,external.id)

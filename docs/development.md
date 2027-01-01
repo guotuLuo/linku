@@ -54,14 +54,14 @@ BULLBEAR_DATA="$(mktemp -d)" npm start
 | `node scripts/check-routes.cjs` | 构建后一次运行自动化测试与浏览器用例，对照 `shared/contracts.ts` 的 Api 接口逐项检查成功请求。结果写入 `build/route-coverage.json`，只统计名称和状态码类别，不记录请求内容。覆盖接口不代表穷尽每个参数组合 |
 | `node scripts/interaction.cjs` | 菜单方向键、输入历史、焦点返回、空白处关闭、侧栏会话切换、分屏、个人入口、快速改选的连续性、按钮位置和减少动态效果 |
 | `node scripts/account-ui.cjs` | 模拟系统保存框、账号服务和授权回调，覆盖昵称、加密迁移、预览、云端版本和退出 |
-| `node scripts/desktop-appearance.cjs <可执行文件>` | 隔离账号和模型服务，验证浅色与深色、紧凑窗口、配置切换和个人资料。用 `LINKU_SCREENSHOTS` 指定截图目录 |
+| `node scripts/desktop-appearance.cjs <可执行文件>` | 隔离模型与账号，验证配色、窗口、资料、项目拖动和键盘排序、添加目录时关联本机记录及右键同步。用 `LINKU_SCREENSHOTS` 指定截图目录 |
 | `npm run smoke -- --operations` | 任务列表、交互计划、技能、只读审查、分屏差异和项目预设 |
 | `npm run smoke -- --desk` | 文档、检索、改问、接力、记忆、导出、文件编辑和分块审阅 |
 | `npm run smoke -- --attachments` | 多文件选择、长文本、图片缩放与回看 |
 | `npm run smoke -- --electron` | Electron 窗口 |
 | `npm run check:adapters` | 三种 CLI 对接本机模拟接口，需要安装相应工具 |
 | `npm run check:adapters -- --project` | 项目模型选择、用量和临时文件变更 |
-| `npm run check:adapters -- --native-project` | Codex、DSH 同名项目隔离、重启续聊和原生会话关联 |
+| `npm run check:adapters -- --native-project --auto-import` | 使用临时引擎目录和本机回环服务，验证 Codex、DSH 自动关联、同名项目隔离、重启后原 ID 续聊和 OpenCode 手动导入。去掉 `--auto-import` 可单测手动关联 |
 
 ## Windows 打包
 

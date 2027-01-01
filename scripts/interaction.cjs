@@ -1,4 +1,5 @@
 // Run after npm run build. All messages, projects and agent responses stay in a disposable fixture.
+require('../tests/isolated-homes.cjs')
 const { chromium } = require('playwright-core')
 const assert = require('node:assert/strict')
 const { start } = require('../build/host/server')
