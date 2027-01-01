@@ -1,3 +1,4 @@
+import { ChoiceGroup } from './motion'
 import { useEffect, useLayoutEffect, useImperativeHandle, useRef, useState } from 'react'
 import { composerKeys, useDismissLayer, useRecall } from './keyboard'
 import { flushSync } from 'react-dom'
@@ -1954,70 +1955,33 @@ export function PrivateChat({
                 </span>
               )}
               {project ? (
-                <div className="taskMode" role="group" aria-label="工作区权限">
-                  <div className="modePicker">
-                    <button
-                      className={granted ? 'editScope' : ''}
-                      aria-pressed={write}
-                      aria-label="编码"
-                      aria-description={write ? editScope : undefined}
-                      aria-expanded={menu === 'scope'}
-                      disabled={sending || !canWrite}
-                      title={
-                        !canWrite
-                          ? '当前策略禁止编辑'
-                          : write
-                            ? '编辑权限 · ' + editScope
-                            : '切换到编码，发送时确认编辑权限'
-                      }
-                      onClick={() => {
-                        if (write) toggle('scope')
-                        else void changeMode('ask')
-                      }}
-                    >
-                      {granted ? <ShieldCheck /> : <FilePenLine />}
-                      编码
-                      {write && (
-                        <>
-                          <span className="scopeLabel">{editScope}</span>
-                          <ChevronDown className="scopeArrow" />
-                        </>
-                      )}
-                    </button>
-                    {menu === 'scope' && write && (
-                      <div className="scopePicker" role="group" aria-label="编辑权限">
-                        <button aria-pressed={!granted} onClick={() => void changeMode('ask')}>
-                          <FilePenLine />
-                          <span>
-                            每次询问
-                            <small>{busy ? '当前任务继续，后续逐条确认' : '每条编码任务执行前确认'}</small>
-                          </span>
-                          {!granted && <Check />}
-                        </button>
-                        <button
-                          aria-pressed={granted}
-                          disabled={!granted && (busy || !!thread?.queue?.length || !choice.configId || !found)}
-                          onClick={() => {
-                            setMenu('')
-                            if (!granted) setConfirm({ kind: 'authorize' })
-                          }}
-                        >
-                          <ShieldCheck />
-                          <span>
-                            本会话可编辑
-                            <small>
-                              {!granted && thread?.queue?.length
-                                ? '请在队列中确认权限'
-                                : !granted && busy
-                                  ? '当前任务结束后可授权'
-                                  : '包括本会话排队的编码消息'}
-                            </small>
-                          </span>
-                          {granted && <Check />}
-                        </button>
-                      </div>
-                    )}
-                  </div>
+                <ChoiceGroup
+                  className="taskMode modePicker"
+                  role="group"
+                  aria-label="工作区权限"
+                  value={write ? 'edit' : plan ? 'plan' : 'read'}
+                >
+                  <button
+                    aria-pressed={write}
+                    aria-label="编码"
+                    aria-description={write ? editScope : undefined}
+                    aria-expanded={write ? menu === 'scope' : undefined}
+                    disabled={sending || !canWrite}
+                    title={
+                      !canWrite
+                        ? '当前策略禁止编辑'
+                        : write
+                          ? '编辑权限 · ' + editScope
+                          : '切换到编码，发送时确认编辑权限'
+                    }
+                    onClick={() => {
+                      if (write) toggle('scope')
+                      else void changeMode('ask')
+                    }}
+                  >
+                    {granted ? <ShieldCheck /> : <FilePenLine />}
+                    编码
+                  </button>
                   <button
                     disabled={sending}
                     aria-pressed={!write && !plan}
@@ -2036,7 +2000,53 @@ export function PrivateChat({
                     <ListChecks />
                     计划
                   </button>
-                </div>
+                  {write && (
+                    <button
+                      className={'scopeLabel' + (granted ? ' editScope' : '')}
+                      aria-label="切换编辑权限"
+                      aria-expanded={menu === 'scope'}
+                      title={'编辑权限 · ' + editScope}
+                      disabled={sending || !canWrite}
+                      onClick={() => toggle('scope')}
+                    >
+                      {editScope}
+                      <ChevronDown className="scopeArrow" />
+                    </button>
+                  )}
+                  {menu === 'scope' && write && (
+                    <div className="scopePicker" role="group" aria-label="编辑权限">
+                      <button aria-pressed={!granted} onClick={() => void changeMode('ask')}>
+                        <FilePenLine />
+                        <span>
+                          每次询问
+                          <small>{busy ? '当前任务继续，后续逐条确认' : '每条编码任务执行前确认'}</small>
+                        </span>
+                        {!granted && <Check />}
+                      </button>
+                      <button
+                        aria-pressed={granted}
+                        disabled={!granted && (busy || !!thread?.queue?.length || !choice.configId || !found)}
+                        onClick={() => {
+                          setMenu('')
+                          if (!granted) setConfirm({ kind: 'authorize' })
+                        }}
+                      >
+                        <ShieldCheck />
+                        <span>
+                          本会话可编辑
+                          <small>
+                            {!granted && thread?.queue?.length
+                              ? '请在队列中确认权限'
+                              : !granted && busy
+                                ? '当前任务结束后可授权'
+                                : '包括本会话排队的编码消息'}
+                          </small>
+                        </span>
+                        {granted && <Check />}
+                      </button>
+                    </div>
+                  )}
+                </ChoiceGroup>
               ) : (
                 !recentFolders && (
                   <span>

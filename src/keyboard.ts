@@ -72,8 +72,6 @@ export function composerKeys(e: Key<HTMLDivElement>) {
   const root = e.target.closest<HTMLElement>(layer)
   if (!root) return
   if (e.target.matches('[aria-expanded=false]') && ['ArrowUp', 'ArrowDown'].includes(e.key)) {
-    // Only open actual menus. The "编码" button can also be a mode switch.
-    if (root.matches('.modePicker') && e.target.getAttribute('aria-pressed') !== 'true') return
     e.preventDefault()
     const up = e.key === 'ArrowUp'
     e.target.click()
@@ -100,6 +98,7 @@ export function useDismissLayer<T extends HTMLElement>(
     const content = ref.current
     const root = selector ? content?.querySelector<HTMLElement>(selector)?.parentElement : content
     if (!root) return
+    const opener = root.querySelector<HTMLButtonElement>('button[aria-expanded=true]:focus')
     function outside(e: Event) {
       if (e.target instanceof Node && !root?.contains(e.target)) close.current()
     }
@@ -107,7 +106,7 @@ export function useDismissLayer<T extends HTMLElement>(
       if (e.key !== 'Escape' || e.isComposing || e.keyCode === 229) return
       e.preventDefault()
       e.stopPropagation()
-      const trigger = root?.querySelector<HTMLButtonElement>('button[aria-expanded=true]')
+      const trigger = opener?.isConnected ? opener : root?.querySelector<HTMLButtonElement>('button[aria-expanded=true]')
       close.current()
       trigger?.focus({ preventScroll: true })
     }

@@ -1,0 +1,129 @@
+.navbody :is(.folderFold, .sectionToggle:not(.moreThreads))[aria-expanded=true] > svg {
+  transform: rotate(90deg);
+}
+
+/* The moving layers are decorative. Controls stay clickable throughout. */
+@media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
+  :root {
+    --settle: cubic-bezier(.2, .8, .2, 1);
+  }
+
+  /* Place the highlight behind the labels of every item in its group. */
+  .segments, .taskMode, .settingsRail nav, .navbody {
+    isolation: isolate;
+  }
+  .taskMode:has(.scopePicker) { z-index: 9; }
+  :is(.segments, .taskMode) > button[aria-pressed],
+  .settingsRail nav button,
+  .sidebar .navbody .historyRow .navitem.thread {
+    position: relative;
+    transition: color 130ms ease;
+  }
+  :is(.segments, .taskMode) > button[aria-pressed]::before,
+  .settingsRail nav button::before,
+  .sidebar .navbody .historyRow .navitem.thread::before {
+    content: "";
+    position: absolute;
+    z-index: -1;
+    inset: -1px;
+    border-radius: inherit;
+    transform-origin: left center;
+    pointer-events: none;
+  }
+  :is(.segments, .taskMode) > button[aria-pressed=true],
+  .settingsRail nav button[aria-current],
+  .sidebar .navbody .historyRow .navitem.thread.selected {
+    background: transparent;
+    box-shadow: none;
+  }
+  :is(.segments, .taskMode) > button[aria-pressed=true]::before {
+    background: var(--surface);
+    box-shadow: 0 1px 3px #13172c12, 0 0 0 1px var(--control-line);
+  }
+  .settingsRail nav button[aria-current]::before,
+  .sidebar .navbody .historyRow .navitem.thread.selected::before {
+    background: var(--selection);
+  }
+
+  .switchline button[aria-checked] {
+    justify-content: flex-start;
+    transition: background-color 160ms;
+  }
+  .switchline button span {
+    transition: transform 190ms var(--settle), background-color 160ms;
+  }
+  .switchline button[aria-checked=true] span { transform: translateX(15px); }
+  .settingsPage .switchline button[aria-checked=true] span { transform: translateX(13px); }
+  .speedTrack { transition: background-color 160ms; }
+  .speedTrack::after { transition: transform 190ms var(--settle); }
+
+  /* Spring back on release without moving the button hit box. */
+  :is(.icon, .goButton, .quickPrompts button, .accountHome) > :is(svg, .person) {
+    transition: scale 175ms var(--settle), color 120ms, translate 175ms var(--settle);
+  }
+  :is(.icon, .goButton, .quickPrompts button, .accountHome):enabled:active > :is(svg, .person) {
+    scale: .87;
+    transition-duration: 55ms;
+  }
+  .accountHome:is(:hover,:focus-visible) .accountArrow {
+    translate: 2px;
+    color: var(--ink);
+  }
+  .rowActions { transition: opacity 105ms ease; }
+  .scopeArrow, .modelToggle > svg:last-child, .enginePick > svg:last-child,
+  .effort > svg:last-child, .folderFold > svg, .sectionToggle > svg,
+  .disclosure, .patch summary svg:first-child {
+    transition: transform 160ms var(--settle);
+  }
+  button[aria-expanded=true] > .scopeArrow,
+  :is(.modelToggle, .enginePick, .effort)[aria-expanded=true] > svg.lucide-chevron-down {
+    transform: rotate(180deg);
+  }
+
+  :is(.miniMenu, .modelPopup, .suggestions, .scopePicker) {
+    animation: rise-menu 155ms var(--settle);
+  }
+  .threadMenu, dialog[open]:not(.settingsDialog) {
+    animation: reveal-layer 145ms var(--settle);
+  }
+  dialog[open]::backdrop, dialog.settingsDialog[open] {
+    animation: fade-layer 155ms ease-out;
+  }
+  .settingsInner, .startChat {
+    animation: reveal-layer 180ms var(--settle);
+  }
+  .dialogue > .talkWidth {
+    animation: reveal-copy 140ms ease-out;
+  }
+  .changesRail, .detailRail {
+    animation: reveal-rail 175ms var(--settle);
+  }
+  .taskMode .scopeLabel { animation: reveal-copy 135ms ease-out; }
+  @media (max-width: 720px) {
+    .showmenu .sidebar { animation: reveal-drawer 185ms var(--settle); }
+    .curtain { animation: fade-layer 145ms ease-out; }
+  }
+  .settingsPage, .settingsRail, .settingsCard, .settingsHeader, .settingsContent,
+  .settingsDialog::backdrop, .settingsPage .segments {
+    transition: background-color 150ms, color 150ms, border-color 150ms;
+  }
+}
+
+@keyframes rise-menu {
+  from { opacity: 0; translate: 0 5px; }
+}
+@keyframes reveal-layer {
+  from { opacity: 0; translate: 0 -4px; }
+}
+@keyframes fade-layer {
+  from { opacity: 0; }
+}
+@keyframes reveal-copy {
+  from { opacity: .45; }
+}
+@keyframes reveal-rail {
+  from { opacity: .4; translate: 8px; }
+}
+@keyframes reveal-drawer {
+  from { opacity: .6; translate: -16px; }
+}

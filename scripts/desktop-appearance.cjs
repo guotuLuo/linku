@@ -159,7 +159,8 @@ async function verify(root, provider, requests) {
         'Show a full wordmark or just the icon'
       )
     }
-    await button('设置').waitFor()
+    await button('个人设置').waitFor()
+    assert.equal(await page.locator('.account button').count(), 1)
     await theme('light')
     await button('新建个人会话').click()
     await page.locator('.startChat').waitFor()
@@ -205,7 +206,7 @@ async function verify(root, provider, requests) {
     await shot('actions')
     await page.keyboard.press('Escape')
     await page.locator('.miniMenu.extras').waitFor({ state: 'hidden' })
-    await button('个人资料与同步').click()
+    await button('个人设置').click()
     const profile = page.locator('.accountPage')
     await profile.locator('.profileLabel').first().waitFor()
     await shot('profile')
@@ -236,7 +237,8 @@ async function verify(root, provider, requests) {
     }
     await page.keyboard.press('Escape')
     await profile.waitFor({ state: 'hidden' })
-    await button('设置').click()
+    await page.keyboard.press(process.platform === 'darwin' ? 'Meta+,' : 'Control+,')
+    await page.getByLabel('启动时打开').waitFor()
     await page.locator('.settingsRail').waitFor()
     await shot('preferences')
     await page.keyboard.press('Escape')

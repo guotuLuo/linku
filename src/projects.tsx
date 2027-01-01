@@ -520,7 +520,7 @@ export function ProjectGroup({
             aria-expanded={!collapsed}
             onClick={() => fold(!collapsed)}
           >
-            {collapsed ? <ChevronRight /> : <ChevronDown />}
+            <ChevronRight />
           </button>
         ) : (
           <span className="folderFold" />

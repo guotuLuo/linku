@@ -1,3 +1,4 @@
+import { ChoiceGroup } from './motion'
 import { useEffect, useState } from 'react'
 import type { LucideIcon } from 'lucide-react'
 import {
@@ -80,7 +81,7 @@ export function AgentEditor({
       >
         <section className="fields">
           {!agent && canPublishDepartment && (
-            <div className="segments" role="group" aria-label="助手归属">
+            <ChoiceGroup value={form.category} className="segments" role="group" aria-label="助手归属">
               <button
                 type="button"
                 aria-pressed={form.category === 'own'}
@@ -95,7 +96,7 @@ export function AgentEditor({
               >
                 部门公用
               </button>
-            </div>
+            </ChoiceGroup>
           )}
           {form.category === 'dept' && <small>团队共用，待确认问题由工作台负责人处理。</small>}
           <div className="spread">
@@ -337,7 +338,7 @@ export function Pairing({ data, save, team }: PanelProps & { team: boolean }) {
         <h2>{data.phone ? '浏览器配对' : team ? '添加设备' : '连接我的手机'}</h2>
         <div className="settingsCard settingsStack">
           {team && (
-            <div className="segments">
+            <ChoiceGroup value={role} className="segments">
               {deviceRoles.map((id) => {
                 const [Icon, label] = roles[id]
                 return (
@@ -356,7 +357,7 @@ export function Pairing({ data, save, team }: PanelProps & { team: boolean }) {
                   </button>
                 )
               })}
-            </div>
+            </ChoiceGroup>
           )}
           <small>{team ? roles[role][2] : '手机可查看项目外会话。项目任务需单独授权。'}</small>
           {!data.remoteReady && (

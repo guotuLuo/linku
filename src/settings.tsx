@@ -1,3 +1,4 @@
+import { ChoiceGroup, useSelectionMotion } from './motion'
 import { moveFocus } from './keyboard'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import {
@@ -40,19 +41,18 @@ declare const __LINKU_VERSION__: string
 
 const pages = [
   {
-    id: 'general',
-    label: '通用',
-    icon: SlidersHorizontal,
-    group: '',
-    keywords:
-      '个人 显示名称 主题 外观 深色 浅色 系统 启动 项目 会话 默认引擎 快捷提示 回复用量 侧边栏 时间 团队入口',
-  },
-  {
     id: 'account',
     label: '个人资料与同步',
     icon: CircleUserRound,
     group: '',
-    keywords: '账号 登录 昵称 Apple Google 云同步 导入 导出 备份',
+    keywords: '个人 显示名称 主题 外观 深色 浅色 系统 账号 登录 昵称 Apple Google 云同步 导入 导出 备份',
+  },
+  {
+    id: 'general',
+    label: '通用',
+    icon: SlidersHorizontal,
+    group: '',
+    keywords: '启动 项目 会话 默认引擎 快捷提示 回复用量 侧边栏 时间 团队入口',
   },
   { id: 'archive', label: '已归档会话', icon: Archive, group: '', keywords: '历史 恢复 重命名' },
   {
@@ -129,6 +129,8 @@ interface SettingsProps {
 }
 export function Settings({ account, data, prefs, save, close, openThread, usageView }: SettingsProps) {
   const [page, select] = useState<Page>(account ? 'account' : 'general')
+  const rail = useRef<HTMLElement>(null)
+  useSelectionMotion(rail, page, 'button[aria-current=page]')
   useEffect(() => {
     usageView(page === 'usage')
     return () => usageView(false)
@@ -257,7 +259,7 @@ export function Settings({ account, data, prefs, save, close, openThread, usageV
             />
             {!query && <kbd>/</kbd>}
           </label>
-          <nav aria-label="设置分类">
+          <nav aria-label="设置分类" ref={rail}>
             {matches.map(({ id, label, icon: Icon, group }, i) => (
               <div key={id}>
                 {group && group !== matches[i - 1]?.group && <small>{group}</small>}
@@ -314,12 +316,31 @@ export function Settings({ account, data, prefs, save, close, openThread, usageV
           </button>
         </div>
         <div ref={content} className="settingsContent">
-          <div className="settingsInner">
+          <div className="settingsInner" key={page}>
             <Banner error={error} />
             {page === 'account' && (
               <AccountPanel
                 name={data.user.name}
-                edit={editName}
+                edit={
+                  <>
+                    {editName}
+                    <Row label="外观">
+                      <ChoiceGroup value={prefs.theme} className="segments prefTheme" role="group" aria-label="外观">
+                        {themes.map(([key, label, Icon]) => (
+                          <button
+                            key={key}
+                            aria-pressed={prefs.theme === key}
+                            title={key === 'system' ? '跟随系统' : label}
+                            onClick={() => change({ theme: key })}
+                          >
+                            <Icon />
+                            {label}
+                          </button>
+                        ))}
+                      </ChoiceGroup>
+                    </Row>
+                  </>
+                }
                 save={save}
                 onApply={rename}
                 count={data.snippets?.length ?? 0}
@@ -347,23 +368,7 @@ export function Settings({ account, data, prefs, save, close, openThread, usageV
                     </div>
                   </div>
                 )}
-                <Group title="个人偏好">
-                  {editName}
-                  <Row label="外观">
-                    <div className="segments prefTheme" role="group" aria-label="外观">
-                      {themes.map(([key, label, Icon]) => (
-                        <button
-                          key={key}
-                          aria-pressed={prefs.theme === key}
-                          title={key === 'system' ? '跟随系统' : label}
-                          onClick={() => change({ theme: key })}
-                        >
-                          <Icon />
-                          {label}
-                        </button>
-                      ))}
-                    </div>
-                  </Row>
+                <Group title="会话">
                   <Row label="启动时打开">
                     <div className="prefSelect">
                       <select
@@ -377,8 +382,6 @@ export function Settings({ account, data, prefs, save, close, openThread, usageV
                       <ChevronDown />
                     </div>
                   </Row>
-                </Group>
-                <Group title="会话">
                   <Row label="默认引擎" detail="用于新建会话，已有会话保留原引擎。">
                     <div className="prefSelect">
                       <select

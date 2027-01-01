@@ -1,3 +1,4 @@
+import { ChoiceGroup } from './motion'
 import { useRecall } from './keyboard'
 import { useEffect, useState } from 'react'
 import { Dialog, Banner } from './ui'
@@ -68,13 +69,13 @@ export function ReviewTurn({
     <Dialog title={'第 ' + (index + 1) + ' 轮变更'} close={close}>
       <section className="fields reviewBody">
         <div className="spread">
-          <div className="segments">
+          <ChoiceGroup value={source} className="segments">
             {(['turn', 'session', 'git'] as const).map((s) => (
               <button key={s} disabled={waiting} aria-pressed={source === s} onClick={() => scope(s)}>
                 {{ turn: '本轮', session: '整个会话', git: 'Git 未提交' }[s]}
               </button>
             ))}
-          </div>
+          </ChoiceGroup>
           <button className="outline" onClick={() => compare(!split)}>
             {split ? '统一视图' : '左右对比'}
           </button>

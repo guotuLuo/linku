@@ -7,7 +7,8 @@ const os = require('node:os')
 const path = require('node:path')
 const root = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'linku-keys-')))
 async function main() {
-  const project = path.join(root, 'Demo')
+  const projectName = 'Demo-workspace-with-a-long-project-name'
+  const project = path.join(root, projectName)
   fs.mkdirSync(path.join(project, 'src'), { recursive: true })
   for (const name of ['index.ts', 'types.ts'])
     fs.writeFileSync(path.join(project, 'src', name), 'export const example = true')
@@ -83,7 +84,7 @@ async function main() {
     const ask = label('输入问题')
     await page.goto(host.url)
     await ask.waitFor()
-    if (!(await page.locator('.projectGroup .thread').count())) await by('Demo 的会话').click()
+    if (!(await page.locator('.projectGroup .thread').count())) await by(projectName + ' 的会话').click()
     await page.locator('.projectGroup .thread').filter({ hasText: '梳理项目结构' }).first().click()
     await shown('.exchange')
     await ask.focus()
@@ -156,7 +157,7 @@ async function main() {
     await shown('.thread.selected:has-text("整理发布说明")')
     await key('Alt+ArrowDown')
     await shown('.thread.selected:has-text("梳理项目结构")')
-    await by('设置').click()
+    await by('个人设置').click()
     await label('搜索设置').focus()
     await key('ArrowDown')
     await focused('.settingsRail nav button')
@@ -192,6 +193,91 @@ async function main() {
     await gone('.agentMenu')
     await page.locator('.inputActions > .expand').last().click()
     await focused('textarea[aria-label="输入问题"]')
+    // Measure the visible moving layer without sleeping through the transition.
+    // Changing three times inside the animation must keep one selectable target.
+    const modes = page.locator('.taskMode')
+    const checkMotion = async (enabled) =>
+      modes.evaluate(async (root, enabled) => {
+        const buttons = [...root.querySelectorAll(':scope > button[aria-pressed]')]
+        const layout = () => buttons.map((b) => b.getBoundingClientRect().left)
+        const original = layout()
+        const delta = []
+        const moves = []
+        for (const index of [2, 0, 1, 0]) {
+          buttons[index].click()
+          await Promise.resolve()
+          const active = buttons.filter((b) => b.getAttribute('aria-pressed') === 'true')
+          if (active.length !== 1 || active[0] !== buttons[index]) throw Error('Selection delayed or lost')
+          const slides = root
+            .getAnimations({ subtree: true })
+            .filter((a) => a.effect?.pseudoElement === '::before')
+          const motion = slides[0]
+          if (slides.length !== Number(enabled)) throw Error('Unexpected moving highlights: ' + slides.length)
+          const after = layout()
+          delta.push(...original.map((x, i) => Math.abs(x - after[i])))
+          if (motion) {
+            const item = active[0]
+            const visualLeft = () => {
+              const transform = getComputedStyle(item, '::before').transform
+              return item.getBoundingClientRect().left + (transform === 'none' ? 0 : new DOMMatrix(transform).e)
+            }
+            const from = visualLeft()
+            motion.currentTime = motion.effect.getTiming().duration * 0.24
+            const middle = visualLeft()
+            moves.push({ from, middle, to: after[index] })
+          }
+        }
+        return { delta: Math.max(...delta), moves }
+      }, enabled)
+    for (const width of [1220, 735, 375, 320]) {
+      await page.setViewportSize({ width, height: 800 })
+      await by('只读').click()
+      assert.equal((await checkMotion(false)).delta, 0, 'Controls moved at width ' + width)
+      const rect = await modes.boundingBox()
+      assert.ok(rect.x >= 0 && rect.x + rect.width <= width)
+    }
+    await page.setViewportSize({ width: 1220, height: 800 })
+    await by('只读').click()
+    await page.emulateMedia({ reducedMotion: 'no-preference', colorScheme: 'light' })
+    await page.evaluate(() => document.fonts.ready)
+    const measured = await checkMotion(true)
+    assert.equal(measured.delta, 0)
+    assert.ok(Math.abs(measured.moves[0].from - measured.moves[0].to) > 15)
+    assert.ok(
+      measured.moves.every(
+        (m, i) =>
+          Math.abs(m.middle - m.to) < Math.abs(m.from - m.to) &&
+          (!i || Math.abs(m.from - measured.moves[i - 1].middle) < 1)
+      ),
+      JSON.stringify(measured)
+    )
+    await shot('sliding')
+    await by('切换编辑权限').focus()
+    await key('ArrowDown')
+    await focused('.scopePicker button')
+    await key('Escape')
+    await focused('.scopeLabel')
+    await by('计划').click()
+    await by('编码').click()
+    await page.waitForTimeout(240)
+    await shot('mode')
+    await by('个人设置').click()
+    await shown('.settingsRail [aria-current=page][aria-label="个人资料与同步"]')
+    assert.equal(await page.locator('.account button').count(), 1)
+    await by('深色').click()
+    await shown('html[data-theme=dark]')
+    await page.waitForTimeout(250)
+    await shot('me')
+    await by('通用').click()
+    await shown('.settingsInner [role=switch]')
+    assert.equal(await page.getByLabel('显示名称').count(), 0)
+    await page.keyboard.press('Escape')
+    await gone('dialog[open]')
+    await page.keyboard.press('Control+,')
+    await shown('.settingsRail [aria-current=page][aria-label="通用"]')
+    await page.keyboard.press('Escape')
+    await gone('dialog[open]')
+    console.log('Rapid selection, stable mode positions, reduced motion, scope focus and unified profile OK')
     assert.deepEqual(errors, [])
     assert.equal(calls, 4)
     console.log('Menus, sidebar, transient history, terminal, dialogs and keyboard checks passed')

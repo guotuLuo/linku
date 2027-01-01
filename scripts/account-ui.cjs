@@ -56,7 +56,7 @@ async function main() {
   }
   try {
     await page.goto(host.url)
-    await click('个人资料与同步')
+    await click('个人设置')
     await edit('示例用户')
     await click('导出')
     await modal.getByLabel('备份密码', { exact: true }).fill(secret)

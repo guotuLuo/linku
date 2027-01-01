@@ -1,3 +1,4 @@
+import { ChoiceGroup } from './motion'
 import { useMemo, useState } from 'react'
 import { ChevronLeft, ChevronRight } from 'lucide-react'
 import { api } from './api'
@@ -431,7 +432,7 @@ export function UsagePanel({ data }: { data: Snapshot }) {
       <h2>Token 用量</h2>
       <div className="usageSummary settingsCard">
         <div className="usageToolbar">
-          <div className="segments" role="group" aria-label="统计周期">
+          <ChoiceGroup value={period} className="segments" role="group" aria-label="统计周期">
             {periods.map((p, i) => (
               <button
                 key={p}
@@ -444,7 +445,7 @@ export function UsagePanel({ data }: { data: Snapshot }) {
                 {p}
               </button>
             ))}
-          </div>
+          </ChoiceGroup>
           <div className="usageDate">
             <button className="icon" aria-label={'上一' + periods[period]} onClick={() => move(offset - 1)}>
               <ChevronLeft />
@@ -473,13 +474,13 @@ export function UsagePanel({ data }: { data: Snapshot }) {
             <span>缓存 {cached.toLocaleString()}</span>
           </small>
         </div>
-        <div className="segments" role="group" aria-label="用量分组">
+        <ChoiceGroup value={group} className="segments" role="group" aria-label="用量分组">
           {dimensions.map((d, i) => (
             <button key={d} aria-pressed={group === i} onClick={() => groupBy(i)}>
               {d}
             </button>
           ))}
-        </div>
+        </ChoiceGroup>
         {groups.size > 0 && (
           <div className="usageBreakdown">
             {[...groups]

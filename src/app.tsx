@@ -1,3 +1,4 @@
+import { ChoiceGroup, useSelectionMotion } from './motion'
 import { isMac, shortcut } from './platform'
 import { TaskDesk, taskList } from './operations'
 import { ListChecks } from 'lucide-react'
@@ -16,7 +17,6 @@ import {
   Inbox,
   Users,
   Settings2,
-  Settings,
   Check,
   ShieldCheck,
   ChevronRight,
@@ -31,7 +31,6 @@ import {
   PanelLeftClose,
   PanelLeftOpen,
   LockKeyhole,
-  ChevronDown,
   CirclePause,
   CircleAlert,
   PanelRight,
@@ -75,6 +74,7 @@ import './workspace.css'
 import './desk.css'
 import './operations.css'
 import './interaction.css'
+import './motion.css'
 import { sidebarKeys } from './keyboard'
 import { Handoff } from './usage'
 import { ExportThread } from './export'
@@ -437,14 +437,14 @@ function TicketList({ items, open }: { items: InboxTicket[]; open: Open }) {
   return (
     <div className="scroll">
       <div className="reading ticketlist">
-        <div className="segments">
+        <ChoiceGroup value={all} className="segments">
           <button aria-pressed={!all} onClick={() => setAll(false)}>
             待确认
           </button>
           <button aria-pressed={all} onClick={() => setAll(true)}>
             全部
           </button>
-        </div>
+        </ChoiceGroup>
         {!shown.length && (
           <div className="center empty">
             <Check />
@@ -692,6 +692,7 @@ function Workspace({
     })
   }, [data.running, route.id, side?.id])
   const sideList = useRef<HTMLDivElement>(null)
+  useSelectionMotion(sideList, route.id, '.thread[aria-current=page]')
   const draft = useRef<InitialChat>(null)
   const [filePath, setFilePath] = useState('')
   const [dark, setDark] = useState(document.documentElement.dataset.theme === 'dark')
@@ -865,7 +866,6 @@ function Workspace({
     const apply = () => {
       const next = prefs.theme === 'system' ? scheme.matches : prefs.theme === 'dark'
       document.documentElement.dataset.theme = next ? 'dark' : 'light'
-      setDark(next)
     }
     apply()
     scheme.addEventListener('change', apply)
@@ -873,13 +873,9 @@ function Workspace({
   }, [host, prefs.theme])
   const theme = () => {
     const next = dark ? 'light' : 'dark'
-    if (host) {
-      void perform('preferences', { theme: next })
-    } else {
-      document.documentElement.dataset.theme = next
-      localStorage.setItem('theme', next)
-      setDark(!dark)
-    }
+    document.documentElement.dataset.theme = next
+    localStorage.setItem('theme', next)
+    setDark(!dark)
   }
   const navTeam = cs ? '客服咨询' : '团队 Agent'
   const threads = data.threads
@@ -1250,7 +1246,7 @@ function Workspace({
                   aria-expanded={!projectsFolded}
                 >
                   项目
-                  {projectsFolded ? <ChevronRight /> : <ChevronDown />}
+                  <ChevronRight />
                 </button>
               </div>
               {!projectsFolded &&
@@ -1272,7 +1268,7 @@ function Workspace({
               <div className="label split">
                 <button className="sectionToggle" onClick={() => setFold(!fold)} aria-expanded={!fold}>
                   最近
-                  {fold ? <ChevronRight /> : <ChevronDown />}
+                  <ChevronRight />
                 </button>
                 {host && (
                   <button className="icon" aria-label="开始新会话" title="新建项目外会话" onClick={create}>
@@ -1346,8 +1342,10 @@ function Workspace({
             {host ? (
               <button
                 className="accountHome grow"
-                aria-label="个人资料与同步"
-                title="个人资料与同步"
+                aria-label="个人设置"
+                aria-description={data.user.name}
+                aria-haspopup="dialog"
+                title={'个人资料与设置 (' + shortcut(',') + ')'}
                 onClick={() => {
                   setDrawer(false)
                   setModal({ type: 'settings', account: true })
@@ -1355,6 +1353,7 @@ function Workspace({
               >
                 <Portrait name={data.user.name} />
                 <strong>{data.user.name}</strong>
+                <ChevronRight className="accountArrow" />
               </button>
             ) : (
               <>
@@ -1371,20 +1370,9 @@ function Workspace({
                 <LogOut />
               </button>
             )}
-            <button className="icon" title="切换外观" aria-label="切换外观" onClick={theme}>
-              {dark ? <Sun /> : <Moon />}
-            </button>
-            {host && (
-              <button
-                className="icon"
-                title={'设置 (' + shortcut(',') + ')'}
-                aria-label="设置"
-                onClick={() => {
-                  setDrawer(false)
-                  setModal({ type: 'settings' })
-                }}
-              >
-                <Settings />
+            {!host && (
+              <button className="icon" title="切换外观" aria-label="切换外观" onClick={theme}>
+                {dark ? <Sun /> : <Moon />}
               </button>
             )}
           </div>

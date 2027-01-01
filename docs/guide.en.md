@@ -24,7 +24,7 @@ Extract `-mac-arm64.zip` and move `linku.app` to Applications. The Mac build use
 
 ## Start a session
 
-1. Open **设置 → 引擎与账号** (Settings → Engines and accounts) and check that linku detects your CLI.
+1. Click **我** (Me) or your nickname at the bottom of the sidebar to open your profile and appearance preferences. Select **引擎与账号** (Engines and accounts) and check that linku detects your CLI. `Ctrl+,` on Windows or `⌘,` on Mac opens General directly.
 2. Choose **打开文件夹** (Open folder), select a project and pick an agent below the message box. Use **只读** (Read-only) to explore the project.
 3. After an edit, open **本轮变更** (Changes this turn) to accept or reject individual hunks. Click a line to comment on it.
 

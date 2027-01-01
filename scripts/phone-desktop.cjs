@@ -75,7 +75,7 @@ async function main() {
     assert.equal(result.crypto, true)
     assert.equal(result.socket, 'function')
     assert.equal(result.subtle, 'object')
-    await btn('设置').click()
+    await btn('个人设置').click()
     await btn('设备配对').click()
     await page.getByText('手机远程', { exact: true }).first().waitFor()
   }

@@ -1,3 +1,4 @@
+import { ChoiceGroup } from './motion'
 import { useEffect, useState } from 'react'
 import { api } from './api'
 import { defaults, ModelPicker, type ReasoningOptions } from './providers'
@@ -53,14 +54,14 @@ export function Profiles({ data, save }: { data: Snapshot; save: Save }) {
             ))}
           </select>
         </label>
-        <div className="segments profileTabs">
+        <ChoiceGroup value={engine} className="segments profileTabs">
           {data.engines.map((e) => (
             <button key={e.name} aria-pressed={engine === e.name} onClick={() => pick(e.name)}>
               <EngineIcon name={e.name} />
               {e.name}
             </button>
           ))}
-        </div>
+        </ChoiceGroup>
         <ProfileEditor key={folder + engine} {...{ current, engine, data, projectId, save }} />
       </div>
     </section>

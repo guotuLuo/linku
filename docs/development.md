@@ -52,7 +52,7 @@ BULLBEAR_DATA="$(mktemp -d)" npm start
 | --- | --- |
 | `npm run smoke` | 浏览器主流程、设备、权限和窄屏 |
 | `node scripts/check-routes.cjs` | 构建后一次运行自动化测试与浏览器用例，对照 `shared/contracts.ts` 的 Api 接口逐项检查成功请求。结果写入 `build/route-coverage.json`，只统计名称和状态码类别，不记录请求内容。覆盖接口不代表穷尽每个参数组合 |
-| `node scripts/interaction.cjs` | 菜单方向键、输入历史、焦点返回、空白处关闭、侧栏会话切换和分屏 |
+| `node scripts/interaction.cjs` | 菜单方向键、输入历史、焦点返回、空白处关闭、侧栏会话切换、分屏、个人入口、快速改选的连续性、按钮位置和减少动态效果 |
 | `node scripts/account-ui.cjs` | 模拟系统保存框、账号服务和授权回调，覆盖昵称、加密迁移、预览、云端版本和退出 |
 | `node scripts/desktop-appearance.cjs <可执行文件>` | 隔离账号和模型服务，验证浅色与深色、紧凑窗口、配置切换和个人资料。用 `LINKU_SCREENSHOTS` 指定截图目录 |
 | `npm run smoke -- --operations` | 任务列表、交互计划、技能、只读审查、分屏差异和项目预设 |
