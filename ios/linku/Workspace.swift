@@ -163,6 +163,8 @@ private struct SessionRowStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .background(Color.secondary.opacity(configuration.isPressed ? 0.13 : 0), in: .rect(cornerRadius: 13))
+            .modifier(PressFeedback(pressed: configuration.isPressed, scale: 0.992))
+            .contentShape(.rect)
     }
 }
 

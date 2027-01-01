@@ -60,6 +60,7 @@ private struct ModelChooser: View {
     let project: String
     @EnvironmentObject private var store: Store
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var menu: ModelMenu?
     @State private var filter = ""
     @State private var key = ""
@@ -151,7 +152,7 @@ private struct ModelChooser: View {
             Section {
                 ForEach(visible) { item in
                     Button {
-                        choose(item)
+                        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.16)) { choose(item) }
                     } label: {
                         HStack {
                             VStack(alignment: .leading, spacing: 4) {

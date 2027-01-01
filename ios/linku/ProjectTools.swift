@@ -67,6 +67,7 @@ private struct ProjectTools: View {
         if let chosen { return projects.first { $0.id == chosen } }
         return projects.first
     }
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     private var panels: [Panel] {
         guard let rights = store.overview?.rights else { return [] }
         return Panel.allCases.filter { panel in
@@ -88,7 +89,9 @@ private struct ProjectTools: View {
             VStack(spacing: 0) {
                 ConnectionWarning()
                 if panels.count > 1, let mode {
-                    Picker("项目工具", selection: Binding(get: { mode }, set: { selection = $0 })) {
+                    Picker("项目工具", selection: Binding(get: { mode }, set: { next in
+                        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.16)) { selection = next }
+                    })) {
                         ForEach(panels, id: \.self) { Text($0.rawValue).tag($0) }
                     }.pickerStyle(.segmented).padding(.horizontal).padding(.vertical, 10)
                 }
@@ -100,6 +103,7 @@ private struct ProjectTools: View {
                     case nil: ContentUnavailableView("已停止共享", systemImage: "lock")
                     }
                 }.id(project?.id)
+                    .transition(.asymmetric(insertion: .opacity, removal: .identity))
             }
             .background(Color(uiColor: .systemGroupedBackground))
             .navigationBarTitleDisplayMode(.inline)

@@ -91,12 +91,27 @@ struct Backdrop: View {
     }
 }
 
+// Keep press feedback local to the control. A network refresh should never
+// animate the whole conversation or change the size of a tap target.
+struct PressFeedback: ViewModifier {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    let pressed: Bool
+    let scale: CGFloat
+
+    func body(content: Content) -> some View {
+        content
+            .scaleEffect(pressed && !reduceMotion ? scale : 1)
+            .animation(reduceMotion ? nil : .easeOut(duration: pressed ? 0.075 : 0.16), value: pressed)
+    }
+}
+
 struct CallToAction: ButtonStyle {
     @Environment(\.isEnabled) private var enabled
     func makeBody(configuration: Configuration) -> some View {
         configuration.label.font(.headline).frame(maxWidth: .infinity, minHeight: 52)
             .background(Color.accentColor, in: .rect(cornerRadius: 16)).foregroundStyle(.white)
             .opacity(!enabled ? 0.4 : configuration.isPressed ? 0.78 : 1)
+            .modifier(PressFeedback(pressed: configuration.isPressed, scale: 0.985))
             .contentShape(.rect(cornerRadius: 16))
     }
 }
@@ -153,7 +168,9 @@ struct ToolButtonStyle: ButtonStyle {
         let fill = prominent ? Color(red: 0.20, green: 0.36, blue: 0.89) : Color.secondary.opacity(tinted ? 0.11 : 0)
         configuration.label.frame(minWidth: 44, minHeight: 44)
             .background(fill, in: .rect(cornerRadius: 14))
-            .foregroundStyle(prominent ? Color.white : Color.primary).contentShape(.rect)
+            .foregroundStyle(prominent ? Color.white : Color.primary)
             .opacity(!enabled ? 0.45 : configuration.isPressed ? 0.65 : 1)
+            .modifier(PressFeedback(pressed: configuration.isPressed, scale: 0.94))
+            .contentShape(.rect)
     }
 }
