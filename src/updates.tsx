@@ -2,7 +2,8 @@ import { useEffect, useState, useSyncExternalStore } from 'react'
 import {
   ArrowDownToLine,
   ArrowUpRight,
-  Check,
+  ChevronDown,
+  X,
   FolderOpen,
   LoaderCircle,
   RefreshCw,
@@ -108,23 +109,28 @@ export function Updates() {
               </button>
             ) : ready ? (
               <button disabled={!!blocked} className="primary" onClick={() => invoke('restart')}>
-                <RotateCw />
                 重启并更新
+                <RotateCw />
               </button>
             ) : available ? (
               <button className="primary" onClick={() => invoke('download')}>
-                <ArrowDownToLine />
                 {message ? '重新下载' : '下载更新'}
+                <ArrowDownToLine />
               </button>
             ) : phase === 'checking' || phase === 'downloading' ? (
               <button className="outline" onClick={() => invoke('cancel')}>
                 取消
+                <X />
               </button>
             ) : installing || progress ? (
-              <LoaderCircle className="spin" />
+              <button className="outline" disabled>
+                {installing ? '安装中' : '校验中'}
+                <LoaderCircle className="spin" />
+              </button>
             ) : (
               <button className="outline" onClick={() => invoke('check')}>
-                {phase === 'current' ? <Check /> : <RefreshCw />}检查更新
+                检查更新
+                <RefreshCw />
               </button>
             )}
           </div>
@@ -135,8 +141,8 @@ export function Updates() {
                 <small dir="ltr">{state.location}</small>
               </div>
               <button className="outline" onClick={() => invoke('reveal')}>
-                <FolderOpen />
                 在访达中显示
+                <FolderOpen />
               </button>
             </div>
           )}
@@ -180,7 +186,7 @@ export function Updates() {
         </div>
       </section>
       {phase !== 'unsupported' && (
-        <section className="settingsGroup">
+        <section className="settingsGroup appUpdate">
           <h2>更新偏好</h2>
           <div className="settingsCard">
             <div className="prefRow">
@@ -198,16 +204,19 @@ export function Updates() {
                       : '只在点击检查更新时连接 GitHub。'}
                 </small>
               </div>
-              <select
-                aria-label="更新方式"
-                value={mode}
-                disabled={installing}
-                onChange={(e) => invoke('mode', e.target.value as UpdateMode)}
-              >
-                <option value="auto">自动更新</option>
-                <option value="notify">仅检查</option>
-                <option value="manual">手动</option>
-              </select>
+              <div className="prefSelect">
+                <select
+                  aria-label="更新方式"
+                  value={mode}
+                  disabled={installing}
+                  onChange={(e) => invoke('mode', e.target.value as UpdateMode)}
+                >
+                  <option value="auto">自动更新</option>
+                  <option value="notify">仅检查</option>
+                  <option value="manual">手动</option>
+                </select>
+                <ChevronDown aria-hidden="true" />
+              </div>
             </div>
             <div className="prefRow">
               <div>

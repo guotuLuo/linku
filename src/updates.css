@@ -23,8 +23,54 @@
   min-width: 0;
   flex: 1;
 }
-.updateStatus > button {
+.appUpdate .prefRow > :is(button, .prefSelect) {
+  width: 128px;
   flex: none;
+}
+.settingsPage .appUpdate .prefRow > button,
+.settingsPage .appUpdate .prefSelect select {
+  justify-content: space-between;
+  padding: 0 12px;
+  height: 34px;
+  gap: 8px;
+  border-radius: 8px;
+  font: 500 13px/1.5 var(--ui-font);
+  white-space: nowrap;
+  box-shadow: 0 1px 2px #00000005;
+}
+.settingsPage .appUpdate .prefSelect select {
+  padding-right: 34px;
+  transition:
+    background 0.12s,
+    border-color 0.12s;
+}
+.appUpdate .prefSelect svg {
+  right: 13px;
+  color: var(--ink);
+}
+.appUpdate .prefRow > button svg {
+  width: 14px;
+  height: 14px;
+  flex: none;
+}
+.settingsPage .appUpdate .prefSelect select:hover:enabled {
+  background: var(--hover);
+}
+.appUpdate .prefSelect:has(select:disabled) {
+  opacity: 0.52;
+}
+.settingsPage .appUpdate .prefSelect select:disabled {
+  cursor: default;
+}
+.settingsPage .appUpdate .prefRow > button:focus-visible,
+.settingsPage .appUpdate .prefSelect select:focus-visible {
+  outline: 2px solid var(--settingsAccent);
+  outline-offset: 2px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .appUpdate .prefRow :is(button, select) {
+    transition: none;
+  }
 }
 .settingsCard .runningLocation > div {
   min-width: 0;
@@ -32,9 +78,6 @@
 .runningLocation small {
   overflow-wrap: anywhere;
   user-select: text;
-}
-.runningLocation button {
-  flex-shrink: 0;
 }
 .updateProgress,
 .updateHint,
@@ -76,13 +119,16 @@
   margin: 5px 0;
 }
 @media (max-width: 620px) {
-  .settingsCard .prefRow.updateStatus {
-    flex-direction: row;
-    flex-wrap: wrap;
-    align-items: center;
+  .settingsPage .appUpdate .prefRow:has(.prefSelect) small {
+    display: block;
   }
   .updateStatus > img {
     width: 32px;
     height: 32px;
+  }
+}
+@media (max-width: 420px) {
+  .settingsPage .appUpdate .updateStatus > img {
+    display: none;
   }
 }

@@ -264,7 +264,7 @@ async function verify(root, provider, requests) {
     await button('软件更新').click()
     await button('查看发布页').waitFor()
     assert.equal((await page.evaluate(()=>window.linkuUpdates.send('state'))).current,version)
-    await shot('updates')
+    await require('./update-controls.cjs')({app, page, theme, shot, version})
     await button('通用').click()
     await page.keyboard.press('Escape')
     await page.locator('dialog').first().waitFor({ state: 'hidden' })
