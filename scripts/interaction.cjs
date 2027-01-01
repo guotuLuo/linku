@@ -276,12 +276,21 @@ async function main() {
     await page.keyboard.press('Escape')
     await gone('dialog[open]')
     await focused('.accountHome')
-    await ask.focus()
-    await page.keyboard.press('Control+,')
-    await shown('.settingsRail [aria-current=page][aria-label="通用"]')
-    await page.keyboard.press('Escape')
-    await gone('dialog[open]')
-    await focused('textarea[aria-label="输入问题"]')
+    // activeElement alone also passes when Chromium has lost the caret.
+    const draft = await ask.inputValue()
+    await ask.fill('请修改这里的内容')
+    await ask.evaluate((el) => el.setSelectionRange(3, 5))
+    for (let i = 0; i < 2; i++) {
+      await page.keyboard.press('Control+,')
+      await shown('.settingsRail [aria-current=page][aria-label="通用"]')
+      await page.keyboard.press('Escape')
+      await gone('dialog[open]')
+      await focused('textarea[aria-label="输入问题"]')
+      assert.deepEqual(await ask.evaluate((el) => [el.selectionStart, el.selectionEnd]), [3, 5])
+    }
+    await page.keyboard.insertText('选中')
+    assert.equal(await ask.inputValue(), '请修改选中的内容')
+    await ask.fill(draft)
     await page.emulateMedia({ forcedColors: 'active' })
     await by('只读').click()
     const forced = await modes.evaluate((node) => ({

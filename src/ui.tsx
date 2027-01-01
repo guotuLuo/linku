@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import {
   BookOpen,
   Ellipsis,
@@ -286,13 +286,18 @@ export function Dialog({
       (e.clientX < left || e.clientY < top || e.clientX >= right || e.clientY >= bottom)
     )
   }
-  // Close before React detaches the element so the browser can restore
-  // focus to the invoking control, including inside a parent dialog.
-  useLayoutEffect(() => {
+  useEffect(() => {
     const d = ref.current
     if (!d) return
+    const opener = document.activeElement
     d.showModal()
-    return () => d.close()
+    return () => {
+      d.close()
+      // Restore focus after the modal has left the DOM. Closing it during
+      // removal can leave Chromium's text selection detached from the editor.
+      if (document.activeElement === document.body && opener instanceof HTMLElement && opener.isConnected)
+        opener.focus({ preventScroll: true })
+    }
   }, [])
   return (
     <dialog
