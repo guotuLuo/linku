@@ -131,7 +131,7 @@ private struct ProjectTools: View {
             }
         }
         .onChange(of: store.overview?.rights) { _, _ in dismiss() }
-        .onChange(of: projects.map(\.id)) { _, _ in dismiss() }
+        .onChange(of: Set(projects.map(\.id))) { _, _ in dismiss() }
         .onChange(of: store.records.map(\.id)) { _, ids in
             if let session, !ids.contains(session.id) { dismiss() }
         }

@@ -139,7 +139,13 @@ final class PhoneUI: XCTestCase {
             }
         }
         guard confirmed else { return XCTFail("Files picker never became ready") }
-        guard app.staticTexts["已保存到「文件」"].waitForExistence(timeout: 25) else {
+        let saved = app.staticTexts["已保存到「文件」"]
+        // On a slow simulator the first tap can land during the navigation
+        // animation. Only retry while the active Files picker is still visible.
+        if !saved.waitForExistence(timeout: 7), try await fixture("picker-ready") == "ready" {
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.88, dy: 0.126)).tap()
+        }
+        guard saved.waitForExistence(timeout: 20) else {
             return XCTFail("File export did not finish")
         }
         tap(app.buttons["返回"].firstMatch)
@@ -175,27 +181,47 @@ final class PhoneUI: XCTestCase {
         XCTAssertTrue(app.buttons["thread-隐藏的本机会话"].waitForExistence(timeout: 10))
         try await Task.sleep(for: .milliseconds(600))
         _ = try await fixture("personal")
-        tap(library)
-        tap(app.buttons["choose-folder"].firstMatch)
+        XCTAssertTrue(app.buttons["project-空白项目"].waitForExistence(timeout: 15))
+        tap(app.buttons["add-project"].firstMatch)
         tap(app.buttons["directory-桌面"].firstMatch)
         XCTAssertTrue(app.buttons["directory-行情服务"].waitForExistence(timeout: 15))
         try await Task.sleep(for: .milliseconds(400))
         _ = try await fixture("folders")
         tap(app.buttons["directory-行情服务"].firstMatch)
         tap(app.buttons["add-folder"].firstMatch)
-        XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "行情服务")).firstMatch.waitForExistence(timeout: 15))
+        let market = app.buttons["project-行情服务"].firstMatch
+        XCTAssertTrue(market.waitForExistence(timeout: 20))
+        let automatic = app.buttons["thread-核对行情推送延迟"].firstMatch
+        XCTAssertTrue(automatic.waitForExistence(timeout: 20), "Project did not auto-link Codex history")
+        market.press(forDuration: 1.2)
+        tap(app.buttons["移到顶部"].firstMatch)
+        let other = app.buttons["project-测试项目"].firstMatch
+        let moved = Date().addingTimeInterval(15)
+        while market.frame.minY >= other.frame.minY && Date() < moved {
+            try await Task.sleep(for: .milliseconds(250))
+        }
+        XCTAssertLessThan(market.frame.minY, other.frame.minY)
+        try await Task.sleep(for: .milliseconds(600))
+        _ = try await fixture("projects")
+        tap(market)
+        XCTAssertTrue(automatic.waitForNonExistence(timeout: 6))
+        tap(market)
+        tap(automatic)
+        let answer = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "从接收和分发")).firstMatch
+        XCTAssertTrue(answer.waitForExistence(timeout: 24), "Automatic import did not show the original answer")
+        _ = try await fixture("imported")
+        tap(app.navigationBars.buttons.firstMatch)
+        tap(library)
         tap(app.buttons["import-history"].firstMatch)
-        let original = app.buttons["history-核对行情推送延迟"].firstMatch
-        XCTAssertTrue(app.buttons["history-整理接口文档"].firstMatch.waitForExistence(timeout: 20))
+        let original = app.buttons["history-整理接口文档"].firstMatch
+        XCTAssertTrue(original.waitForExistence(timeout: 20))
         tap(original)
         try await Task.sleep(for: .milliseconds(450))
         _ = try await fixture("history")
         tap(app.buttons["import-selected"].firstMatch)
         tap(app.buttons["续接原会话"].firstMatch)
-        let answer = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "从接收和分发")).firstMatch
-        let loaded = answer.waitForExistence(timeout: 24)
-        _ = try await fixture("imported")
-        XCTAssertTrue(loaded, "Imported conversation did not show the original answer")
+        let manual = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "已整理")).firstMatch
+        XCTAssertTrue(manual.waitForExistence(timeout: 24), "Manual DSH import did not show the original answer")
         tap(app.navigationBars.buttons.firstMatch)
         XCTAssertTrue(app.buttons["thread-核对行情推送延迟"].firstMatch.waitForExistence(timeout: 10), "Imported conversation missing from list")
         tap(app.tabBars.buttons["设备"])

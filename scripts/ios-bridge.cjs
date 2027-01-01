@@ -28,12 +28,15 @@ async function verify() {
   const project = path.join(dir, '测试项目')
   const desktop = path.join(dir, 'Desktop')
   const selected = path.join(desktop, '行情服务')
+  let chosen = project
+  // Never inspect the developer's machine, including in the non-simulator bridge test.
+  process.env.CODEX_HOME = path.join(dir, 'codex')
+  process.env.DSH_HOME = path.join(dir, 'dsh')
+  process.env.OPENCODE_DB = path.join(dir, 'opencode.db')
   if (simulator) {
     fs.mkdirSync(path.join(selected, 'src'), { recursive: true })
     fs.mkdirSync(path.join(desktop, '报表工具'))
-    process.env.CODEX_HOME = path.join(dir, 'codex')
-    process.env.DSH_HOME = path.join(dir, 'dsh')
-    process.env.OPENCODE_DB = path.join(dir, 'opencode.db')
+    fs.mkdirSync(path.join(dir, '空白项目'))
     const logs = path.join(process.env.CODEX_HOME, 'sessions')
     fs.mkdirSync(logs, { recursive: true })
     const codexId = require('node:crypto').randomUUID()
@@ -58,7 +61,7 @@ async function verify() {
       require('node:zlib').zstdCompressSync(
         Buffer.from(
           [
-            { type: 'session', id: dshId, cwd: project },
+            { type: 'session', id: dshId, cwd: path.join(desktop, '报表工具') },
             { type: 'user/message', data: { role: 'user', content: '整理接口文档' } },
             { type: 'assistant/message', data: { role: 'assistant', content: '已整理' } },
           ]
@@ -136,7 +139,7 @@ async function verify() {
         }),
       }),
       installed: { Codex: true, DSH: true, OpenCode: true },
-      chooseDirectory: async () => project,
+      chooseDirectory: async () => chosen,
       vault: { encryptString: (s) => Buffer.from(s), decryptString: (b) => b.toString() },
       runner: async (_, engine, prompt, signal, options) => {
         if (prompt.includes('隐藏的本机会话')) return 'hidden'
@@ -195,6 +198,8 @@ async function verify() {
     await own('private', { question: '隐藏的本机会话', engine: 'DSH', projectId })
     const request = await own('phone-invite', { name: 'iPhone' })
     if (simulator) {
+      chosen = path.join(dir, '空白项目')
+      await own('add-project')
       const first = await own('private', { question: '整理项目的测试入口', engine: 'Codex', projectId })
       const second = await own('private', { question: '梳理权限校验流程', engine: 'DSH' })
       const third = await own('private', { question: '优化会话列表滚动', engine: 'OpenCode', projectId })
@@ -216,6 +221,7 @@ async function verify() {
         'device',
         'updates',
         'personal',
+        'projects',
         'folders',
         'history',
         'imported',
@@ -396,7 +402,8 @@ async function verify() {
       assert.equal(outage, 'restored')
       assert.deepEqual(executions, [false])
       const after = await own('state')
-      assert.ok(after.projects.some((p) => p.dir === selected))
+      assert.equal(after.projects[0].dir, selected)
+      assert.equal(after.threads.filter((t) => t.nativeImport && t.title === '整理接口文档').length, 1)
       assert.equal(after.threads.filter((t) => t.nativeImport && t.title === '核对行情推送延迟').length, 1)
       assert.equal((await own('state')).devices.length, 0)
       console.log('iPhone Simulator UI passed')

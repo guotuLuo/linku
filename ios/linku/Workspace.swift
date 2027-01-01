@@ -81,6 +81,10 @@ private struct Sessions: View {
 
     var body: some View {
         let list = sessions
+        let projects = store.overview?.projects ?? []
+        let term = query.trimmingCharacters(in: .whitespaces)
+        let matches = !pending && projects.contains { term.isEmpty || $0.name.localizedCaseInsensitiveContains(term) }
+        let canAdd = !pending && store.overview?.rights.personal == true
         VStack(spacing: 0) {
             WorkspaceHeader()
             ConnectionWarning()
@@ -96,7 +100,7 @@ private struct Sessions: View {
                     }.buttonStyle(ToolButtonStyle(prominent: true)).disabled(!store.online).accessibilityLabel("新建会话")
                 }
             }.padding(.horizontal, 20).padding(.vertical, 6)
-            if !store.records.isEmpty && (!pending || store.records.contains(where: \.attention)) {
+            if (!pending && (!projects.isEmpty || !store.records.isEmpty)) || (pending && store.records.contains(where: \.attention)) || !query.isEmpty {
                 HStack {
                     Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
                     TextField("搜索会话、项目或引擎", text: $query)
@@ -117,7 +121,7 @@ private struct Sessions: View {
                 if store.network == nil { ProgressView() }
                 else { ContentUnavailableView("暂时无法连接", systemImage: "desktopcomputer.trianglebadge.exclamationmark") }
                 Spacer()
-            } else if list.isEmpty {
+            } else if list.isEmpty && !matches && !(canAdd && term.isEmpty) {
                 if !query.isEmpty { ContentUnavailableView.search(text: query).onTapGesture { searching = false } }
                 else if pending { ContentUnavailableView("没有待处理的请求", systemImage: "checkmark.circle") }
                 else {
@@ -134,11 +138,13 @@ private struct Sessions: View {
                             description: Text(store.canStart ? "点右上角新建会话" : "在电脑「设备配对」中开启全部会话，或选择共享的会话"))
                     }
                 }
+            } else if !pending {
+                SessionProjects(rows: list, query: $query, searching: $searching)
             } else {
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 0) {
-                        group(pending ? "等待回应" : "进行中", list.filter(\.running))
-                        group(pending ? "需查看" : "最近", list.filter { !$0.running })
+                        group("等待回应", list.filter(\.running))
+                        group("需查看", list.filter { !$0.running })
                     }
                     .padding(.horizontal, 12).padding(.bottom, 22)
                     .frame(maxWidth: .infinity, alignment: .top)
@@ -175,6 +181,287 @@ private struct Sessions: View {
                 if session.id != rows.last?.id { Divider().padding(.leading, 55).padding(.trailing, 8) }
             }
         }
+    }
+}
+
+// The desktop sends project order separately from session activity. Keep
+// empty folders visible and never list a project thread twice under 最近.
+private struct SessionProjects: View {
+    @EnvironmentObject private var store: Store
+    @Environment(\.accessibilityReduceMotion) private var reduced
+    let rows: [Session]
+    @Binding var query: String
+    @FocusState.Binding var searching: Bool
+    @State private var adding = false
+    @State private var reveal: String?
+    @State private var expanded: Set<String> = []
+    @State private var showAll: Set<String> = []
+    @State private var projectsOpen = true
+    @State private var recentOpen = true
+    @State private var height: CGFloat = 0
+
+    private var term: String { query.trimmingCharacters(in: .whitespaces) }
+    private var projects: [Project] { store.overview?.projects ?? [] }
+    private var personal: Bool { store.overview?.rights.personal == true }
+    private var motion: Animation? { reduced ? nil : .easeInOut(duration: 0.19) }
+
+    var body: some View {
+        let grouped = Dictionary(grouping: rows, by: \.projectId)
+        let recent = grouped[nil] ?? []
+        let visible = projects.filter {
+            term.isEmpty || grouped[$0.id] != nil || $0.name.localizedCaseInsensitiveContains(term)
+        }
+        ScrollViewReader { scroll in
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 0) {
+                    if !visible.isEmpty || (personal && term.isEmpty) {
+                        section("项目", count: visible.count, open: $projectsOpen, plus: personal) {
+                            adding = true
+                        }
+                        if projectsOpen || !term.isEmpty {
+                            ForEach(visible) { project in
+                                folder(project, sessions: grouped[project.id] ?? []).id(project.id)
+                            }
+                        }
+                    }
+                    if !recent.isEmpty || (store.canStart && term.isEmpty) {
+                        section("最近", count: recent.count, open: $recentOpen, plus: store.canStart) {
+                            store.path.append(.compose(nil))
+                        }
+                        if recentOpen || !term.isEmpty {
+                            ForEach(recent) { session in
+                                sessionButton(session, inProject: false)
+                            }
+                        }
+                    }
+                }
+                .padding(.horizontal, 12).padding(.bottom, 24)
+                .frame(maxWidth: .infinity, minHeight: height, alignment: .topLeading)
+                .background { Color.clear.contentShape(.rect).onTapGesture { searching = false } }
+            }
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
+            .scrollDismissesKeyboard(.immediately)
+            .refreshable { store.refresh() }
+            .onChange(of: projects.map(\.id), initial: true) { prior, ids in
+                expanded.formIntersection(ids)
+                showAll.formIntersection(ids)
+                if prior.isEmpty || (prior == ids && expanded.isEmpty) {
+                    expanded.formUnion(ids.prefix(1))
+                }
+                if let reveal, ids.contains(reveal) { focus(reveal, scroll) }
+            }
+            .onChange(of: reveal) { _, id in
+                if let id, projects.contains(where: { $0.id == id }) { focus(id, scroll) }
+            }
+        }
+        .sheet(isPresented: $adding) {
+            NavigationStack {
+                FolderBrowser { id in
+                    query = ""
+                    projectsOpen = true
+                    reveal = id
+                    adding = false
+                    store.refresh()
+                }
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) { Button("取消") { adding = false } }
+                }
+            }
+        }
+        .onChange(of: personal) { _, allowed in if !allowed { adding = false } }
+    }
+
+    private func focus(_ id: String, _ scroll: ScrollViewProxy) {
+        expanded.insert(id)
+        reveal = nil
+        withAnimation(motion) { scroll.scrollTo(id, anchor: .center) }
+    }
+
+    private func section(_ title: String, count: Int, open: Binding<Bool>, plus: Bool,
+                         action: @escaping () -> Void) -> some View {
+        HStack(spacing: 0) {
+            Button {
+                withAnimation(motion) { open.wrappedValue.toggle() }
+            } label: {
+                HStack(spacing: 7) {
+                    Text(title).font(.subheadline.weight(.semibold))
+                    if count > 0 { Text(count, format: .number).font(.caption.monospacedDigit()) }
+                    if term.isEmpty && count > 0 { disclosure(open.wrappedValue) }
+                }
+                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                .contentShape(.rect)
+            }
+            .disabled(!term.isEmpty || count == 0).buttonStyle(.plain)
+            .accessibilityAddTraits(.isHeader)
+            if plus {
+                Button {
+                    searching = false
+                    action()
+                } label: {
+                    Image(systemName: "plus").font(.body.weight(.medium))
+                        .frame(width: 44, height: 44).contentShape(.rect)
+                }
+                .buttonStyle(SessionRowStyle()).disabled(!store.online)
+                .accessibilityLabel(title == "项目" ? "添加项目" : "新建非项目会话")
+                .accessibilityIdentifier(title == "项目" ? "add-project" : "add-recent")
+            }
+        }
+        .foregroundStyle(.secondary).padding(.leading, 8).padding(.top, 10)
+    }
+
+    private func disclosure(_ open: Bool) -> some View {
+        Image(systemName: "chevron.right").font(.system(size: 10, weight: .semibold))
+            .foregroundStyle(.secondary).rotationEffect(.degrees(open ? 90 : 0))
+    }
+
+    private func folder(_ project: Project, sessions: [Session]) -> some View {
+        let open = !term.isEmpty || expanded.contains(project.id)
+        let all = !term.isEmpty || showAll.contains(project.id)
+        return VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 0) {
+                Button {
+                    searching = false
+                    if sessions.isEmpty && store.canStart && store.online {
+                        store.path.append(.compose(project.id))
+                    } else if term.isEmpty {
+                        withAnimation(motion) { toggle(project.id, in: $expanded) }
+                    }
+                } label: {
+                    ProjectLabel(project: project, sessions: sessions, open: open)
+                }
+                .buttonStyle(SessionRowStyle())
+                .accessibilityIdentifier("project-" + project.name)
+                .contextMenu { projectMenu(project) }
+                if store.canStart {
+                    Button { searching = false; store.path.append(.compose(project.id)) } label: {
+                        Image(systemName: "plus").font(.subheadline).foregroundStyle(.secondary)
+                            .frame(width: 44, height: 44).contentShape(.rect)
+                    }
+                    .accessibilityLabel("在 " + project.name + " 新建会话")
+                    .accessibilityIdentifier("compose-" + project.name)
+                    .buttonStyle(SessionRowStyle()).disabled(!store.online)
+                }
+            }
+            if open && !sessions.isEmpty {
+                ForEach(sessions.prefix(all ? sessions.count : 6)) { session in
+                    sessionButton(session, inProject: true)
+                }
+                if sessions.count > 6 && term.isEmpty {
+                    Button { withAnimation(motion) { toggle(project.id, in: $showAll) } } label: {
+                        HStack(spacing: 6) {
+                            Text(all ? "收起" : "显示全部 \(sessions.count) 条")
+                            Image(systemName: all ? "chevron.up" : "chevron.down").font(.caption2)
+                        }
+                        .font(.footnote).foregroundStyle(.secondary)
+                        .padding(.leading, 58).frame(maxWidth: .infinity, minHeight: 40, alignment: .leading)
+                    }.buttonStyle(SessionRowStyle())
+                }
+            }
+        }
+    }
+
+    private func toggle(_ id: String, in set: Binding<Set<String>>) {
+        if set.wrappedValue.contains(id) { set.wrappedValue.remove(id) }
+        else { set.wrappedValue.insert(id) }
+    }
+
+    @ViewBuilder
+    private func projectMenu(_ project: Project) -> some View {
+        if store.overview?.canSyncProjects == true {
+            Button { store.syncProject(project.id) } label: {
+                Label("同步本机会话", systemImage: "arrow.triangle.2.circlepath")
+            }.disabled(!store.online || project.syncStatus == "scanning")
+        }
+        if store.overview?.canOrganize == true, projects.count > 1,
+           let index = projects.firstIndex(where: { $0.id == project.id }) {
+            let first = projects.first?.id
+            let previous = index > 0 ? projects[index - 1].id : nil
+            let next = projects.indices.contains(index + 2) ? projects[index + 2].id : nil
+            Group {
+                Button { store.moveProject(project.id, before: first) } label: {
+                    Label("移到顶部", systemImage: "arrow.up.to.line")
+                }.disabled(index == 0)
+                Button { store.moveProject(project.id, before: previous) } label: {
+                    Label("上移", systemImage: "arrow.up")
+                }.disabled(index == 0)
+                Button {
+                    store.moveProject(project.id, before: next)
+                } label: {
+                    Label("下移", systemImage: "arrow.down")
+                }.disabled(index == projects.count - 1)
+            }
+            .disabled(!store.online || store.arranging)
+        }
+    }
+
+    private func sessionButton(_ session: Session, inProject: Bool) -> some View {
+        Button {
+            searching = false
+            store.path.append(.conversation(session.id))
+        } label: {
+            CompactSession(session: session, inProject: inProject)
+        }
+        .buttonStyle(SessionRowStyle())
+        .accessibilityIdentifier("thread-" + session.title)
+    }
+}
+
+private struct ProjectLabel: View {
+    let project: Project
+    let sessions: [Session]
+    let open: Bool
+    var body: some View {
+        HStack(spacing: 9) {
+            Image(systemName: "chevron.right").font(.system(size: 10, weight: .semibold))
+                .rotationEffect(.degrees(open ? 90 : 0)).foregroundStyle(.secondary)
+                .opacity(sessions.isEmpty ? 0 : 1)
+            Image(systemName: "folder").foregroundStyle(.secondary).font(.body)
+            Text(project.name).font(.body.weight(.semibold)).lineLimit(1).truncationMode(.middle)
+            Spacer(minLength: 0)
+            if project.syncStatus == "scanning" {
+                ProgressView().controlSize(.small).accessibilityLabel("正在同步会话")
+            } else if project.syncStatus == "incomplete" {
+                Image(systemName: "exclamationmark.circle").foregroundStyle(.orange)
+                    .accessibilityLabel("部分会话未同步，可长按重试")
+            } else if !open && sessions.contains(where: \.attention) {
+                Circle().fill(Color.orange).frame(width: 7, height: 7).accessibilityLabel("待处理")
+            } else if !open && sessions.contains(where: \.running) {
+                Circle().fill(Color.accentColor).frame(width: 7, height: 7).accessibilityLabel("进行中")
+            }
+            if !sessions.isEmpty {
+                Text(sessions.count, format: .number).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+            }
+        }
+        .padding(.horizontal, 8).frame(maxWidth: .infinity, minHeight: 46).contentShape(.rect)
+        .accessibilityElement(children: .combine)
+    }
+}
+
+private struct CompactSession: View {
+    let session: Session
+    let inProject: Bool
+
+    var body: some View {
+        HStack(spacing: 9) {
+            EngineMark(engine: session.engine).scaleEffect(0.76).frame(width: 26, height: 26)
+            Text(session.title).font(.subheadline).lineLimit(1).foregroundStyle(.primary)
+            Spacer(minLength: 0)
+            if session.running || session.attention || (session.queue ?? 0) > 0 {
+                Text(session.progress).font(.caption.weight(.medium)).lineLimit(1)
+                    .foregroundStyle(session.attention ? Color.orange : Color.accentColor)
+            } else {
+                Text(session.date, format: Calendar.current.isDateInToday(session.date)
+                    ? .dateTime.hour().minute() : .dateTime.month(.defaultDigits).day())
+                    .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+            }
+        }
+        .padding(.leading, inProject ? 26 : 7).padding(.trailing, 12)
+        .frame(maxWidth: .infinity, minHeight: 44)
+        .overlay(alignment: .leading) {
+            if inProject { Rectangle().fill(Color.secondary.opacity(0.19)).frame(width: 1).padding(.leading, 11) }
+        }
+        .contentShape(.rect).accessibilityElement(children: .combine)
+        .accessibilityHint(session.engine)
     }
 }
 

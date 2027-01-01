@@ -92,6 +92,7 @@ jobs:
             ${{ runner.temp }}/device.png
             ${{ runner.temp }}/updates.png
             ${{ runner.temp }}/personal.png
+            ${{ runner.temp }}/projects.png
             ${{ runner.temp }}/history.png
             ${{ runner.temp }}/imported.png
             ${{ runner.temp }}/folders.png

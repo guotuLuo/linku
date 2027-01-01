@@ -17,6 +17,7 @@ final class Store: ObservableObject {
     @Published private(set) var older: [Message] = []
     @Published private(set) var more = false
     @Published private(set) var fetching = false
+    @Published private(set) var arranging = false
     @Published var problem: String?
     @Published var tab: Tab = .sessions
     @Published var path: [Screen] = [] {
@@ -118,7 +119,8 @@ final class Store: ObservableObject {
                 guard let self, self.active else { return }
                 await self.sync(device)
                 let running = self.online && self.records.contains(where: { $0.running })
-                let delay = running ? (self.selected == nil ? 2200 : 1200) : 5000
+                let scanning = self.online && self.overview?.projects.contains { $0.syncStatus == "scanning" } == true
+                let delay = scanning ? 1000 : running ? (self.selected == nil ? 2200 : 1200) : 5000
                 do { try await Task.sleep(for: .milliseconds(delay)) } catch { return }
             }
         }
@@ -184,12 +186,48 @@ final class Store: ObservableObject {
             let status = (error as? LinkError)?.status ?? 0
             if status == 401 { failed(error, mutation: false) }
             if status == 403 || status == 409 { refresh() }
-            let write = [.upload, .importHistory, .addProject, .verifySignIn, .signOut].contains(action.op)
+            let write = [.upload, .importHistory, .addProject, .moveProject, .syncProject, .verifySignIn, .signOut].contains(action.op)
                 || (action.op == .terminal && action.action != "read")
             if write && (status == 0 || status >= 500) {
                 throw LinkError("操作结果未确认，请检查电脑上的状态后再决定是否重试。")
             }
             throw error
+        }
+    }
+
+    func moveProject(_ id: String, before anchor: String?) {
+        guard !arranging, online, let view = overview, view.canOrganize == true,
+              let from = view.projects.firstIndex(where: { $0.id == id }) else { return }
+        let to = view.projects.firstIndex { $0.id == anchor } ?? view.projects.count
+        guard from != to, from + 1 != to, anchor == nil || to < view.projects.count else { return }
+        var request = Request(.moveProject)
+        request.projectId = id
+        request.beforeId = anchor
+        arranging = true
+        let paired = device?.id
+        Task {
+            defer { arranging = false }
+            do {
+                _ = try await remote(request)
+                // Poll again for the canonical order, including changes from another device.
+                refresh()
+            } catch is CancellationError {
+            } catch {
+                if paired == device?.id { problem = error.localizedDescription }
+            }
+        }
+    }
+
+    func syncProject(_ id: String) {
+        guard overview?.canSyncProjects == true, online else { return }
+        Task {
+            var request = Request(.syncProject)
+            request.projectId = id
+            do {
+                _ = try await remote(request)
+                refresh()
+            } catch is CancellationError {
+            } catch { problem = error.localizedDescription }
         }
     }
 

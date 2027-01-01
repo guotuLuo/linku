@@ -12,6 +12,7 @@ struct Access: Decodable, Equatable {
 struct Project: Decodable, Identifiable {
     let id, name: String
     let git, tools: Bool?
+    let syncStatus: String?
 }
 
 struct Approval: Decodable, Identifiable {
@@ -90,6 +91,7 @@ struct Overview: Decodable {
     let revision, name: String
     let provider: String?
     let signedIn: Bool?
+    let canOrganize, canSyncProjects: Bool?
     let expires: Int64
     let rights: Access
     let engines: [String]
@@ -104,7 +106,7 @@ struct Request: Encodable {
     enum Operation: String, Encodable {
         case pair, sync, send, decide, answer, stop, logout
         case signIn, verifySignIn, signOut
-        case library, importHistory, projectFolders, addProject
+        case library, importHistory, projectFolders, addProject, moveProject, syncProject
         case models, diff, folder, preview, download, upload, terminal
     }
     let request = UUID().uuidString.lowercased()
@@ -114,7 +116,7 @@ struct Request: Encodable {
     var key, id, revision: String?
     var ticket, code, mode: String?
     var before, at: Int64?
-    var question, engine, projectId, requestId: String?
+    var question, engine, projectId, requestId, beforeId: String?
     var edit, allow: Bool?
     var answers: [String]?
     var source, choice, effort, serviceTier, scope: String?

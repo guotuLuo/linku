@@ -37,6 +37,7 @@ private struct LibraryHome: View {
     @State private var added: String?
 
     var body: some View {
+        let groups = Dictionary(grouping: store.records, by: \.projectId)
         NavigationStack {
             List {
                 Section {
@@ -68,18 +69,29 @@ private struct LibraryHome: View {
                                         Image(systemName: "checkmark").foregroundStyle(.tint)
                                             .accessibilityLabel("已添加")
                                     } else {
-                                        Text(store.records.filter { $0.projectId == project.id }.count, format: .number)
+                                        Text(groups[project.id]?.count ?? 0, format: .number)
                                             .foregroundStyle(.secondary).monospacedDigit()
                                     }
                                 }
                             }
                         }
+                        .onMove { offsets, destination in
+                            guard offsets.count == 1, let index = offsets.first, projects.indices.contains(index) else { return }
+                            let before = projects.indices.contains(destination) ? projects[destination].id : nil
+                            store.moveProject(projects[index].id, before: before)
+                        }
+                        .moveDisabled(store.overview?.canOrganize != true || store.arranging || !store.online)
                     }
                 }
             }
             .navigationTitle("项目与导入")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { open(nil) } } }
+            .toolbar {
+                if store.overview?.canOrganize == true && (store.overview?.projects.count ?? 0) > 1 {
+                    ToolbarItem(placement: .topBarLeading) { EditButton().disabled(!store.online) }
+                }
+                ToolbarItem(placement: .confirmationAction) { Button("完成") { open(nil) } }
+            }
         }
         .onChange(of: store.overview?.rights.personal) { _, value in
             if value != true { open(nil) }
@@ -118,7 +130,7 @@ private struct ProjectSessions: View {
     }
 }
 
-private struct FolderBrowser: View {
+struct FolderBrowser: View {
     @EnvironmentObject private var store: Store
     @Environment(\.dismiss) private var dismiss
     let added: (String) -> Void
