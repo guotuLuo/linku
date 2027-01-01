@@ -930,7 +930,7 @@ test('1.0 public inbox, internal drafting, approval, retries and revocation acro
     res.writeHead(404)
     res.end()
   })
-  await new Promise((r) => server.listen(0, '127.0.0.1', r))
+  await require('../build/host/loopback').listenLocal(server)
   t.after(() => {
     server.closeAllConnections()
     server.close()

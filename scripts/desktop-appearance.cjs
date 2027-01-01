@@ -274,7 +274,7 @@ const provider = http.createServer((req, res) => {
   res.setHeader('Content-Type', 'application/json')
   res.end(JSON.stringify({ data: models.map((id) => ({ id })) }))
 })
-new Promise((resolve, reject) => provider.once('error', reject).listen(0, '127.0.0.1', resolve))
+require('../build/host/loopback').listenLocal(provider)
   .then(() => verify(root, provider, requests))
   .finally(() => provider.close())
   .catch((err) => {

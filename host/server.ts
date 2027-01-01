@@ -26,6 +26,7 @@ import { readHistory, keyOf } from './history'
 import { linkDsh } from './dsh'
 import { codexViews } from './codex-views'
 import http from 'node:http'
+import { listenLocal } from './loopback'
 import path from 'node:path'
 import fs from 'node:fs'
 import crypto from 'node:crypto'
@@ -3340,13 +3341,7 @@ async function start({
       }
     }
   })
-  await new Promise<void>((resolve, reject) => {
-    server.once('error', reject)
-    server.listen(port, '127.0.0.1', resolve)
-  })
-  const address = server.address()
-  if (!address || typeof address === 'string') throw Error('本机服务未能监听端口')
-  origin = 'http://127.0.0.1:' + address.port
+  origin = 'http://127.0.0.1:' + (await listenLocal(server, port))
   relay.start()
   phones?.start()
   return {

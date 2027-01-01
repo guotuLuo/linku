@@ -250,7 +250,7 @@ test('Codex discovery: configured loopback gateway supports a key change, fallba
     if (req.headers.authorization === 'Bearer revoked') return res.writeHead(401).end('private-response')
     res.end(JSON.stringify({ data: [{ id: 'base' }, { id: 'from-key' + calls.length }] }))
   })
-  await new Promise((resolve) => httpServer.listen(0, '127.0.0.1', resolve))
+  await require('../build/host/loopback').listenLocal(httpServer)
   const addr = 'http://127.0.0.1:' + httpServer.address().port
   const prev = process.env.CODEX_HOME
   process.env.CODEX_HOME = dir

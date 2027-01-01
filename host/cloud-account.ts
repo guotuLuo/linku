@@ -1,6 +1,7 @@
 import type { Session } from '@supabase/auth-js'
 import { randomUUID, randomBytes } from 'node:crypto'
 import http from 'node:http'
+import { listenLocal } from './loopback'
 import fs from 'node:fs'
 import path from 'node:path'
 import type { Vault } from './phone'
@@ -35,13 +36,7 @@ async function withCallback(signal: AbortSignal, begin: (url: string) => Promise
   server.headersTimeout = 7000
   server.maxConnections = 6
   try {
-    await new Promise<void>((resolve, reject) => {
-      server.once('error', reject)
-      server.listen(0, '127.0.0.1', () => resolve())
-    })
-    const address = server.address()
-    if (!address || typeof address === 'string') profileError('无法打开本机登录回调')
-    const host = '127.0.0.1:' + address.port
+    const host = '127.0.0.1:' + (await listenLocal(server))
     const origin = 'http://' + host
     return await new Promise<string>((resolve, reject) => {
       let finished = false
