@@ -167,14 +167,51 @@ async function main() {
     assert.equal(after.projects[0].name, '桌面测试项目')
     assert.deepEqual(after.records, [])
     console.log('Relay restart: paired device synced in ' + (Date.now() - start) + ' ms with unchanged grants')
+    // Use a disposable account in the test vault. No actual account, DNS
+    // request, system login or system clipboard is used for these checks.
+    const sandboxAccount = {
+      origin: 'https://mock-desktop.supabase.co',
+      key: 'sb_publishable_' + 'fixture'.repeat(4),
+      providers: ['apple'],
+      login: { id:randomUUID(),email:'sample@example.invalid',provider:'apple',access:'local',refresh:'none',expires:Date.now()+1_800_000 },
+    }
+    const encrypted = await app.evaluate(({ safeStorage }, account) =>
+      safeStorage.encryptString(JSON.stringify(account)).toString('base64'), sandboxAccount)
     await app.close()
     app = undefined
+    fs.writeFileSync(path.join(store,'account.bin'), Buffer.from(encrypted,'base64'))
     await launch()
+    await app.evaluate(({net}, service) => {
+      net.fetch = async (url, init) => {
+        if (!String(url).startsWith(service+'/rest/v1/linku_phone_directory?')) throw Error('Unexpected service')
+        if(init.method==='POST') return Response.json([JSON.parse(init.body)])
+        if(init.method==='DELETE') return Response.json([])
+        throw Error('Unexpected method')
+      }
+    }, sandboxAccount.origin)
     await btn('配对手机').waitFor()
     assert.equal((await send({ op: 'sync' })).view.rights.start, true)
     await btn('撤销').click()
     await page.getByText('还没有配对设备').waitFor()
     await assert.rejects(send({ op: 'sync' }), /401/)
+    const discovery = page.getByRole('switch', {name:'同账号免扫码连接'})
+    assert.equal(await discovery.isChecked(),false)
+    await discovery.click()
+    await btn('复制登录配置').waitFor()
+    await discovery.scrollIntoViewIfNeeded()
+    await shot('desktop-account')
+    const expected = ['linku-login',sandboxAccount.origin,sandboxAccount.key,'apple'].join('|')
+    await page.evaluate(value=>{
+      Object.defineProperty(navigator,'clipboard',{value:{writeText:async text=>{
+        if(text!==value) throw Error('unexpected public configuration')
+      }}})
+    },expected)
+    await btn('复制登录配置').click()
+    await btn('已复制').waitFor()
+    await discovery.click()
+    await btn('已复制').waitFor({state:'hidden'})
+    assert.equal(await discovery.isChecked(),false)
+    console.log('Same-account discovery, public client configuration and stop passed')
     await btn('断开').click()
     await btn('连接').waitFor()
     console.log(
