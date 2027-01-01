@@ -1,12 +1,46 @@
+import { randomUUID } from 'node:crypto'
 import type { StoredDevice, Workspace } from './types'
+import { phoneQueue } from './phone-queue'
 import { allowed, emptyRights } from './mobile'
-import type { Activity, Engine } from '../shared/contracts'
+import type { Activity, Engine, Turn, Thread } from '../shared/contracts'
 import type { PhoneView, PhoneRecord, PhoneTurn } from '../shared/phone'
+
+// Stable for the displayed immutable turn only, even when imported turns share
+// timestamps. A replaced turn invalidates a partially loaded reader.
+const textKeys = new WeakMap<Turn, string>()
+function textKey(turn: Turn) {
+  let key = textKeys.get(turn)
+  if (!key) {
+    key = randomUUID()
+    textKeys.set(turn, key)
+  }
+  return key
+}
+function prefix(value: string, length: number) {
+  if (value.length <= length) return value
+  const code = value.charCodeAt(length - 1)
+  return value.slice(0, code >= 0xd800 && code <= 0xdbff ? length - 1 : length)
+}
+export function phoneText(t: Thread, key: string, offset: number) {
+  const p = t.pairs.find((turn) => textKeys.get(turn) === key)
+  if (!p || p.status === 'busy' || offset < 0 || !Number.isSafeInteger(offset)) return
+  const contents = [p.q, p.steers?.join('\n\n') || '', p.a]
+  let start = 0
+  const total = contents.reduce((n, c) => n + c.length, 0)
+  for (const [index, value] of contents.entries()) {
+    if (offset < start + value.length) {
+      const text = prefix(value.slice(offset - start), 32768)
+      const next = offset + text.length
+      return { kind: ['question', 'steers', 'answer'][index], text, next: next < total ? next : undefined }
+    }
+    start += value.length
+  }
+}
 
 export function phoneView(
   state: Workspace,
   phone: StoredDevice,
-  jobs: Map<string, { progress: Activity }>,
+  jobs: Map<string, { progress: Activity; steer?: unknown; decide?: unknown; respondInput?: unknown }>,
   revision: string,
   engines: Engine[],
   approvals: boolean,
@@ -91,20 +125,31 @@ export function phoneView(
       next = at
       if (before !== undefined && at >= before) continue
       const text = (p === last && job?.partial) || p.a
-      const q = p.q.slice(0, 4000),
-        a = text.slice(0, 60000)
-      if (q.length + a.length > remaining) break
-      remaining -= q.length + a.length
+      const q = prefix(p.q, 4000),
+        a = prefix(text, 60000)
+      const guides = p.steers?.join('\n\n') || '',
+        steers = prefix(guides, 12000)
+      const length = q.length + a.length + steers.length
+      if (length > remaining) break
+      remaining -= length
+      const clipped = q.length !== p.q.length || a.length !== text.length || steers.length !== guides.length
       turns.unshift({
         q,
         a,
         at,
         status: p.status,
         changes: rights.diff ? p.review?.count : undefined,
-        truncated: q.length !== p.q.length || a.length !== text.length || undefined,
+        steers: steers || undefined,
+        truncated: clipped || undefined,
+        textKey: clipped && p.status !== 'busy' ? textKey(p) : undefined,
       })
     }
-    thread = { id: t.id, turns, more: i >= 0 }
+    thread = {
+      id: t.id,
+      turns,
+      more: i >= 0,
+      queue: before === undefined ? phoneQueue(t, phone, jobs.get(t.id), writes) : undefined,
+    }
   }
   // Keep encrypted replies below the relay's 2 MiB frame ceiling even
   // after bulk imports. Swift joins whole pages before rendering or pruning drafts.

@@ -130,6 +130,18 @@ test('truncated text stays decodable on iOS and preserves complete emoji', async
   assert.equal(turn.a.startsWith('😄'), true)
   assert.equal(turn.a.isWellFormed(), true)
   assert.equal(turn.truncated, true)
+  let offset = 0
+  const data = { question: '', answer: '' }
+  do {
+    const { turnText } = await phone.call({ op: 'turnText', id, revision: turn.textKey, offset })
+    assert.ok(turnText.text.isWellFormed())
+    data[turnText.kind] += turnText.text
+    offset = turnText.next
+  } while (offset)
+  assert.equal(data.question, turn.q)
+  assert.equal(data.answer, '😄' + 'a'.repeat(59997) + '🚀')
+  await own('remote-rights', { id: phone.id, ids: [] })
+  assert.equal((await phone.call({ op: 'turnText', id, revision: turn.textKey })).status, 403)
 })
 test('relay is opt-in, authenticated, isolated from HTTP, and pairs a single phone once', async (t) => {
   const { own, configure, origin, token, invite, post } = await setup(t)
@@ -1504,4 +1516,156 @@ test('1.8.2 imports are repaired at startup without adding new sessions; subsequ
   assert.equal(latest.pairs.at(-1).q,'last')
   assert.equal((await own('sync',{id})).added,0)
   assert.equal(calls.length,1)
+})
+
+async function phoneQueueClient(phone, id) {
+  const view = await phone.sync(id)
+  const queue = view.thread.queue
+  const at = view.records.find((r) => r.id === id).at
+  const call = (queueAction, fields = {}) =>
+    phone.call({ op: 'queue', id, at, queueAction, queueKey: queue?.key, ...fields })
+  return { queue, call, at }
+}
+
+test('phone queue: steer, reorder, edit in place while task finishes, reject stale desktop writes and send each once', async (t) => {
+  const calls = [],
+    guides = []
+  let release
+  const hold = new Promise((r) => {
+    release = r
+  })
+  const { own, configure, invite } = await setup(t, async (_a, _b, prompt, _s, o) => {
+    calls.push(prompt.split('用户：').at(-1))
+    if (calls.length === 1) {
+      o.registerSteer(async (text) => {
+        guides.push(text)
+      })
+      await hold
+    }
+    return '完成'
+  })
+  t.after(release)
+  await configure()
+  const phone = await invite(true)
+  await phone.pair()
+  const { id } = await own('private', { engine: 'Codex', question: '开始' })
+  const client = () => phoneQueueClient(phone, id)
+  const run = async (action, params) => {
+    const r = await (await client()).call(action, params)
+    assert.equal(r.error, undefined, JSON.stringify(r))
+  }
+  const first = await client()
+  assert.ok(first.queue.canSteer)
+  await run('steer', { question: '直接引导' })
+  await run('add', { question: '排队一' })
+  assert.equal((await first.call('add', { question: '过时重复' })).status, 409)
+  await own('queue', { action: 'add', id, text: '电脑排队二' })
+  await run('add', { question: '排队三' })
+  const [one, two, three] = (await client()).queue.items
+  await run('move', { item: two.id, target: one.id })
+  await run('steer', { item: three.id })
+  assert.deepEqual(guides, ['直接引导', '排队三'])
+  await run('begin-edit', { item: two.id })
+  const top = (await client()).queue.items[0]
+  assert.ok(top.editId)
+  assert.equal(
+    (await (await client()).call('edit', { item: two.id, question: '冒领', editId: 'x' })).status,
+    409
+  )
+  release()
+  await until(async () => (await phone.sync(id)).records[0].status === 'done')
+  assert.equal(calls.length, 1)
+  await run('edit', { item: two.id, question: '修改二', editId: top.editId })
+  await until(async () => (await phone.sync(id)).thread.turns.length === 3)
+  assert.deepEqual(calls, ['开始', '修改二', '排队一'])
+  assert.deepEqual((await client()).queue.items, [])
+})
+
+test('phone queue: restricted devices never receive desktop drafts and revoked queued edits cannot inherit desktop grants', async (t) => {
+  let release
+  const hold = new Promise((r) => {
+      release = r
+    }),
+    sent = []
+  const { own, configure, invite } = await setup(t, async (_a, _b, _p, _s, o) => {
+    sent.push(o.write)
+    await hold
+    return '完成'
+  })
+  t.after(release)
+  await configure()
+  const phone = await invite()
+  await phone.pair()
+  const project = await own('add-project')
+  const { id } = await own('private', {
+    engine: 'Codex',
+    question: '开始',
+    projectId: project.id,
+    write: true,
+    confirmWrite: project.id,
+    rememberWrite: true,
+  })
+  const grant = { id: phone.id, ids: [id], reply: true, projects: [project.id] }
+  await own('remote-rights', grant)
+  const client = () => phoneQueueClient(phone, id)
+  const add = () => client().then((p) => p.call('add', { question: '编辑项目', edit: true }))
+  assert.equal((await add()).status, 403)
+  await own('remote-rights', { ...grant, edit: true })
+  assert.ok(!(await add()).error)
+  await own('queue', { id, action: 'add', text: '私密电脑草稿' })
+  const snapshot = await client()
+  assert.equal(snapshot.queue.items.length, 1)
+  const full = (await own('state')).threads.find((t) => t.id === id)
+  assert.equal((await snapshot.call('remove', { item: full.queue[1].id })).status, 403)
+  assert.ok(!JSON.stringify(await phone.sync(id)).includes('私密电脑草稿'))
+  await own('remote-rights', grant)
+  release()
+  await until(async () => (await client()).queue.paused === 'permission')
+  const denied = await client()
+  assert.equal((await denied.call('resume', { item: denied.queue.items[0].id, edit: true })).status, 403)
+  assert.deepEqual(sent, [true])
+})
+
+test('phone queue: recovery after failure or restart needs explicit resume and rejects a second press', async (t) => {
+  let release
+  const hold = new Promise((r) => {
+      release = r
+    }),
+    sent = []
+  const { own, configure, invite, restart } = await setup(t, async (_a, _b, prompt) => {
+    sent.push(prompt)
+    if (sent.length === 1) {
+      await hold
+      throw Error('模拟失败')
+    }
+    return '完成'
+  })
+  t.after(release)
+  await configure()
+  const phone = await invite(true)
+  await phone.pair()
+  const { id } = await own('private', { engine: 'DSH', question: '第一轮' })
+  const client = () => phoneQueueClient(phone, id)
+  const run = async (action, params) => {
+    const r = await (await client()).call(action, params)
+    assert.equal(r.error, undefined, JSON.stringify(r))
+  }
+  await run('add', { question: '第二轮' })
+  release()
+  await until(async () => (await client()).queue.paused === 'failed')
+  await run('add', { question: '不发送' })
+  const [a, b] = (await client()).queue.items
+  await run('remove', { item: b.id })
+  await run('begin-edit', { item: a.id })
+  const editId = (await client()).queue.items[0].editId
+  await run('cancel-edit', { item: a.id, editId })
+  await restart()
+  const saved = await client()
+  assert.equal(saved.queue.paused, 'restart')
+  assert.ok(saved.queue.items[0].canResume)
+  assert.equal(sent.length, 1)
+  assert.ok(!(await saved.call('resume', { item: a.id })).error)
+  assert.equal((await saved.call('resume', { item: a.id })).status, 409)
+  await until(async () => (await phone.sync(id)).records[0].status === 'done')
+  assert.equal(sent.length, 2)
 })

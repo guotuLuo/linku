@@ -34,6 +34,13 @@ final class Store: ObservableObject {
     private var offset: Int64 = 0
     private var poll: Task<Void, Never>?
     private var drafts: [Screen: String] = [:]
+    private var editDrafts: [String: String] = [:]
+    func editDraft(_ token: String) -> String? { editDrafts[token] }
+    func rememberEdit(_ text: String, token: String) {
+        guard device != nil, page?.queue?.editor?.editId == token else { return }
+        if editDrafts.count >= 32 && editDrafts[token] == nil { editDrafts.removeAll() }
+        editDrafts[token] = text
+    }
     private var now: Int64 { Int64(Date().timeIntervalSince1970 * 1000) }
     var selected: String? {
         if case .conversation(let id) = path.last { return id }
@@ -93,6 +100,7 @@ final class Store: ObservableObject {
         epoch = nil
         overview = nil
         drafts.removeAll()
+        editDrafts.removeAll()
         older.removeAll()
         online = false
         network = nil
@@ -139,7 +147,7 @@ final class Store: ObservableObject {
         if selected == overview?.thread?.id { request.revision = overview?.revision }
         do {
             let response = try await Transport.call(request, using: device)
-            guard !Task.isCancelled, device.id == self.device?.id, active else { return }
+            guard !Task.isCancelled, device.id == self.device?.id, active, selected == request.id else { return }
             epoch = response.epoch
             offset = response.time - now
             // An unchanged poll has no visible work. Avoid invalidating an
@@ -278,7 +286,12 @@ final class Store: ObservableObject {
         do {
             let result = try await Transport.call(request, using: device)
             guard device.id == self.device?.id else { return false }
-            online = false
+            // Refresh the queue revision before accepting another tap. A failed
+            // refresh must never replay an acknowledged mutation.
+            if let token = action.editId { editDrafts[token] = nil }
+            if action.op == .queue, action.item == nil, let source,
+               action.queueAction == "add" || action.queueAction == "steer",
+               drafts[source] == action.question { drafts[source] = nil }
             if action.op == .send, let id = result.id, let source {
                 drafts[source] = nil
                 if source.composing && path.last == source {
@@ -286,6 +299,7 @@ final class Store: ObservableObject {
                     path = [.conversation(id)]
                 }
             }
+            if active && action.op != .logout { await sync(device) }
             return true
         } catch {
             failed(error, mutation: true)

@@ -87,6 +87,9 @@ async function verify() {
     models: [{ id: 'codex-local', efforts: ['low', 'medium', 'high'], defaultEffort: 'medium' }],
   }
   let failOnce = simulator
+  let releaseQueue
+  const queueGate = new Promise((resolve) => { releaseQueue = resolve })
+  const queueEvents = []
   let requestApproval
   const ready = new Promise((resolve) => {
     requestApproval = resolve
@@ -158,10 +161,16 @@ async function verify() {
             if (ok) fs.writeFileSync(entry, "export const mode = 'ready'\nexport const verified = true\n")
             return ok ? '审批已完成' : '已拒绝'
           }
+          if (prompt.includes('Queued note')) {
+            queueEvents.push('queued')
+            return '排队消息已执行'
+          }
           if (prompt.includes('Hello from iPhone')) {
             console.log('Phone follow-up received')
             assert.equal(options.config.model, 'codex-pro')
             executions.push(options.write)
+            options.registerSteer(async (message) => { queueEvents.push(message) })
+            await queueGate
             return '收到手机的续聊'
           }
           return '从项目根目录执行测试。\n\n**命令示例**\n\n\x60\x60\x60bash\nnpm test\n\x60\x60\x60\n\n单独运行一组用例时，指定测试文件即可。'
@@ -217,6 +226,7 @@ async function verify() {
         'sessions',
         'sign-in',
         'conversation',
+        'queue',
         'review',
         'device',
         'updates',
@@ -258,6 +268,11 @@ async function verify() {
             models: true,
             reply: true,
           })
+          res.end('ok')
+          return
+        }
+        if (req.method === 'GET' && req.url === '/finish-turn' && !captures.has('queue')) {
+          releaseQueue()
           res.end('ok')
           return
         }
@@ -402,6 +417,7 @@ async function verify() {
       assert.equal(captures.size, 0)
       assert.equal(outage, 'restored')
       assert.deepEqual(executions, [false])
+      assert.deepEqual(queueEvents, ['Guide now', 'queued'])
       const after = await own('state')
       assert.equal(after.projects[0].dir, selected)
       assert.equal(after.threads.filter((t) => t.nativeImport && t.title === '整理接口文档').length, 1)

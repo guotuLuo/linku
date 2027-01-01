@@ -120,7 +120,7 @@ export function Queue({
   const editing = items.some((item) => item.edit)
   const change = async (
     item: Pending,
-    action: 'move' | 'steer' | 'begin-edit' | 'remove',
+    action: 'move' | 'steer' | 'begin-edit' | 'remove' | 'cancel-edit',
     target?: Pending
   ) => {
     if (locked || (action === 'move' && (!target || item === target))) return
@@ -132,6 +132,7 @@ export function Queue({
         action,
         target: target?.id,
         text: item.text,
+        editId: action === 'cancel-edit' ? item.edit?.id : undefined,
         previousAt: action === 'steer' ? last?.at : undefined,
       })
     } finally {
@@ -241,7 +242,18 @@ export function Queue({
               </div>
             )}
             {item.edit ? (
-              <small>编辑中</small>
+              item.edit.device ? (
+                <button
+                  className="queueGuide"
+                  disabled={locked}
+                  title="结束手机编辑并保留原消息"
+                  onClick={() => change(item, 'cancel-edit')}
+                >
+                  取消手机编辑
+                </button>
+              ) : (
+                <small>编辑中</small>
+              )
             ) : (
               <>
                 {guide ? (

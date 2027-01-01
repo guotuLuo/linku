@@ -612,7 +612,7 @@ export function PrivateChat({
   const [context, setContext] = useState(last?.context !== false)
   const [menu, setMenu] = useState('')
   const composerDraft = useDraft(data, thread, project?.id, pendingDrafts, initial?.text)
-  const editing = thread?.queue?.find((item) => item.edit)
+  const editing = thread?.queue?.find((item) => item.edit && !item.edit.device)
   const queueDraft = useQueueDraft(editing)
   const recall = useRecall(thread?.id || '')
   const input = editing ? queueDraft : composerDraft

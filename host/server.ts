@@ -1,7 +1,8 @@
 import { phoneLink, type Vault } from './phone'
 import { phoneWorkspace, phoneDiff } from './phone-workspace'
 import { phoneDirectories, phoneModels } from './phone-models'
-import { phoneView } from './phone-view'
+import { phoneQueue } from './phone-queue'
+import { phoneView,phoneText } from './phone-view'
 import { phoneLibrary, normalizeHistoryPath } from './phone-library'
 import type { PhoneRequest } from '../shared/phone'
 import { enterprise } from './enterprise'
@@ -50,6 +51,7 @@ import {
   isEffort,
   isEngine,
   unsentCodexTurn,
+  type Pending,
   type HistorySource,
   type Project,
   type Agent,
@@ -102,6 +104,7 @@ interface Job extends AbortController {
   respondInput?: (values: string[]) => void
 }
 type PendingDevice = Pick<Device, 'name' | 'role' | 'expires'>
+type PhoneGrant = { options: NonNullable<Pending['mobile']>; valid: () => boolean }
 type RequestBody = Record<string, unknown>
 function isRequest(x: unknown): x is RequestBody {
   return !!x && typeof x === 'object' && !Array.isArray(x)
@@ -356,7 +359,12 @@ async function start({
     )
   }
   const projectAt = (root: string) => state.projects.find((p) => !path.relative(p.dir, root))
-  const queueWritable = (t: Thread) => (t.projectId ? canEdit(t) : !!recentTarget(t))
+  const mobileGrants = new WeakMap<Pending, () => boolean>()
+  const queueWritable = (t: Thread) => {
+    const head = t.queue?.[0]
+    if (head?.mobile) return mobileGrants.get(head)?.() === true
+    return t.projectId ? canEdit(t) : !!recentTarget(t)
+  }
   const ownerKey = secret()
   const pairs = new Map<string, PendingDevice>(),
     jobs = new Map<string, Job>()
@@ -508,6 +516,8 @@ async function start({
     requireThat(
       [
         'send',
+        'queue',
+        'turnText',
         'stop',
         'answer',
         'decide',
@@ -634,6 +644,13 @@ async function start({
         return {}
       }
       const thread = state.threads.find((t) => t.id === req.id)
+      if (req.op === 'turnText') {
+        requireThat(thread && allowed(dev, thread) && typeof req.revision === 'string')
+        requireThat(!thread.projectId || state.projects.some((p) => p.id === thread.projectId && !p.retired))
+        const turnText = phoneText(thread, req.revision, req.offset ?? 0)
+        requireThat(turnText, '消息已更新，请刷新', 409)
+        return { turnText }
+      }
       if (['diff', 'folder', 'preview', 'download', 'upload', 'terminal'].includes(req.op)) {
         const snapshot = req.op === 'diff' && req.scope !== 'project'
         if (snapshot) {
@@ -736,7 +753,18 @@ async function start({
         requireThat(dev.rights === rights, '权限已变化，请刷新', 409)
         if (thread) {
           requireThat(rights.reply && allowed(dev, thread) && thread.projectId === projectId)
-          requireThat(thread.pairs.at(-1) === last && !thread.queue?.length, '会话或队列已更新', 409)
+          requireThat(
+            thread.pairs.at(-1) === last &&
+              (req.op === 'queue' || req.op === 'models' || !thread.queue?.length),
+            '会话或队列已更新',
+            409
+          )
+          if (req.op === 'queue')
+            requireThat(
+              phoneQueue(thread, dev, jobs.get(thread.id), policy.writes !== false)?.key === req.queueKey,
+              '队列已更新，请刷新',
+              409
+            )
         } else {
           requireThat(
             rights.start &&
@@ -806,6 +834,92 @@ async function start({
           return { models: menu.result }
         }
         selection = menu.select(req)
+      }
+      if (req.op === 'queue') {
+        requireThat(thread && last)
+        const action = req.queueAction
+        requireThat(
+          action &&
+            ['add', 'steer', 'move', 'begin-edit', 'edit', 'cancel-edit', 'remove', 'resume'].includes(action)
+        )
+        const live = phoneQueue(thread, dev, jobs.get(thread.id), policy.writes !== false)
+        requireThat(live && live.key === req.queueKey, '队列已更新，请刷新', 409)
+        const row = live.items.find((i) => i.id === req.item)
+        const item = row && thread.queue?.find((i) => i.id === row.id)
+        const picked = req.choice !== undefined || req.effort !== undefined || req.serviceTier !== undefined
+        requireThat(!picked || action === 'add')
+        requireThat((selection.configId || 'default') === (thread.configId || 'default'))
+        const body: RequestBody = { id: thread.id, action, previousAt: last.at, context: last.context }
+        if (action === 'add') {
+          requireThat(live.canAdd, '任务已结束或队列已满', 409)
+          body.text = clean(req.question, 4000)
+          body.write = edit
+        } else if (action === 'steer' && req.item === undefined) {
+          requireThat(live.canSteer && !!last.write === edit, '当前任务无法引导，请排队发送', 409)
+          body.write = last.write
+          body.plan = last.plan
+          body.text = clean(req.question, 4000)
+        } else {
+          requireThat(row && item)
+          body.item = item.id
+          body.text = item.text
+          if (action === 'move') {
+            requireThat(live.items.some((i) => i.id === req.target))
+            body.target = req.target
+          } else if (action === 'begin-edit') {
+            requireThat(row.canEdit)
+          } else if (action === 'edit' || action === 'cancel-edit') {
+            requireThat(row.editId && req.editId === row.editId && item.edit, '编辑已结束，请刷新', 409)
+            body.editId = row.editId
+            if (action === 'edit') {
+              requireThat(item.write === edit)
+              body.text = clean(req.question, 4000)
+              body.fileIds = item.edit.attachments?.map((a) => a.id)
+            }
+          } else if (action === 'resume') {
+            requireThat(row.canResume && item.write === edit)
+            body.write = item.write
+            if (edit) body.confirmWrite = projectId
+          } else if (action === 'steer') {
+            requireThat(row.canSteer && item.write === edit)
+          }
+        }
+        const options =
+          action === 'edit' && item?.mobile
+            ? { ...item.mobile, device: dev.id }
+            : {
+                device: dev.id,
+                model: selection.model,
+                effort: selection.effort,
+                serviceTier: selection.serviceTier,
+                picked,
+              }
+        requireThat(!options.picked || rights.models)
+        const project = state.projects.find((p) => p.id === projectId)
+        const valid = () =>
+          !closing &&
+          state.devices.includes(dev) &&
+          dev.rights === rights &&
+          !!rights.reply &&
+          (!dev.ownerBinding || dev.ownerBinding === personal.phoneIdentity()?.binding) &&
+          allowed(dev, thread) &&
+          thread.projectId === projectId &&
+          (!projectId || !!(project && state.projects.includes(project) && !project.retired)) &&
+          (!edit ||
+            !!(
+              rights.edit &&
+              projectId &&
+              rights.projects?.includes(projectId) &&
+              policy.writes !== false &&
+              !thread.reviewOf
+            )) &&
+          (!options.picked || !!rights.models)
+        requireThat(valid())
+        await route('queue', body, { ...hostUser, name: state.name }, recheck, undefined, undefined, {
+          options,
+          valid,
+        })
+        return {}
       }
       const result = await route(
         'private',
@@ -1659,7 +1773,7 @@ async function start({
     commit()
     advanceQueue(t)
   }
-  async function runNext(t: Thread, item: string, decision: RequestBody = {}) {
+  async function runNext(t: Thread, item: string, decision?: RequestBody, remoteCheck?: () => void) {
     const top = t.queue?.[0],
       last = t.pairs.at(-1)
     requireThat(
@@ -1667,25 +1781,40 @@ async function start({
       '队列已变化',
       409
     )
+    // Never inherit an unrelated session grant when launching a deferred phone message.
+    // A desktop user may explicitly review and resume it after revocation or restart.
+    const automatic = top.mobile && !decision
+    const verify = automatic
+      ? () => {
+          requireThat(
+            mobileGrants.get(top)?.() && t.queue?.[0] === top && !t.paused,
+            '手机权限已变化，请确认后继续',
+            409
+          )
+        }
+      : remoteCheck
+    verify?.()
+    const selected = top.waiting || top.mobile || last
     await route(
       'private',
       {
         id: t.id,
         engine: t.engine,
         configId: t.configId,
-        model: top.waiting?.model ?? last?.model,
-        serviceTier: top.waiting ? top.waiting.serviceTier : last?.serviceTier,
-        effort: top.waiting ? top.waiting.effort : last?.effort,
+        model: selected?.model,
+        serviceTier: selected?.serviceTier,
+        effort: selected?.effort,
         context: top.context,
-        write: top.write && decision.write !== false,
+        write: top.write && decision?.write !== false,
         recentFolder: top.write && !t.projectId ? recentTarget(t)?.id : undefined,
         plan: top.plan,
         question: top.text,
-        confirmWrite: decision.confirmWrite,
-        rememberWrite: decision.rememberWrite,
+        confirmWrite: automatic && top.write ? t.projectId : decision?.confirmWrite,
+        rememberWrite: decision?.rememberWrite,
         queued: item,
       },
-      { ...hostUser, name: state.name }
+      { ...hostUser, name: state.name },
+      verify
     )
     return {}
   }
@@ -1695,7 +1824,8 @@ async function start({
     user: User,
     recheck?: () => void,
     bridgeKey?: string,
-    newPhoneThread?: StoredDevice
+    newPhoneThread?: StoredDevice,
+    phoneGrant?: PhoneGrant
   ): Promise<Result<Action>> {
     const host = user.role === 'host',
       self = user.id === 'owner',
@@ -2003,7 +2133,7 @@ async function start({
         const token = key.slice(6)
         const owner = state.threads.find((t) => t.queue?.some((i) => i.edit?.id === token))
         const edit = owner?.queue?.find((i) => i.edit?.id === token)?.edit
-        requireThat(edit && owner && !steering.has(owner), '队列已变化', 409)
+        requireThat(edit && !edit.device && owner && !steering.has(owner), '队列已变化', 409)
         files.change(edit.attachments || [], b.add, b.remove, (next) => {
           edit.attachments = next.length ? next : undefined
           commit()
@@ -2033,7 +2163,7 @@ async function start({
         const token = key.slice(6)
         for (const t of state.threads) {
           const edit = t.queue?.find((item) => item.edit?.id === token)?.edit
-          if (edit) {
+          if (edit && !edit.device) {
             edit.text = b.text
             commit()
             break
@@ -2524,7 +2654,11 @@ async function start({
         queueChanged(thread)
         return {}
       } else if (b.action === 'add') {
-        requireThat(active && last && items.length < 12, '任务已结束或队列已满', 409)
+        requireThat(
+          (active || (items.length && thread.paused)) && last && items.length < 12,
+          '任务已结束或队列已满',
+          409
+        )
         const key = draftKey(thread.id)
         const write = b.write === true && b.plan !== true
         if (write && !thread.projectId) {
@@ -2533,15 +2667,18 @@ async function start({
         }
         const attachments =
           b.fileIds === undefined ? undefined : selectedFiles(state.draftFiles?.[key], b.fileIds)
-        items.push({
+        const next: Pending = {
           id: id(),
           at: Date.now(),
+          mobile: phoneGrant?.options,
           text: clean(b.text, 4000),
           attachments,
           context: b.context !== false,
           write,
           plan: b.plan === true,
-        })
+        }
+        if (phoneGrant) mobileGrants.set(next, phoneGrant.valid)
+        items.push(next)
         if (attachments && state.draftFiles) delete state.draftFiles[key]
       } else if (b.action === 'resume') {
         const top = items[0]
@@ -2571,7 +2708,7 @@ async function start({
           return {}
         }
         requireThat(thread.paused, '正在启动下一条消息', 409)
-        return runNext(thread, top.id, b)
+        return runNext(thread, top.id, b, recheck)
       } else {
         const index = items.findIndex((i) => i.id === b.item)
         requireThat(index >= 0, '排队内容已变化', 409)
@@ -2584,7 +2721,12 @@ async function start({
         } else if (b.action === 'begin-edit') {
           requireThat(!items.some((i) => i.edit), '请先完成当前编辑', 409)
           requireThat(item.text === b.text, '排队内容已变化', 409)
-          item.edit = { id: id(), text: item.text, attachments: item.attachments }
+          item.edit = {
+            id: id(),
+            text: item.text,
+            attachments: item.attachments,
+            device: phoneGrant?.options.device,
+          }
         } else if (b.action === 'edit' || b.action === 'cancel-edit') {
           // Older clients submit a single inline edit without beginning a draft.
           const inlineEdit = !item.edit && b.action === 'edit' && b.editId === undefined
@@ -2594,6 +2736,13 @@ async function start({
             const updated = clean(b.text, 4000)
             if (item.edit) item.attachments = selectedFiles(item.edit.attachments, b.fileIds ?? [])
             item.text = updated
+            if (phoneGrant) {
+              item.mobile = phoneGrant.options
+              mobileGrants.set(item, phoneGrant.valid)
+            } else {
+              delete item.mobile
+              mobileGrants.delete(item)
+            }
           }
           delete item.edit
         } else if (b.action === 'remove') {

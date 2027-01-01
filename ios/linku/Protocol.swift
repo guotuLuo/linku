@@ -77,14 +77,43 @@ struct Message: Decodable, Identifiable {
     let at: Int64
     let q, a, status: String
     let truncated: Bool?
+    let steers, textKey: String?
     let changes: Int?
     var id: Int64 { at }
+}
+
+struct QueueEntry: Decodable, Identifiable {
+    let id, text: String
+    let write: Bool
+    let attachments: Int?
+    let editId: String?
+    let editing, canEdit, canSteer, canResume: Bool?
+}
+
+struct SessionQueue: Decodable {
+    let key: String
+    let paused: String?
+    let full, editing, canSteer, steerWrites, canAdd: Bool?
+    let items: [QueueEntry]
+    var editor: QueueEntry? { items.first { $0.editId != nil } }
+    var reason: String? {
+        switch paused {
+        case "failed": return "上一条执行失败"
+        case "stopped": return "任务已停止"
+        case "restart": return "电脑端已重启"
+        case "unconfirmed": return "引导结果未确认，请先核对"
+        case "permission": return "需重新确认权限"
+        case .some: return "队列已暂停"
+        case nil: return full == true ? "队列已满" : nil
+        }
+    }
 }
 
 struct Page: Decodable {
     let id: String
     let turns: [Message]
     let more: Bool
+    let queue: SessionQueue?
 }
 
 struct Overview: Decodable {
@@ -104,7 +133,7 @@ struct Overview: Decodable {
 
 struct Request: Encodable {
     enum Operation: String, Encodable {
-        case pair, sync, send, decide, answer, stop, logout
+        case pair, sync, send, queue, turnText, decide, answer, stop, logout
         case signIn, verifySignIn, signOut
         case library, importHistory, projectFolders, addProject, moveProject, syncProject
         case models, diff, folder, preview, download, upload, terminal
@@ -117,6 +146,7 @@ struct Request: Encodable {
     var ticket, code, mode: String?
     var before, at: Int64?
     var question, engine, projectId, requestId, beforeId: String?
+    var queueAction, queueKey, item, target, editId: String?
     var edit, allow: Bool?
     var answers: [String]?
     var source, choice, effort, serviceTier, scope: String?
@@ -234,7 +264,13 @@ struct NativeRecord: Decodable, Identifiable {
     var date: Date { Date(timeIntervalSince1970: Double(at) / 1000) }
 }
 
+struct TurnText: Decodable {
+    let kind, text: String
+    let next: Int?
+}
+
 struct Response: Decodable {
+    let turnText: TurnText?
     let folders: [RemoteDirectory]?
     let sources: [LibrarySource]?
     let history: [NativeRecord]?

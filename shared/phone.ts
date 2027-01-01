@@ -46,6 +46,28 @@ export interface PhoneTurn {
   status: Turn['status']
   changes?: number
   truncated?: boolean
+  steers?: string
+  textKey?: string
+}
+export interface PhoneQueue {
+  key: string
+  paused?: string
+  full?: boolean
+  editing?: boolean
+  canSteer?: boolean
+  steerWrites?: boolean
+  canAdd?: boolean
+  items: {
+    id: string
+    text: string
+    write: boolean
+    attachments?: number
+    editing?: boolean
+    editId?: string
+    canEdit?: boolean
+    canSteer?: boolean
+    canResume?: boolean
+  }[]
 }
 export interface PhoneView {
   provider?: 'google' | 'apple'
@@ -60,9 +82,15 @@ export interface PhoneView {
   engines: Engine[]
   canOrganize?: boolean
   canSyncProjects?: boolean
-  projects: { id: string; name: string; git?: boolean; tools?: boolean; syncStatus?: 'scanning' | 'incomplete' }[]
+  projects: {
+    id: string
+    name: string
+    git?: boolean
+    tools?: boolean
+    syncStatus?: 'scanning' | 'incomplete'
+  }[]
   records: PhoneRecord[]
-  thread?: { id: string; turns: PhoneTurn[]; more: boolean }
+  thread?: { id: string; turns: PhoneTurn[]; more: boolean; queue?: PhoneQueue }
 }
 export interface PhoneModels {
   sources?: { key: string; label: string }[]
@@ -104,8 +132,9 @@ export interface PhoneResult {
   sources?: PhoneLibrarySource[]
   history?: PhoneHistory[]
   next?: number
-  folders?: {id:string; name:string; projectId?:string; root?:boolean}[]
+  folders?: { id: string; name: string; projectId?: string; root?: boolean }[]
   login?: { ticket: string; url: string }
+  turnText?: { kind: string; text: string; next?: number }
   view?: PhoneView
   id?: string
   models?: PhoneModels
@@ -140,6 +169,8 @@ export interface PhoneRequest {
     | 'signOut'
     | 'sync'
     | 'send'
+    | 'queue'
+    | 'turnText'
     | 'decide'
     | 'answer'
     | 'stop'
@@ -151,6 +182,11 @@ export interface PhoneRequest {
     | 'download'
     | 'upload'
     | 'terminal'
+  queueAction?: 'add' | 'move' | 'begin-edit' | 'edit' | 'cancel-edit' | 'remove' | 'resume' | 'steer'
+  queueKey?: string
+  item?: string
+  target?: string
+  editId?: string
   mode?: 'resume' | 'copy'
   ticket?: string
   code?: string

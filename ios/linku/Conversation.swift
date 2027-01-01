@@ -6,6 +6,7 @@ struct Conversation: View {
     @State private var engine = ""
     @State private var project = ""
     @State private var text = ""
+    @State private var editText = ""
     @State private var edit = false
     @State private var model: ModelSelection?
     @State private var confirmation: Request?
@@ -27,12 +28,21 @@ struct Conversation: View {
         return current?.editable == true
     }
     private var chosenEngine: String { current?.engine ?? (engine.isEmpty ? store.overview?.engines.first ?? "" : engine) }
+    private var queue: SessionQueue? { current?.id == store.page?.id ? store.page?.queue : nil }
+    private var editor: QueueEntry? { queue?.editor }
+    private var input: String { editor == nil ? text : editText }
+    private var waiting: Bool { current?.running == true || (current?.queue ?? 0) > 0 }
+    private var canGuide: Bool { editor == nil && queue?.canSteer == true && model == nil }
+    private var validInput: Bool {
+        store.canAct && !chosenEngine.isEmpty && input.utf16.count <= 4000 &&
+            !input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
     private var canSend: Bool {
-        guard store.canAct, !chosenEngine.isEmpty, text.utf16.count <= 4000,
-              !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return false }
+        guard validInput else { return false }
         if composing { return store.canStart }
-        return current != nil && store.page != nil && store.overview?.rights.reply == true
-            && current?.running == false && current?.queue ?? 0 == 0
+        guard let current, store.page?.id == current.id, store.overview?.rights.reply == true else { return false }
+        if let editor { return !editor.write || writable }
+        return !waiting || queue?.canAdd == true
     }
 
     var body: some View {
@@ -65,7 +75,12 @@ struct Conversation: View {
         .navigationBarTitleDisplayMode(.inline)
         .onAppear {
             text = store.draft(screen)
+            openEditor()
             if case .compose(let preferred) = screen, let preferred { project = preferred }
+        }
+        .onChange(of: editor?.editId) { _, _ in openEditor() }
+        .onChange(of: editText) { _, value in
+            if let token = editor?.editId { store.rememberEdit(value, token: token) }
         }
         .onChange(of: text) { _, value in store.remember(value, for: screen) }
         .onChange(of: project) { _, _ in model = nil }
@@ -152,97 +167,214 @@ struct Conversation: View {
         }
     }
 
-    @ViewBuilder
     private var controls: some View {
-        if let session = current, session.running || (session.queue ?? 0) > 0 {
-            HStack {
-                if session.running { ProgressView().controlSize(.small) }
-                Text(session.progress).font(.subheadline).foregroundStyle(.secondary)
-                Spacer()
-                if session.running && store.overview?.rights.stop == true {
-                    Button(role: .destructive) { stopping = true } label: {
-                        Label("停止", systemImage: "stop.fill").font(.subheadline)
-                            .frame(minHeight: 44)
+        VStack(spacing: 0) {
+            if let session = current, waiting {
+                taskBar(session)
+                if let queue, !queue.items.isEmpty {
+                    QueueBar(queue: queue, enabled: store.canAct) { action, entry, target in
+                        queueAction(action, entry, target: target)
                     }
-                    .disabled(!store.canAct)
-                    .confirmationDialog("停止这项任务？", isPresented: $stopping, titleVisibility: .visible,
-                                        presenting: session) { value in
-                        Button("停止任务", role: .destructive) {
-                            Task { await store.submit(Request(.stop, session: value)) }
-                        }
-                    } message: { _ in Text("已经执行的修改会保留。") }
                 }
-            }.padding(.horizontal).frame(minHeight: 50).background(.bar)
-        } else if composing || (current != nil && store.overview?.rights.reply == true) {
-            VStack(spacing: 4) {
-                TextField("发消息给 \(chosenEngine)", text: $text, axis: .vertical)
-                    .accessibilityIdentifier("composer").focused($focus).lineLimit(1...6)
-                    .padding(.horizontal, 8).padding(.top, 6).disabled(store.working)
-                    .contentShape(.rect).onTapGesture { focus = true }
-                HStack(spacing: 6) {
-                    if writable {
-                        Button { edit.toggle() } label: {
-                            Label(edit ? "本轮编辑" : "只读", systemImage: edit ? "pencil.line" : "lock")
-                                .foregroundStyle(edit ? Color.orange : Color.secondary)
-                                .padding(.horizontal, 8).padding(.vertical, 6)
-                                .background((edit ? Color.orange : Color.secondary).opacity(0.08), in: .capsule)
-                                .frame(minHeight: 44).contentShape(.rect)
-                        }.disabled(store.working)
-                    } else {
-                        Label("只读", systemImage: "lock").foregroundStyle(.secondary)
-                    }
-                    Spacer(minLength: 4)
-                    if store.overview?.rights.models == true && !chosenEngine.isEmpty && text.utf16.count <= 3600 {
-                        ModelButton(selection: $model, engine: chosenEngine, session: current, project: project)
-                    }
-                    if text.utf16.count > 3600 {
-                        Text("\(text.utf16.count)/4000").foregroundStyle(text.utf16.count > 4000 ? Color.red : Color.secondary)
-                    }
-                    Button { prepare() } label: {
-                        Image(systemName: "arrow.up.circle.fill").font(.system(size: 35))
-                            .foregroundStyle(canSend ? Color.accentColor : Color.secondary.opacity(0.38)).frame(width: 44, height: 44)
-                    }.accessibilityLabel("发送").disabled(!canSend)
-                }.font(.footnote.weight(.medium))
             }
-            .padding(.leading, 10).padding(.trailing, 6).padding(.top, 9).padding(.bottom, 3)
-            .background {
-                RoundedRectangle(cornerRadius: 21, style: .continuous)
-                    .fill(Color(uiColor: .secondarySystemGroupedBackground))
-                    .contentShape(.rect).onTapGesture { focus = true }
+            if composing || (current != nil && store.overview?.rights.reply == true) {
+                composer
+            } else if current != nil && !waiting {
+                Label("仅可查看", systemImage: "lock").font(.footnote).foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, minHeight: 46)
             }
-            .overlay {
-                RoundedRectangle(cornerRadius: 21, style: .continuous)
-                    .stroke(focus ? Color.accentColor.opacity(0.65) : Color.secondary.opacity(0.26), lineWidth: 0.8)
-                    .allowsHitTesting(false)
-            }
-            .shadow(color: Color.black.opacity(0.055), radius: 12, y: 3)
-            .padding(.horizontal, 12).padding(.vertical, 7)
-        } else if current != nil {
-            Label("仅可查看", systemImage: "lock").font(.footnote).foregroundStyle(.secondary)
-                .frame(maxWidth: .infinity, minHeight: 46).background(.bar)
-        }
+        }.background(.bar)
     }
 
-    private func prepare() {
-        guard canSend else { return }
-        var request = Request(.send, session: current)
+    private func taskBar(_ session: Session) -> some View {
+        HStack(spacing: 8) {
+            if session.running { ProgressView().controlSize(.small) }
+            Text(queue?.reason ?? session.progress).lineLimit(1).foregroundStyle(.secondary)
+            if let count = session.queue, count > 0 {
+                Text("排队 \(count)").foregroundStyle(.secondary).monospacedDigit()
+            }
+            Spacer(minLength: 0)
+            if let first = queue?.items.first, first.canResume == true {
+                Button("继续队列") { queueAction("resume", first) }
+                    .disabled(!store.canAct).frame(minHeight: 44)
+            }
+            if session.running && store.overview?.rights.stop == true {
+                Button(role: .destructive) { stopping = true } label: {
+                    Label("停止", systemImage: "stop.fill").frame(minHeight: 44)
+                }
+                .disabled(!store.canAct)
+                .confirmationDialog("停止这项任务？", isPresented: $stopping, titleVisibility: .visible,
+                                    presenting: session) { value in
+                    Button("停止任务", role: .destructive) {
+                        Task { await store.submit(Request(.stop, session: value)) }
+                    }
+                } message: { _ in Text("已经执行的修改会保留，后续消息会暂停。") }
+            }
+        }.font(.footnote.weight(.medium)).padding(.horizontal, 18).frame(minHeight: 36)
+    }
+
+    private var composer: some View {
+        VStack(spacing: 4) {
+            if let editor {
+                HStack {
+                    Label("编辑排队消息", systemImage: "pencil")
+                    Spacer()
+                    Button("取消编辑") { queueAction("cancel-edit", editor) }.disabled(!store.canAct)
+                }.font(.footnote).padding(.horizontal, 8).frame(minHeight: 32)
+            }
+            TextField(editor != nil ? "修改消息" : "发消息给 \(chosenEngine)", text: editor != nil ? $editText : $text, axis: .vertical)
+                .accessibilityIdentifier("composer").focused($focus).lineLimit(1...(waiting ? 3 : 6))
+                .padding(.horizontal, 8).padding(.top, 6).disabled(store.working)
+                .contentShape(.rect).onTapGesture { focus = true }
+            HStack(spacing: 6) {
+                if let editor {
+                    Label(editor.write ? "本轮编辑" : "只读", systemImage: editor.write ? "pencil.line" : "lock")
+                        .foregroundStyle(.secondary)
+                } else if writable {
+                    Button { edit.toggle() } label: {
+                        Label(edit ? "本轮编辑" : "只读", systemImage: edit ? "pencil.line" : "lock")
+                            .foregroundStyle(edit ? Color.orange : Color.secondary)
+                            .padding(.horizontal, 8).padding(.vertical, 6)
+                            .background((edit ? Color.orange : Color.secondary).opacity(0.08), in: .capsule)
+                            .frame(minHeight: 44).contentShape(.rect)
+                    }.disabled(store.working)
+                } else {
+                    Label("只读", systemImage: "lock").foregroundStyle(.secondary)
+                }
+                Spacer(minLength: 4)
+                if input.utf16.count > 3600 {
+                    Text("\(input.utf16.count)/4000").foregroundStyle(input.utf16.count > 4000 ? Color.red : Color.secondary)
+                } else if editor == nil && store.overview?.rights.models == true && !chosenEngine.isEmpty {
+                    ModelButton(selection: $model, engine: chosenEngine, session: current, project: project)
+                }
+                if canGuide {
+                    Button("引导") { prepare(steer: true) }
+                        .frame(minWidth: 44, minHeight: 44).disabled(!validInput)
+                }
+                Button { prepare() } label: {
+                    Image(systemName: editor != nil ? "checkmark.circle.fill" : waiting ? "text.badge.plus" : "arrow.up.circle.fill")
+                        .font(.system(size: editor == nil && waiting ? 22 : 35))
+                        .foregroundStyle(canSend ? Color.accentColor : Color.secondary.opacity(0.38))
+                        .frame(width: 44, height: 44).contentShape(.rect)
+                }.accessibilityLabel(editor != nil ? "保存修改" : waiting ? "排队" : "发送").disabled(!canSend)
+            }.lineLimit(1).font(.footnote.weight(.medium))
+        }
+        .padding(.leading, 10).padding(.trailing, 6).padding(.top, 9).padding(.bottom, 3)
+        .background {
+            RoundedRectangle(cornerRadius: 21, style: .continuous)
+                .fill(Color(uiColor: .secondarySystemGroupedBackground))
+                .contentShape(.rect).onTapGesture { focus = true }
+        }
+        .overlay {
+            RoundedRectangle(cornerRadius: 21, style: .continuous)
+                .stroke(focus ? Color.accentColor.opacity(0.65) : Color.secondary.opacity(0.26), lineWidth: 0.8)
+                .allowsHitTesting(false)
+        }
+        .shadow(color: Color.black.opacity(0.055), radius: 12, y: 3)
+        .padding(.horizontal, 12).padding(.vertical, 7)
+    }
+
+    private func openEditor() {
+        guard let editor, let token = editor.editId else { editText = ""; return }
+        editText = store.editDraft(token) ?? editor.text
+        focus = true
+    }
+
+    private func queueAction(_ action: String, _ item: QueueEntry, target: String? = nil) {
+        guard let queue, store.canAct else { return }
+        var request = Request(.queue, session: current)
+        request.queueKey = queue.key
+        request.queueAction = action
+        request.item = item.id
+        request.target = target
+        request.editId = item.editId
+        if action == "edit" { request.question = editText }
+        request.edit = item.write && ["edit", "resume", "steer"].contains(action)
+        if request.edit == true { confirmation = request }
+        else { send(request) }
+    }
+
+    private func prepare(steer: Bool = false) {
+        guard steer ? canGuide && validInput : canSend else { return }
+        if let editor { queueAction("edit", editor); return }
+        var request = Request(waiting ? .queue : .send, session: current)
         request.question = text
+        if waiting {
+            request.queueKey = queue?.key
+            request.queueAction = steer ? "steer" : "add"
+        }
         if composing {
             request.engine = chosenEngine
             request.projectId = project.isEmpty ? nil : project
         }
-        if store.overview?.rights.models == true { model?.apply(to: &request) }
-        request.edit = edit && writable
+        if !steer && store.overview?.rights.models == true { model?.apply(to: &request) }
+        request.edit = steer ? queue?.steerWrites == true : edit && writable
         if request.edit == true { confirmation = request }
         else { send(request) }
     }
 
     private func send(_ request: Request) {
-        focus = false
+        if request.question != nil { focus = false }
         Task {
-            if await store.submit(request) {
+            guard await store.submit(request) else { return }
+            if request.item == nil, let submitted = request.question, text == submitted {
                 edit = false
                 text = ""
+            }
+        }
+    }
+}
+
+private struct QueueBar: View {
+    let queue: SessionQueue
+    let enabled: Bool
+    let perform: (String, QueueEntry, String?) -> Void
+    @State private var expanded = true
+
+    var body: some View {
+        VStack(spacing: 0) {
+            if queue.items.count > 2 {
+                Button { withAnimation(.snappy(duration: 0.18)) { expanded.toggle() } } label: {
+                    Label(expanded ? "收起队列" : "展开队列", systemImage: expanded ? "chevron.up" : "chevron.down")
+                        .font(.caption).frame(maxWidth: .infinity, minHeight: 30)
+                }
+            }
+            if expanded || queue.items.count <= 2 {
+                ScrollView {
+                    VStack(spacing: 0) {
+                        ForEach(Array(queue.items.enumerated()), id: \.element.id) { index, item in
+                            HStack(spacing: 8) {
+                                Text("\(index + 1)").monospacedDigit().foregroundStyle(.secondary)
+                                Text(verbatim: item.text).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
+                                if item.attachments ?? 0 > 0 { Image(systemName: "paperclip") }
+                                if item.editing == true {
+                                    Text("编辑中").font(.caption).foregroundStyle(.secondary)
+                                } else {
+                                    Menu {
+                                        if item.canSteer == true {
+                                            Button("引导当前任务", systemImage: "arrow.turn.down.left") { perform("steer", item, nil) }
+                                        }
+                                        if item.canEdit == true && queue.editing != true {
+                                            Button("编辑", systemImage: "pencil") { perform("begin-edit", item, nil) }
+                                        }
+                                        if index > 0 {
+                                            Button("上移", systemImage: "arrow.up") { perform("move", item, queue.items[index-1].id) }
+                                        }
+                                        if index > 1 {
+                                            Button("移到队首", systemImage: "arrow.up.to.line") { perform("move", item, queue.items.first?.id) }
+                                        }
+                                        if index + 1 < queue.items.count {
+                                            Button("下移", systemImage: "arrow.down") { perform("move", item, queue.items[index+1].id) }
+                                        }
+                                        Button("移除", systemImage: "trash", role: .destructive) { perform("remove", item, nil) }
+                                    } label: {
+                                        Image(systemName: "ellipsis").frame(width: 44, height: 44).contentShape(.rect)
+                                    }.accessibilityLabel("排队消息 \(index + 1)").disabled(!enabled)
+                                }
+                            }.font(.subheadline).frame(height: 44).padding(.leading, 18).padding(.trailing, 10)
+                        }
+                    }
+                }.frame(height: CGFloat(min(2, queue.items.count)) * 44).scrollBounceBehavior(.basedOnSize)
             }
         }
     }

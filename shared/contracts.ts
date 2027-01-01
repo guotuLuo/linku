@@ -284,11 +284,13 @@ export type Upload = Pick<Attachment, 'name' | 'type'> & { data: string }
 export const draftKey = (id?: string, project?: string) =>
   id ? 'thread:' + id : 'project:' + (project || 'free')
 export type Pending = {
+  // Device grants are live-only. A persisted entry cannot acquire a desktop grant after restart.
+  mobile?: { device: string; model?: string; serviceTier?: ServiceTier; effort?: Effort; picked?: boolean }
   waiting?: { model: string; serviceTier?: ServiceTier; effort?: Effort }
   id: string
   text: string
   attachments?: Attachment[]
-  edit?: { id: string; text: string; attachments?: Attachment[] }
+  edit?: { id: string; text: string; attachments?: Attachment[]; device?: string }
   write: boolean
   plan?: boolean
   context: boolean
