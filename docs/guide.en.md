@@ -34,7 +34,7 @@ Save drafts and wait for active tasks to finish. Quit the old version with **⌘
 2. Click **+** beside **项目** (Projects), select a folder and pick an agent below the message box. Use **只读** (Read-only) to explore the project. The **+** on a project row starts a conversation in that folder.
 3. After an edit, open **本轮变更** (Changes this turn) to accept or reject individual hunks. Click a line to comment on it.
 
-Drag a project name to reorder it, or focus the name and use **Alt+↑/↓** (Option on Mac). Adding a folder links resumable Codex and DSH sessions with that exact working directory. Right-click an existing project and choose **同步本机会话** to find new sessions without changing existing titles or restoring archived threads. linku displays up to 200 recent readable turns per import and uses the native session ID for follow-ups.
+Drag a project name to reorder it, or focus the name and use **Alt+↑/↓** (Option on Mac). Adding a folder links resumable Codex and DSH sessions with that exact working directory. Right-click an existing project and choose **同步本机会话** to find new sessions without changing existing titles or restoring archived threads. linku reads the available questions and answers throughout each log and keeps the native session ID for follow-ups. For an existing import, open **会话详情 → 同步本机记录** while the session is idle. Archive state, local replies, drafts and custom titles stay in place. Long logs are read in blocks. Original attachments, internal reasoning and raw tool results stay with the engine.
 
 Press **Ctrl+K** on Windows or **⌘K** on macOS to search previous sessions. linku stores history and attachments on your computer. Depending on your CLI configuration, prompts, files and command output may go to a model provider.
 

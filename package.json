@@ -1,9 +1,9 @@
 {
   "name": "linku",
   "productName": "linku",
-  "version": "1.8.2",
+  "version": "1.8.3",
   "private": true,
-  "description": "linku 个人工作台",
+  "description": "linku",
   "main": "build/host/desktop.js",
   "scripts": {
     "typecheck": "tsc --noEmit -p tsconfig.host.json && tsc -p tsconfig.json && tsc -p tsconfig.sw.json",
