@@ -21,28 +21,33 @@ struct Workspace: View {
             .navigationBarTitleDisplayMode(.inline)
             .navigationTitle(store.tab.rawValue)
             .toolbar(.hidden, for: .navigationBar)
-            .safeAreaInset(edge: .top, spacing: 0) {
-                HStack(spacing: 8) {
-                    Image("Mark").resizable().frame(width: 25, height: 25)
-                        .clipShape(.rect(cornerRadius: 7)).accessibilityHidden(true)
-                    Text(verbatim: "linku").font(.headline.weight(.bold)).tracking(-0.55).fixedSize()
-                    Spacer()
-                    Button { store.refresh() } label: {
-                        HStack(spacing: 7) {
-                            Circle().fill(store.online ? Color.green : Color.secondary).frame(width: 7, height: 7)
-                            Text(store.online ? "电脑在线" : (store.network != nil ? "离线" : "连接中"))
-                            Image(systemName: "arrow.clockwise")
-                        }.font(.footnote.weight(.medium)).foregroundStyle(Color.secondary)
-                            .frame(minHeight: 44).contentShape(.rect)
-                    }.buttonStyle(.plain).accessibilityLabel("刷新连接")
-                }
-                .padding(.horizontal, 20).padding(.vertical, 3)
-                .background(WorkspacePaper())
-            }
             .navigationDestination(for: Store.Screen.self) { screen in
                 Conversation(screen: screen).toolbar(.visible, for: .navigationBar)
             }
         }
+    }
+}
+
+// This header participates in each tab's layout. A safe area inset on TabView
+// can cover the title and buttons on iOS 26 instead of moving them down.
+private struct WorkspaceHeader: View {
+    @EnvironmentObject private var store: Store
+    var body: some View {
+        HStack(spacing: 8) {
+            Image("Mark").resizable().frame(width: 25, height: 25)
+                .clipShape(.rect(cornerRadius: 7)).accessibilityHidden(true)
+            Text(verbatim: "linku").font(.headline.weight(.bold)).tracking(-0.55).fixedSize()
+            Spacer()
+            Button { store.refresh() } label: {
+                HStack(spacing: 7) {
+                    Circle().fill(store.online ? Color.green : Color.secondary).frame(width: 7, height: 7)
+                    Text(store.online ? "电脑在线" : (store.network != nil ? "离线" : "连接中"))
+                    Image(systemName: "arrow.clockwise")
+                }.font(.footnote.weight(.medium)).foregroundStyle(Color.secondary)
+                    .frame(minHeight: 44).contentShape(.rect)
+            }.buttonStyle(.plain).accessibilityLabel("刷新连接")
+        }
+        .padding(.horizontal, 20).padding(.vertical, 3)
     }
 }
 
@@ -77,6 +82,7 @@ private struct Sessions: View {
     var body: some View {
         let list = sessions
         VStack(spacing: 0) {
+            WorkspaceHeader()
             ConnectionWarning()
             HStack(spacing: 8) {
                 Text(pending ? "待处理" : "会话").font(.title.bold())
@@ -282,6 +288,7 @@ private struct DeviceSettings: View {
 
     var body: some View {
         VStack(spacing: 0) {
+            WorkspaceHeader()
             ConnectionWarning()
             Text("设备").font(.title.bold()).frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.horizontal, 20).padding(.vertical, 6)

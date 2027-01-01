@@ -44,6 +44,10 @@ final class PhoneUI: XCTestCase {
         let row = app.buttons["thread-整理项目的测试入口"]
         XCTAssertTrue(row.waitForExistence(timeout: 24))
         XCTAssertFalse(app.buttons["thread-隐藏的本机会话"].exists)
+        let compose = app.buttons["新建会话"].firstMatch
+        XCTAssertTrue(compose.waitForExistence(timeout: 8))
+        XCTAssertTrue(compose.isHittable)
+        XCTAssertGreaterThan(compose.frame.minY, app.buttons["刷新连接"].firstMatch.frame.maxY - 1)
         try await Task.sleep(for: .seconds(1))
         _ = try await fixture("sessions")
         tap(row)
@@ -174,7 +178,7 @@ final class PhoneUI: XCTestCase {
         _ = try await fixture("folders")
         tap(app.buttons["directory-行情服务"].firstMatch)
         tap(app.buttons["add-folder"].firstMatch)
-        XCTAssertTrue(app.staticTexts["行情服务"].firstMatch.waitForExistence(timeout: 15))
+        XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "行情服务")).firstMatch.waitForExistence(timeout: 15))
         tap(app.buttons["import-history"].firstMatch)
         let original = app.buttons["history-核对行情推送延迟"].firstMatch
         XCTAssertTrue(app.buttons["history-整理接口文档"].firstMatch.waitForExistence(timeout: 20))
