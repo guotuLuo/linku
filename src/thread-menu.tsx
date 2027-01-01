@@ -37,23 +37,18 @@ interface MenuProps {
   dismiss: () => void
 }
 
-export function ThreadMenu({
+export function SidebarMenu({
   anchor,
-  thread,
-  primary,
-  secondary,
-  split,
-  perform,
-  openSplit,
-  closeSplit,
-  details,
-  transfer,
-  download,
-  remove,
   dismiss,
-}: MenuProps) {
+  label,
+  children,
+}: {
+  anchor: Pick<MenuAnchor, 'trigger' | 'point'>
+  dismiss: () => void
+  label: string
+  children: React.ReactNode
+}) {
   const ref = useRef<HTMLDivElement>(null)
-  const busy = thread.pairs.at(-1)?.status === 'busy'
   useLayoutEffect(() => {
     const menu = ref.current!
     const { trigger, point } = anchor
@@ -85,6 +80,52 @@ export function ThreadMenu({
       window.removeEventListener('blur', dismiss)
     }
   }, [anchor, dismiss])
+  return createPortal(
+    <div
+      className="threadMenu"
+      role="menu"
+      aria-label={label}
+      ref={ref}
+      onContextMenu={(e) => e.preventDefault()}
+      onKeyDown={(e) => {
+        e.stopPropagation()
+        if (e.key === 'Escape' || e.key === 'Tab') {
+          e.preventDefault()
+          dismiss()
+          anchor.trigger.focus({ preventScroll: true })
+          return
+        }
+        const options = Array.from(e.currentTarget.querySelectorAll<HTMLButtonElement>('button:enabled'))
+        const i = options.indexOf(document.activeElement as HTMLButtonElement)
+        const next = { ArrowDown: i + 1, ArrowUp: i - 1, Home: 0, End: options.length - 1 }[e.key]
+        if (options.length && typeof next === 'number') {
+          e.preventDefault()
+          options[(next + options.length) % options.length].focus()
+        }
+      }}
+    >
+      {children}
+    </div>,
+    document.body
+  )
+}
+
+export function ThreadMenu({
+  anchor,
+  thread,
+  primary,
+  secondary,
+  split,
+  perform,
+  openSplit,
+  closeSplit,
+  details,
+  transfer,
+  download,
+  remove,
+  dismiss,
+}: MenuProps) {
+  const busy = thread.pairs.at(-1)?.status === 'busy'
   const item = (
     icon: React.ReactNode,
     label: string,
@@ -108,29 +149,8 @@ export function ThreadMenu({
       {shortcut && <kbd>{shortcut}</kbd>}
     </button>
   )
-  return createPortal(
-    <div
-      className="threadMenu"
-      role="menu"
-      aria-label={thread.title}
-      ref={ref}
-      onContextMenu={(e) => e.preventDefault()}
-      onKeyDown={(e) => {
-        if (e.key === 'Escape' || e.key === 'Tab') {
-          e.preventDefault()
-          dismiss()
-          anchor.trigger.focus({ preventScroll: true })
-          return
-        }
-        const options = Array.from(e.currentTarget.querySelectorAll<HTMLButtonElement>('button:enabled'))
-        const i = options.indexOf(document.activeElement as HTMLButtonElement)
-        const next = { ArrowDown: i + 1, ArrowUp: i - 1, Home: 0, End: options.length - 1 }[e.key]
-        if (typeof next === 'number') {
-          e.preventDefault()
-          options[(next + options.length) % options.length].focus()
-        }
-      }}
-    >
+  return (
+    <SidebarMenu anchor={anchor} dismiss={dismiss} label={thread.title}>
       {!secondary && !thread.archived && item(<Columns2 />, primary ? '分屏查看' : '在右侧打开', openSplit)}
       {split && (primary || secondary) && item(<X />, '关闭分屏', closeSplit)}
       {item(<PanelRight />, '会话详情', details)}
@@ -154,7 +174,6 @@ export function ThreadMenu({
       )}
       <div role="separator" />
       {item(<Trash2 />, '删除会话', remove, busy)}
-    </div>,
-    document.body
+    </SidebarMenu>
   )
 }

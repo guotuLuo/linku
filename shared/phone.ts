@@ -58,6 +58,7 @@ export interface PhoneView {
   expires: number
   rights: RemoteRights
   engines: Engine[]
+  canOrganize?: boolean
   projects: { id: string; name: string; git?: boolean; tools?: boolean }[]
   records: PhoneRecord[]
   thread?: { id: string; turns: PhoneTurn[]; more: boolean }
@@ -131,6 +132,7 @@ export interface PhoneRequest {
     | 'importHistory'
     | 'projectFolders'
     | 'addProject'
+    | 'moveProject'
     | 'signIn'
     | 'verifySignIn'
     | 'signOut'
@@ -169,6 +171,7 @@ export interface PhoneRequest {
   question?: string
   engine?: Engine
   projectId?: string
+  beforeId?: string
   edit?: boolean
   requestId?: string
   allow?: boolean

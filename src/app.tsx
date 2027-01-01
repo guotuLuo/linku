@@ -61,10 +61,11 @@ import { UpdateBadge } from './updates'
 import { Settings as WorkbenchSettings } from './settings'
 import { Portrait } from './account'
 import { PrivateChat, LiveStatus } from './chat'
-import { ProjectGroup, ThreadList } from './projects'
+import { ThreadList } from './projects'
+import { ProjectList } from './project-tree'
 import { ThreadMenu, type MenuAnchor } from './thread-menu'
 import { ModelPicker, defaults } from './providers'
-import { FolderOpen, Files, FileDiff, Pin, ArchiveRestore } from 'lucide-react'
+import { Files, FileDiff, Pin, ArchiveRestore } from 'lucide-react'
 import './style.css'
 import './workbench.css'
 import './studio.css'
@@ -1229,7 +1230,6 @@ function Workspace({
               新建会话
               <kbd aria-hidden="true">{shortcut('N')}</kbd>
             </button>
-            {data.canBrowse && item(<FolderOpen />, '打开文件夹', chooseFolder, false)}
           </nav>
         )}
         {showTeam && (
@@ -1250,7 +1250,7 @@ function Workspace({
           </nav>
         )}
         <div className="navbody" ref={sideList} onKeyDown={sidebarKeys}>
-          {host && data.projects.length > 0 && (
+          {host && (data.canBrowse || data.projects.length > 0) && (
             <section className="projectTree" aria-label="项目">
               <div className="label split">
                 <button
@@ -1261,19 +1261,23 @@ function Workspace({
                   项目
                   <ChevronRight />
                 </button>
+                {data.canBrowse && (
+                  <button className="icon" aria-label="添加项目" title="添加项目" onClick={chooseFolder}>
+                    <Plus />
+                  </button>
+                )}
               </div>
-              {!projectsFolded &&
-                data.projects.map((p) => (
-                  <ProjectGroup
-                    key={p.id}
-                    project={p}
-                    items={threads.filter((t) => t.projectId === p.id)}
-                    render={historyRow}
-                    active={project?.id === p.id && !thread?.archived}
-                    selectedId={thread?.id}
-                    newChat={newProjectChat}
-                  />
-                ))}
+              {!projectsFolded && (
+                <ProjectList
+                  projects={data.projects}
+                  threads={threads}
+                  activeId={thread?.archived ? undefined : project?.id}
+                  selectedId={thread?.id}
+                  render={historyRow}
+                  newChat={newProjectChat}
+                  perform={perform}
+                />
+              )}
             </section>
           )}
           {(host || (data.user.role === 'mobile' && recent.length > 0)) && (

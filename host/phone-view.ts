@@ -111,6 +111,7 @@ export function phoneView(
     name: phone.name,
     expires: phone.expires,
     rights,
+    canOrganize: rights.personal || undefined,
     projects: projects.slice(offset, end),
     engines: rights.start ? engines : [],
     records: page,

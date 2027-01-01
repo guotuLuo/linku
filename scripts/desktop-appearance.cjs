@@ -348,6 +348,31 @@ async function verify(root, provider, requests) {
     await page.keyboard.press('Escape')
     await history.waitFor({state:'hidden'})
     console.log('Native history picker, keyboard import, cross-engine batch import and deduplication passed')
+    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1180, 800))
+    const headers = page.locator('.projectTree .folderName')
+    await headers.first().waitFor()
+    const order = async (names) => {
+      await page.waitForFunction(expected =>
+        Array.from(document.querySelectorAll('.projectTree .folderName'), el=>el.textContent.trim()).join('|') === expected,
+        names.join('|'))
+    }
+    await order(samples)
+    assert.equal(await button('打开文件夹').count(), 0)
+    await page.locator('.projectTree .label').getByRole('button',{name:'添加项目'}).waitFor()
+    await headers.last().click({button:'right'})
+    await page.getByRole('menuitem',{name:'移到顶部'}).click()
+    await order([samples[2],samples[0],samples[1]])
+    await headers.first().press('Alt+ArrowDown')
+    await order([samples[0],samples[2],samples[1]])
+    await headers.last().dragTo(headers.nth(1), {targetPosition:{x:56,y:4}})
+    await order(samples)
+    await headers.nth(1).click({button:'right'})
+    await page.getByRole('menuitem',{name:'移到顶部'}).waitFor()
+    await shot('project-order')
+    await page.keyboard.press('Escape')
+    await page.getByRole('menu').waitFor({state:'hidden'})
+    await order(samples)
+    console.log('Add-project location, mouse reorder, keyboard reorder and native drag-and-drop passed')
     assert.deepEqual(errors, [])
     console.log('Native desktop appearance passed', process.platform, process.arch, info)
   } finally {

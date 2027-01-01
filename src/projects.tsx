@@ -15,7 +15,6 @@ import {
   RefreshCw,
   GitBranch,
   Folder,
-  Plus,
   FileDiff,
   FileCode2,
   FileText,
@@ -488,63 +487,5 @@ export function ThreadList({ items, render, selectedId }: ThreadListProps) {
         </button>
       )}
     </>
-  )
-}
-export function ProjectGroup({
-  project,
-  items,
-  render,
-  newChat,
-  active,
-  selectedId,
-}: ThreadListProps & {
-  project: Project
-  newChat: (id: string) => void
-  active: boolean
-}) {
-  const [collapsed, fold] = useState(!active)
-  useEffect(() => {
-    if (active) fold(false)
-  }, [active, selectedId])
-  const start = () => {
-    fold(false)
-    newChat(project.id)
-  }
-  return (
-    <section className={'projectGroup' + (active && (!selectedId || collapsed) ? ' activeProject' : '')}>
-      <div className="projectHeading">
-        {items.length ? (
-          <button
-            className="folderFold"
-            aria-label={project.name + ' 的会话'}
-            aria-expanded={!collapsed}
-            onClick={() => fold(!collapsed)}
-          >
-            <ChevronRight />
-          </button>
-        ) : (
-          <span className="folderFold" />
-        )}
-        <button
-          className="folderName"
-          aria-label={'打开项目 ' + project.name}
-          aria-current={active && !selectedId ? 'page' : undefined}
-          title={project.dir}
-          onClick={() => (active && !selectedId ? fold(false) : start())}
-        >
-          <Folder />
-          <span>{project.name}</span>
-        </button>
-        <button
-          className="icon"
-          aria-label={'在 ' + project.name + ' 新建会话'}
-          title="新建项目会话"
-          onClick={start}
-        >
-          <Plus />
-        </button>
-      </div>
-      {!collapsed && <ThreadList {...{ items, render, selectedId }} />}
-    </section>
   )
 }

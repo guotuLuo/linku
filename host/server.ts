@@ -509,6 +509,7 @@ async function start({
         'importHistory',
         'projectFolders',
         'addProject',
+        'moveProject',
         'signIn',
         'verifySignIn',
         'signOut',
@@ -534,9 +535,15 @@ async function start({
         req.op === 'library' ||
         req.op === 'importHistory' ||
         req.op === 'projectFolders' ||
-        req.op === 'addProject'
+        req.op === 'addProject' ||
+        req.op === 'moveProject'
       ) {
         requireThat(personalPhones && dev.relay && dev.user === 'owner' && rights.personal)
+        if (req.op === 'moveProject') {
+          check()
+          moveProject(req.projectId, req.beforeId)
+          return {}
+        }
         const session = library.open(dev)
         const guard = () => {
           check()
@@ -1181,6 +1188,20 @@ async function start({
         : state.presets?.find((v) => !v.projectId && matchesPreset(v))
     config.disabled = preset?.disabled
     return preset
+  }
+  // Anchor moves to IDs so that a concurrent addition never disappears.
+  // Keep closed worktrees in their slots and leave the last selection alone.
+  function moveProject(projectId: unknown, beforeId: unknown) {
+    const list = state.projects.filter((p) => !p.retired)
+    const from = list.findIndex((p) => p.id === projectId)
+    const to = beforeId === undefined ? list.length : list.findIndex((p) => p.id === beforeId)
+    requireThat(from >= 0 && to >= 0, '项目列表已变化，请刷新', 409)
+    if (from === to || from + 1 === to) return
+    const [project] = list.splice(from, 1)
+    list.splice(to > from ? to - 1 : to, 0, project)
+    let i = 0
+    state.projects = state.projects.map((p) => (p.retired ? p : list[i++]))
+    commit()
   }
   function historySources(): HistorySource[] {
     return engines.filter(enabled).flatMap((engine) => {
@@ -2501,6 +2522,11 @@ async function start({
       } catch (e) {
         invalid(errorMessage(e), 422)
       }
+    }
+    if (api === 'move-project') {
+      requireThat(host)
+      moveProject(b.projectId, b.beforeId)
+      return {}
     }
     if (api === 'select-project') {
       requireThat(host)

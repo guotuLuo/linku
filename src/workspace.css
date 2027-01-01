@@ -122,11 +122,11 @@
   width: 16px;
   height: 16px;
 }
-.activeProject .folderName svg {
+.projectHeading[data-active] .folderName svg {
   color: var(--blue);
 }
 .sidebar .navitem.selected,
-.activeProject .projectHeading {
+.projectHeading[data-active] {
   background: var(--selection);
   border-color: transparent;
   box-shadow: none;

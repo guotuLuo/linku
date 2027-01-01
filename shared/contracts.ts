@@ -578,6 +578,7 @@ export interface Api {
   'recent-folder': Endpoint<{ id?: string; target: 'default' | 'desktop' | 'pick' | 'read' }>
   'add-project': Endpoint<Empty, DirectoryResult>
   'select-project': Endpoint<{ projectId: string }>
+  'move-project': Endpoint<{ projectId: string; beforeId?: string }>
   'project-files': Endpoint<{ projectId: string; relative: string }, ProjectContent>
   review: Endpoint<
     ById & {

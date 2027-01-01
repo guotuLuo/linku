@@ -1,0 +1,37 @@
+.projectGroup {
+  position: relative;
+}
+.projectGroup[data-dragged] > .projectHeading {
+  opacity: 0.5;
+}
+.projectGroup[data-drop]::after {
+  position: absolute;
+  inset-inline: 10px 5px;
+  z-index: 2;
+  height: 2px;
+  border-radius: 3px;
+  background: var(--blue);
+  content: '';
+  pointer-events: none;
+}
+.projectGroup[data-drop='before']::after {
+  top: -1px;
+}
+.projectGroup[data-drop='after']::after {
+  bottom: -1px;
+}
+.projectHeading .folderName[draggable='true'] {
+  cursor: grab;
+  user-select: none;
+}
+.projectHeading .folderName[draggable='true']:active {
+  cursor: grabbing;
+}
+.projectHeading .icon.projectOptions {
+  margin-right: 0;
+}
+@media (hover: hover) {
+  .projectHeading:not(:hover):not(:focus-within) .projectOptions[aria-expanded='false'] {
+    opacity: 0;
+  }
+}

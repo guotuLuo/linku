@@ -654,7 +654,7 @@ async function testUI(){
     await click('只读')
     await click('回到临时工作区')
     await shown('想和 Codex 聊点什么？')
-    await click('打开文件夹')
+    await click('添加项目')
     await page.locator('.folderFoot').getByText('本地资料').waitFor()
     assert.equal(await question.inputValue(),'整理本地资料')
     await click('只读')
@@ -851,7 +851,7 @@ async function testUI(){
     await shown('想和 Codex 聊点什么？')
     assert.equal(await question.inputValue(),'')
     selectedFolder=project
-    await click('打开文件夹')
+    await click('添加项目')
     await shown('实现功能')
     await page.locator('.projectFiles .fileEntry').filter({hasText:'quotes.ts'}).waitFor()
     await shot('coding-workspace')
@@ -1116,10 +1116,10 @@ async function testFolderLayout(exe){
       ])
       assert.equal((await response.json()).cancelled,true)
     }
-    await check('打开文件夹','add-project','offset')
-    await check('打开文件夹','add-project')
+    await check('添加项目','add-project','offset')
+    await check('添加项目','add-project')
     await windowAction(app,'maximize')
-    await check('打开文件夹','add-project')
+    await check('添加项目','add-project')
     await windowAction(app,'unmaximize')
     await click('个人设置')
     await click('引擎与账号')
@@ -1152,10 +1152,10 @@ async function testFolderPicker(exe){
         return {canceled:!dir,filePaths:dir?[dir]:[]}
       }
     },project)
-    const chosen=await pick('打开文件夹','add-project')
+    const chosen=await pick('添加项目','add-project')
     assert.ok(chosen.id,'Expected folder selection, received '+JSON.stringify(chosen))
     await page.locator('.folderFoot').getByText(path.basename(project),{exact:true}).waitFor()
-    assert.equal((await pick('打开文件夹','add-project')).cancelled,true)
+    assert.equal((await pick('添加项目','add-project')).cancelled,true)
     await click('个人设置')
     await click('引擎与账号')
     await page.getByLabel('配置名称').fill('目录测试')
@@ -2431,11 +2431,11 @@ async function testDesktop(target,loopback=false,repository=path.join(root,'demo
         console.log('DSH desktop in packaged app: default, refresh, model selection OK. Models:',ids.length)
       }
       if(target){
-        assert.equal(await ui(page).button('打开文件夹').count(),1)
+        assert.equal(await ui(page).button('添加项目').count(),1)
         await click('在 demo-repository 新建会话')
       }else{
         await app.evaluate(({dialog},dir)=>{dialog.showOpenDialog=async()=>({canceled:false,filePaths:[dir]})},repository)
-        await click('打开文件夹')
+        await click('添加项目')
       }
       await shown('实现功能')
       await page.locator('.projectFiles .fileEntry').getByText('hello.txt').click()
@@ -2881,7 +2881,7 @@ async function permissionUI(){
   }
   try{
     await page.goto(srv.url)
-    await click('打开文件夹')
+    await click('添加项目')
     await shown('实现功能')
     if(await page.locator('.projectFiles').count())await click('关闭项目文件')
     await label('每次询问')
@@ -2911,7 +2911,7 @@ async function permissionUI(){
     await grant()
     project=path.join(root,'other-project')
     fs.mkdirSync(project)
-    await click('打开文件夹')
+    await click('添加项目')
     await page.locator('.folderFoot').filter({hasText:'other-project'}).waitFor()
     await label('每次询问')
     if(await page.locator('.projectFiles').count())await click('关闭项目文件')

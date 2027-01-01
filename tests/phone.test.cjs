@@ -1262,3 +1262,41 @@ test('ignored files and old session trees do not consume a fixed count before in
   assert.deepEqual(readHistory('Codex', undefined, undefined, root).rows.map((r) => r.key), [key])
   assert.equal(readHistory('Codex', undefined, key, root).nativeId, id)
 })
+
+test('desktop and personal iPhone share the empty and populated project order across restart', async (t) => {
+  const root = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'linku-project-list-')))
+  t.after(() => fs.promises.rm(root, { recursive: true, force: true, maxRetries: 3 }))
+  let folder
+  const { own, configure, invite, restart } = await setup(t, undefined, {
+    chooseDirectory: async () => folder,
+  })
+  const ids = []
+  for (const name of ['第一个', '第二个', '第三个']) {
+    folder = path.join(root, name)
+    fs.mkdirSync(folder)
+    ids.push((await own('add-project')).id)
+  }
+  const [a, b, c] = ids
+  const order = (view) => view.projects.map((p) => p.id)
+  await configure()
+  const personal = await invite(true)
+  await personal.pair()
+  const limited = await invite()
+  await limited.pair()
+  assert.equal((await personal.sync()).canOrganize, true)
+  assert.deepEqual(order(await personal.sync()), ids)
+  assert.deepEqual(order(await limited.sync()), [])
+  assert.equal((await limited.call({ op: 'moveProject', projectId: c, beforeId: a })).status, 403)
+  await assert.rejects(own('move-project', { projectId: a, beforeId: 'gone' }), /409/)
+  await own('move-project', { projectId: c, beforeId: a })
+  assert.deepEqual(order(await personal.sync()), [c, a, b])
+  assert.equal((await personal.call({ op: 'moveProject', projectId: a })).error, undefined)
+  assert.deepEqual(order(await own('state')), [c, b, a])
+  assert.equal((await own('state')).lastProjectId, c)
+  await restart()
+  assert.deepEqual(order(await personal.sync()), [c, b, a])
+  assert.ok((await personal.sync()).projects.every((p) => p.tools === false))
+  await own('remote-rights', { id: personal.id, ids: [] })
+  assert.equal((await personal.call({ op: 'moveProject', projectId: b, beforeId: c })).status, 403)
+  assert.deepEqual(order(await own('state')), [c, b, a])
+})
