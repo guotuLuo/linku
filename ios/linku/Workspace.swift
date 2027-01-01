@@ -1,6 +1,20 @@
 import SwiftUI
 import LocalAuthentication
 
+// The brand is a label. Keep it outside the shared glass button group.
+private extension ToolbarContent {
+    @ToolbarContentBuilder
+    func ungroupedBrand() -> some ToolbarContent {
+        #if compiler(>=6.2)
+        if #available(iOS 26.0, *) {
+            self.sharedBackgroundVisibility(.hidden)
+        } else { self }
+        #else
+        self
+        #endif
+    }
+}
+
 struct Workspace: View {
     @EnvironmentObject private var store: Store
     var body: some View {
@@ -24,8 +38,8 @@ struct Workspace: View {
                     HStack(spacing: 8) {
                         Image("Mark").resizable().frame(width: 25, height: 25).clipShape(.rect(cornerRadius: 7))
                         Text(verbatim: "linku").font(.headline.weight(.bold)).tracking(-0.65)
-                    }.padding(.horizontal, 3).accessibilityElement(children: .combine)
-                }
+                    }.accessibilityElement(children: .combine)
+                }.ungroupedBrand()
                 ToolbarItem(placement: .principal) { Color.clear.frame(width: 1, height: 1) }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button { store.refresh() } label: {
@@ -208,6 +222,7 @@ private struct DeviceSettings: View {
     @AppStorage("lockOnBackground") private var lock = false
     @State private var remove = false
     @State private var local = false
+    @EnvironmentObject private var versions: PhoneUpdates
     @State private var updates = false
 
     private func permissions(_ access: Access) -> [String] {
@@ -257,9 +272,17 @@ private struct DeviceSettings: View {
                         HStack {
                             Text("软件更新")
                             Spacer()
+                            if let next = versions.available {
+                                Text("更新到 " + next.version)
+                                    .font(.subheadline.weight(.medium)).foregroundStyle(Color.accentColor)
+                            } else {
+                                Text("v" + phoneVersion).foregroundStyle(.secondary)
+                            }
                             Image(systemName: "chevron.right").font(.footnote.bold()).foregroundStyle(.tertiary)
                         }.contentShape(Rectangle())
                     }.tint(.primary)
+                    .accessibilityLabel("软件更新")
+                    .accessibilityValue(versions.available?.version ?? phoneVersion)
                 }
                 Section {
                     Button(store.online ? "解除配对" : "清除本机连接", role: .destructive) {

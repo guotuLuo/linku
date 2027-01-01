@@ -16,19 +16,25 @@ final class PhoneUI: XCTestCase {
         let code = try await fixture("invitation")
         XCTAssertTrue(code.hasPrefix("linku1|http://127.0.0.1:"))
         let app = XCUIApplication()
-        app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
+        app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN", "-linkuAutomaticUpdates", "NO"]
         app.launch()
         func tap(_ element: XCUIElement, line: UInt = #line) {
             XCTAssertTrue(element.waitForExistence(timeout: 18), "Missing control at line \(line)", line: line)
             XCTAssertTrue(element.wait(for: \.isEnabled, toEqual: true, timeout: 24), "Control disabled at line \(line)", line: line)
             element.tap()
         }
-        func checkUpdates() {
+        func checkUpdates(capture: Bool = false) async throws {
             tap(app.buttons["软件更新"].firstMatch)
             XCTAssertTrue(app.buttons["检查更新"].firstMatch.waitForExistence(timeout: 8))
+            XCTAssertTrue(app.switches["自动检查更新"].firstMatch.waitForExistence(timeout: 8))
+            XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "当前版本")).firstMatch.exists)
+            if capture {
+                try await Task.sleep(for: .milliseconds(400))
+                _ = try await fixture("updates")
+            }
             tap(app.buttons["完成"].firstMatch)
         }
-        checkUpdates()
+        try await checkUpdates()
         tap(app.buttons["输入配对码"])
         let field = app.secureTextFields.firstMatch
         tap(field)
@@ -157,7 +163,7 @@ final class PhoneUI: XCTestCase {
         XCTAssertTrue(app.buttons["解除配对"].firstMatch.waitForExistence(timeout: 16))
         try await Task.sleep(for: .milliseconds(750))
         _ = try await fixture("device")
-        checkUpdates()
+        try await checkUpdates(capture: true)
         tap(app.buttons["解除配对"].firstMatch)
         tap(app.buttons["确认解除"])
         XCTAssertTrue(app.buttons["输入配对码"].waitForExistence(timeout: 15))

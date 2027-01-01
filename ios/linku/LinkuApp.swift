@@ -4,6 +4,7 @@ import LocalAuthentication
 @main
 struct LinkuApp: App {
     @StateObject private var store = Store()
+    @StateObject private var updates = PhoneUpdates()
     @Environment(\.scenePhase) private var phase
     @AppStorage("lockOnBackground") private var lock = false
     @State private var unlocked = false
@@ -32,6 +33,11 @@ struct LinkuApp: App {
             }
             .tint(Color.accentColor)
             .environmentObject(store)
+            .environmentObject(updates)
+            .task(id: phase == .active && (!lock || unlocked) && updates.automatic) {
+                guard phase == .active, !lock || unlocked, updates.automatic else { return }
+                await updates.check()
+            }
             .alert("linku", isPresented: Binding(get: { store.problem != nil }, set: {
                 if !$0 { store.problem = nil }
             })) { Button("好", role: .cancel) { store.problem = nil } }

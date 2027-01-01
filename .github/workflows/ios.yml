@@ -49,7 +49,7 @@ jobs:
           xcodebuild -quiet -project ios/linku.xcodeproj -scheme linku -configuration Debug -destination "platform=iOS Simulator,id=$PHONE" -derivedDataPath "$RUNNER_TEMP/ios" build
           app="$RUNNER_TEMP/ios/Build/Products/Debug-iphonesimulator/linku.app"
           xcrun simctl install "$PHONE" "$app"
-          xcrun simctl launch "$PHONE" io.github.guotuLuo.linku -AppleLanguages '(zh-Hans)' -AppleLocale zh_CN
+          xcrun simctl launch "$PHONE" io.github.guotuLuo.linku -AppleLanguages '(zh-Hans)' -AppleLocale zh_CN -linkuAutomaticUpdates NO
           sleep 4
           xcrun simctl io "$PHONE" screenshot "$RUNNER_TEMP/pairing.png"
           xcrun simctl terminate "$PHONE" io.github.guotuLuo.linku
@@ -66,6 +66,7 @@ jobs:
             ${{ runner.temp }}/conversation.png
             ${{ runner.temp }}/review.png
             ${{ runner.temp }}/device.png
+            ${{ runner.temp }}/updates.png
             ${{ runner.temp }}/model.png
             ${{ runner.temp }}/diff.png
             ${{ runner.temp }}/files.png

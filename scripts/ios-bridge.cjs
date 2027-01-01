@@ -149,6 +149,7 @@ async function verify() {
         'conversation',
         'review',
         'device',
+        'updates',
         'model',
         'diff',
         'files',

@@ -4,6 +4,7 @@ import AVFoundation
 
 struct Pairing: View {
     @EnvironmentObject private var store: Store
+    @EnvironmentObject private var versions: PhoneUpdates
     @State private var updates = false
     @State private var scanning = false
     @State private var code = ""
@@ -17,8 +18,14 @@ struct Pairing: View {
                 Wordmark()
                 Spacer()
                 Button { updates = true } label: {
-                    Image(systemName: "info.circle").frame(width: 44, height: 44)
-                }.tint(.secondary).accessibilityLabel("软件更新")
+                    HStack(spacing: 6) {
+                        Text(versions.available == nil ? "v" + phoneVersion : "有新版本").font(.subheadline)
+                        Image(systemName: versions.available == nil ? "info.circle" : "arrow.down.circle.fill")
+                    }.frame(minHeight: 44).contentShape(Rectangle())
+                }
+                .tint(versions.available == nil ? Color.secondary : Color.accentColor)
+                .accessibilityLabel("软件更新")
+                .accessibilityValue(versions.available?.version ?? phoneVersion)
             }
             .padding(.horizontal, 22)
             .frame(height: 58)
