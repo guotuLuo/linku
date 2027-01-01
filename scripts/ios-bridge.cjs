@@ -233,6 +233,7 @@ async function verify() {
         'personal',
         'projects',
         'projects-night',
+        'project-menu',
         'folders',
         'history',
         'imported',

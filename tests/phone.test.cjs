@@ -1677,3 +1677,140 @@ test('phone queue: recovery after failure or restart needs explicit resume and r
   await until(async () => (await phone.sync(id)).records[0].status === 'done')
   assert.equal(sent.length, 2)
 })
+
+test('phone queue: editing desktop attachments preserves the files and draft, queued model and effort follow their slot', async (t) => {
+  const tasks = []
+  let unblock
+  const hold = new Promise((r) => {
+    unblock = r
+  })
+  const makeCatalog = () => ({
+    list: async () => [
+      {
+        id: 'default',
+        label: 'local',
+        base: 'one',
+        models: [
+          { id: 'one', efforts: ['medium'] },
+          { id: 'two', efforts: ['high'], fast: true },
+        ],
+      },
+    ],
+    select: async (name, id = 'default', model = 'one', serviceTier) => ({
+      id,
+      model,
+      label: name,
+      serviceTier,
+    }),
+  })
+  const { own, configure, invite } = await setup(
+    t,
+    async (_a, _b, prompt, signal, options) => {
+      tasks.push({
+        prompt,
+        model: options.config.model,
+        tier: options.config.serviceTier,
+        effort: options.effort,
+      })
+      if (tasks.length === 1) await hold
+      return '收到'
+    },
+    { makeCatalog }
+  )
+  t.after(unblock)
+  await configure()
+  const phone = await invite(true)
+  await phone.pair()
+  const { id } = await own('private', { engine: 'Codex', model: 'one', question: '开始' })
+  const client = () => phoneQueueClient(phone, id)
+  const key = 'thread:' + id
+  await own('draft-files', { key, add: [{ type: 'text', name: 'desktop-only.txt', data: '独立附件正文' }] })
+  const file = (await own('state')).draftFiles[key][0]
+  await own('queue', { id, action: 'add', text: '旧排队', fileIds: [file.id] })
+  await own('save-draft', { key, text: '未发送草稿' })
+  const first = await client(),
+    entry = first.queue.items[0]
+  assert.equal(entry.attachments, 1)
+  assert.doesNotMatch(JSON.stringify(first.queue), /desktop-only|独立附件正文|未发送草稿/)
+  assert.ok(!(await first.call('begin-edit', { item: entry.id })).error)
+  const active = await client()
+  const edit = await active.call('edit', {
+    item: entry.id,
+    editId: active.queue.items[0].editId,
+    question: '带附件',
+    fileIds: ['bogus'],
+  })
+  assert.ok(!edit.error)
+  const q = await client()
+  const menu = await phone.call({ id, op: 'models', at: q.at })
+  const choice = menu.models.options.find((r) => r.model === 'two').key
+  const bad = await q.call('add', { question: '不在列表', choice: 'invalid' })
+  assert.equal(bad.status, 409)
+  const add = await q.call('add', { question: '切换模型', choice, effort: 'high', serviceTier: 'priority' })
+  assert.ok(!add.error, add.error)
+  unblock()
+  await until(() => tasks.length === 3)
+  assert.match(tasks[1].prompt, /独立附件正文/)
+  assert.equal(tasks[1].model, 'one')
+  assert.equal(tasks[2].model, 'two')
+  assert.equal(tasks[2].tier, 'priority')
+  assert.equal(tasks[2].effort, 'high')
+  const state = await own('state')
+  assert.equal(state.drafts[key], '未发送草稿')
+  assert.equal(state.threads.find((t) => t.id === id).pairs[1].attachments[0].id, file.id)
+})
+
+test('phone queue: revocation while the deferred configuration is loading stops dispatch before the runner', async (t) => {
+  let finish,
+    unlock,
+    loading = false,
+    turns = 0
+  const held = new Promise((r) => {
+    finish = r
+  })
+  const blocked = new Promise((r) => {
+    unlock = r
+  })
+  const { own, configure, invite } = await setup(
+    t,
+    async () => {
+      turns++
+      await held
+      return 'done'
+    },
+    {
+      makeCatalog: () => ({
+        list: async () => [],
+        select: async (name, id = 'default', model = '') => {
+          if (turns) {
+            loading = true
+            await blocked
+          }
+          return { id, label: name, model }
+        },
+      }),
+    }
+  )
+  t.after(() => {
+    finish()
+    unlock()
+  })
+  await configure()
+  const phone = await invite(true)
+  await phone.pair()
+  const { id } = await own('private', { engine: 'Codex', question: 'start' })
+  const action = await phoneQueueClient(phone, id)
+  assert.equal((await action.call('add', { question: 'must pause' })).error, undefined)
+  finish()
+  await until(() => loading)
+  await own('revoke', { id: phone.id })
+  unlock()
+  const thread = await until(async () => {
+    const record = (await own('state')).threads.find((t) => t.id === id)
+    return record.paused && record
+  })
+  assert.equal(turns, 1)
+  assert.equal(thread.queue.length, 1)
+  await own('queue', { id, action: 'resume', item: thread.queue[0].id, text: 'must pause' })
+  await until(() => turns === 2)
+})

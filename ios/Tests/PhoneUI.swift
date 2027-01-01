@@ -220,8 +220,17 @@ final class PhoneUI: XCTestCase {
         XCTAssertTrue(market.waitForExistence(timeout: 20))
         let automatic = app.buttons["thread-核对行情推送延迟"].firstMatch
         XCTAssertTrue(automatic.waitForExistence(timeout: 20), "Project did not auto-link Codex history")
-        market.press(forDuration: 1.2)
-        tap(app.buttons["移到顶部"].firstMatch)
+        // Project insertion scrolls the destination to the center. Existence
+        // alone can be true before its context menu has a stable touch target.
+        XCTAssertTrue(market.wait(for: \.isHittable, toEqual: true, timeout: 12))
+        let toTop = app.buttons["移到顶部"].firstMatch
+        for _ in 0..<2 {
+            try await Task.sleep(for: .milliseconds(750))
+            market.coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: 0.5)).press(forDuration: 1.5)
+            if toTop.waitForExistence(timeout: 4) { break }
+        }
+        _ = try await fixture("project-menu")
+        tap(toTop)
         let other = app.buttons["project-测试项目"].firstMatch
         let moved = Date().addingTimeInterval(15)
         while market.frame.minY >= other.frame.minY && Date() < moved {

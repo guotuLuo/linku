@@ -9,7 +9,7 @@ permissions:
 jobs:
   iphone:
     runs-on: macos-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - name: Fetch the requested SHA-256 commit
         run: |
@@ -95,6 +95,7 @@ jobs:
             ${{ runner.temp }}/personal.png
             ${{ runner.temp }}/projects.png
             ${{ runner.temp }}/projects-night.png
+            ${{ runner.temp }}/project-menu.png
             ${{ runner.temp }}/history.png
             ${{ runner.temp }}/imported.png
             ${{ runner.temp }}/folders.png
