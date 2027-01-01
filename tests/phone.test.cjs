@@ -1237,3 +1237,28 @@ test('paged catalog reaches old Codex and OpenCode records outside the first 200
     assert.equal(match.pairs.length, 1)
   }
 })
+
+test('ignored files and old session trees do not consume a fixed count before indexing', (t) => {
+  const { readHistory, keyOf } = require('../build/host/history')
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'linku-deep-history-'))
+  t.after(() => fs.promises.rm(root, { recursive: true, force: true }))
+  const logs = path.join(root, 'sessions')
+  const dated = path.join(logs, '2025', '01', '01')
+  fs.mkdirSync(dated, { recursive: true })
+  const id = randomUUID()
+  fs.writeFileSync(path.join(dated, 'rollout-fixture-' + id + '.jsonl'), [
+    JSON.stringify({ type: 'session_meta', payload: { id, cwd: root } }),
+    JSON.stringify({ type: 'response_item', payload: { role: 'user', type: 'message', content: 'old' } }),
+  ].join('\n') + '\n')
+  const readdir = fs.readdirSync
+  // Simulate a busy session store without creating thousands of temporary files.
+  const noise = { name: 'ignored.tmp', isFile: () => true, isDirectory: () => false }
+  t.mock.method(fs, 'readdirSync', (dir, ...args) => {
+    const entries = readdir(dir, ...args)
+    if (dir !== logs) return entries
+    return [...Array(6001).fill(noise), ...entries, ...Array(6001).fill(noise)]
+  })
+  const key = keyOf('Codex', id)
+  assert.deepEqual(readHistory('Codex', undefined, undefined, root).rows.map((r) => r.key), [key])
+  assert.equal(readHistory('Codex', undefined, key, root).nativeId, id)
+})

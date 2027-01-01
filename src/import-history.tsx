@@ -66,6 +66,7 @@ export function ImportHistory({ save, project, engine, choice, available, close,
   const [catalog, setCatalog] = useState<ModelRow[]>()
   const [rows, setRows] = useState<NativeHistory[]>()
   const [key, choose] = useState('')
+  const [limit, show] = useState(100)
   const [query, search] = useState('')
   const [error, fail] = useState('')
   const [busy, setBusy] = useState(false)
@@ -78,7 +79,8 @@ export function ImportHistory({ save, project, engine, choice, available, close,
   const installed = available.includes(selected)
   const needle = query.trim().toLowerCase()
   const matching = rows?.filter((r) => (r.title + ' ' + r.folder).toLowerCase().includes(needle))
-  const item = matching?.find((r) => r.key === key) || matching?.[0]
+  const visible = matching?.slice(0, limit)
+  const item = visible?.find((r) => r.key === key) || visible?.[0]
   const requiresModel = !!option?.required && !item?.linked
 
   useEffect(() => {
@@ -114,6 +116,7 @@ export function ImportHistory({ save, project, engine, choice, available, close,
     filter.current?.focus()
   }, [selected, batch])
   useEffect(() => {
+    show(100)
     if (list.current) list.current.scrollTop = 0
   }, [query, rows])
   const reason = item?.archived
@@ -294,7 +297,7 @@ export function ImportHistory({ save, project, engine, choice, available, close,
                   )}
                 </small>
               ) : null}
-              {matching?.map((r) => (
+              {visible?.map((r) => (
                 <button
                   key={r.key}
                   className="historyItem"
@@ -324,6 +327,11 @@ export function ImportHistory({ save, project, engine, choice, available, close,
                   {r.key === item?.key && <Check />}
                 </button>
               ))}
+              {matching && matching.length > limit && (
+                <button className="text" disabled={busy} onClick={() => show(limit + 100)}>
+                  显示更多
+                </button>
+              )}
             </div>
             <Banner error={error} />
             <div className="historyActions">

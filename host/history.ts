@@ -217,14 +217,14 @@ export function readHistory(
     const names = codex ? codexIndex(storage) : undefined
     const owner = codex ? accountId(storage) : undefined
     const files: { file: string; time: number; size: number }[] = []
-    let remaining = 6000
+    // Page actual logs below. Counting directory entries here silently drops
+    // older projects before they can be reached by a page or a keyed lookup.
     function walk(dir: string, depth: number) {
-      if (depth > 5 || remaining <= 0 || !fs.existsSync(dir) || fs.lstatSync(dir).isSymbolicLink()) return
-      for (const f of fs.readdirSync(dir, { withFileTypes: true }).reverse()) {
-        if (--remaining < 0) break
-        const file = path.join(dir, f.name)
-        if (f.isDirectory()) walk(file, depth + 1)
+      if (depth > 5 || !fs.lstatSync(dir, { throwIfNoEntry: false })?.isDirectory()) return
+      for (const f of fs.readdirSync(dir, { withFileTypes: true })) {
+        if (f.isDirectory()) walk(path.join(dir, f.name), depth + 1)
         else if (f.isFile() && /\.jsonl(?:\.zstd)?$/i.test(f.name)) {
+          const file = path.join(dir, f.name)
           // On a targeted import avoid re-reading hundreds of unrelated transcripts.
           const hint = codex
             ? codexFilename(file)
