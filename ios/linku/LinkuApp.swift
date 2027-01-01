@@ -80,32 +80,44 @@ private struct LaunchCover: View {
     @Binding var launching: Bool
     let active: Bool
     @Environment(\.accessibilityReduceMotion) private var reduced
-    @State private var angle = 0.0
+    @State private var elapsed = 0.0
+    private let duration = 0.68
+    private var progress: Double {
+        let t = max(0, min(1, (elapsed - 0.08) / duration))
+        return t * t * (3 - 2 * t)
+    }
     private let unit: CGFloat = 112 / 128
 
     var body: some View {
+        TimelineView(.animation(paused: !active || !launching || reduced)) { frame in
+            Color.black.overlay { mark }
+                .onChange(of: frame.date) { previous, date in
+                    // The system can still be presenting its launch snapshot when
+                    // the scene becomes active. Don't count stalled frames as motion.
+                    guard launching, active, !reduced else { return }
+                    elapsed += min(1.0 / 30, max(0, date.timeIntervalSince(previous)))
+                    if progress >= 1 { finish() }
+                }
+        }
+        .onChange(of: active && reduced, initial: true) { _, skip in
+            if launching && skip { finish() }
+        }
+    }
+
+    private func finish() {
+        withAnimation(.easeOut(duration: reduced ? 0.12 : 0.18)) { launching = false }
+    }
+
+    private var mark: some View {
         ZStack {
-            Color.black
-            ZStack {
-                Circle().stroke(.white, lineWidth: 10 * unit)
-                    .frame(width: 68 * unit, height: 68 * unit)
-                Circle().trim(from: 0.75, to: 1)
-                    .stroke(Color(red: 40 / 255, green: 123 / 255, blue: 1), lineWidth: 10 * unit)
-                    .frame(width: 100 * unit, height: 100 * unit)
-                    .rotationEffect(.degrees(angle))
-            }
-            .offset(x: -4 * unit, y: 4 * unit)
+            Circle().stroke(.white, lineWidth: 10 * unit)
+                .frame(width: 68 * unit, height: 68 * unit)
+            Circle().trim(from: 0.75, to: 1)
+                .stroke(Color(red: 40 / 255, green: 123 / 255, blue: 1), lineWidth: 10 * unit)
+                .frame(width: 100 * unit, height: 100 * unit)
+                .rotationEffect(.degrees(progress * 360))
         }
-        .task(id: active) {
-            guard active, launching else { return }
-            if !reduced {
-                withAnimation(.timingCurve(0.4, 0, 0.18, 1, duration: 0.72)) { angle = 360 }
-                do { try await Task.sleep(for: .milliseconds(720)) }
-                catch { return }
-            }
-            guard !Task.isCancelled else { return }
-            withAnimation(.easeOut(duration: reduced ? 0.12 : 0.18)) { launching = false }
-        }
+        .offset(x: -4 * unit, y: 4 * unit)
     }
 }
 
