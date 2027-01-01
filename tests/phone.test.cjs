@@ -1439,3 +1439,69 @@ test('disabling native history also disables automatic project imports and manua
   assert.equal(state.canSyncProjects, false)
   assert.deepEqual(state.threads, [])
 })
+
+
+test('1.8.2 imports are repaired at startup without adding new sessions; subsequent desktop and phone syncs are incremental',async t=>{
+  const {desktopDir,folder,ids,dump}=nativeHistoryFixture(t)
+  const calls=[]
+  const {own,configure,restart,dir,invite}=await setup(t,async(_,engine,input,_signal,opts)=>{
+    calls.push([engine,input,opts.session?.existing?.id])
+    return 'my latest answer'
+  }, {desktopDir,chooseDirectory:async()=>folder})
+  await configure()
+  const phone=await invite(true)
+  await phone.pair()
+  const {id:project}=await own('add-project')
+  const first=await syncedProject(own,project)
+  const thread=first.threads.find(x=>x.engine==='Codex')
+  const id=thread.id
+  const draftKey='thread:'+id
+  await own('save-draft',{key:draftKey,text:'draft stays'})
+  await own('update-thread',{id,title:'自定义',pinned:true})
+  const file=path.join(dir,'workspace.json')
+  const old=JSON.parse(fs.readFileSync(file))
+  for(const item of old.threads) delete item.fullHistory
+  old.threads.find(x=>x.id===id).pairs[0].a=''
+  fs.writeFileSync(file,JSON.stringify(old))
+  const native=path.join(process.env.CODEX_HOME,'sessions','rollout-2027-'+ids.Codex+'.jsonl')
+  const item=(role,content)=>JSON.stringify({type:'response_item',payload:{type:'message',role,content}})+'\n'
+  const lines=fs.readFileSync(native,'utf8').split('\n')
+  fs.writeFileSync(native,lines[0]+'\n'+item('user','first')+item('assistant','answer')+lines.slice(1).join('\n')+
+    item('user','before restart')+item('assistant','complete'))
+  dump(randomUUID(),folder)
+  await restart()
+  const repaired=await syncedProject(own,project)
+  const r=repaired.threads.find(x=>x.id===id)
+  assert.equal(repaired.threads.length,2)
+  assert.equal(r.title,'自定义')
+  assert.equal(r.pinned,true)
+  assert.equal(repaired.drafts[draftKey],'draft stays')
+  assert.deepEqual(r.pairs.map(x=>x.a),['answer','historical answer','complete'])
+  assert.equal(calls.length,0)
+  assert.equal((await own('sync',{id})).added,0)
+  fs.appendFileSync(native,item('user','external pending'))
+  await own('sync-project',{projectId:project})
+  const pending=await syncedProject(own,project)
+  assert.equal(pending.threads.length,3)
+  assert.equal(pending.threads.find(x=>x.id===id).pairs.length,4)
+  fs.appendFileSync(native,item('assistant','now finished'))
+  assert.equal((await phone.call({op:'syncProject',projectId:project})).status,409)
+  await phone.sync(id)
+  assert.ok(!(await phone.call({op:'syncProject',projectId:project})).status)
+  const updated=(await syncedProject(own,project)).threads.find(x=>x.id===id)
+  assert.equal(updated.pairs.length,4)
+  assert.equal(updated.pairs.at(-1).a,'now finished')
+  assert.equal(calls.length,0)
+  await own('private',{id,projectId:project,engine:'Codex',question:'a new question'})
+  await until(async()=> (await own('state')).threads.find(x=>x.id===id).pairs.at(-1).status==='done')
+  assert.deepEqual(calls,[['Codex','a new question',ids.Codex]])
+  fs.appendFileSync(native,item('user','a new question')+item('assistant','my latest answer')+
+    item('user','last')+item('assistant','last response'))
+  await own('sync-project',{projectId:project})
+  const latest=(await syncedProject(own,project)).threads.find(x=>x.id===id)
+  assert.equal(latest.pairs.length,6)
+  assert.equal(latest.pairs[4].inherited,undefined)
+  assert.equal(latest.pairs.at(-1).q,'last')
+  assert.equal((await own('sync',{id})).added,0)
+  assert.equal(calls.length,1)
+})

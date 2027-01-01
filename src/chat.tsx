@@ -225,7 +225,7 @@ function Exchange({
           <time>{when(p.at)}</time>
         </div>
       </div>
-      <div className="answerLine">
+      {(!p.inherited || p.a || p.updates?.length) ? <div className="answerLine">
         <div className="byline">
           <Emblem name={engine} />
           <span>{when(p.at + (p.duration || 0))}</span>
@@ -241,6 +241,12 @@ function Exchange({
         <Plan steps={p.steps} live={p.status === 'busy'} />
         {p.imported && <small>来自本机客户端</small>}
         {p.compacted && <small>上下文已压缩</small>}
+        {!!p.updates?.length && (
+          <details className="nativeUpdates">
+            <summary>执行进度 · {p.updates.length}</summary>
+            {p.updates.map((message, i) => <p key={i}>{message}</p>)}
+          </details>
+        )}
         <ToolLog pair={p} />
         {p.status === 'busy' && job?.partial && <ModelAnswer text={job.partial} />}
         {p.status === 'busy' ? (
@@ -284,7 +290,7 @@ function Exchange({
             )}
           </div>
         ) : (
-          <ModelAnswer text={p.a}>
+          p.a && <ModelAnswer text={p.a}>
             {actions}
             {tokens && p.usage && p.usage.total > 0 && (
               <small
@@ -295,7 +301,7 @@ function Exchange({
             )}
           </ModelAnswer>
         )}
-      </div>
+      </div> : null}
     </section>
   )
 }
@@ -348,7 +354,7 @@ function Details({
               onClick={async () => {
                 setLinking(true)
                 const result = await perform('sync', { id: thread.id })
-                setSync(result ? '新增 ' + result.added + ' 轮' : '')
+                setSync(result ? [result.added && '新增 ' + result.added + ' 条', result.updated && '更新 ' + result.updated + ' 条'].filter(Boolean).join(' · ') || '已是最新' : '')
                 setLinking(false)
               }}
             >

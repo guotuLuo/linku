@@ -345,6 +345,9 @@ export interface Activity {
 }
 export type Decision = 'accept' | 'reject'
 export interface Turn {
+  /** Visible updates and the source message identity from a local transcript. */
+  updates?: string[]
+  sourceTurn?: string
   resumeBlocked?: boolean
   nativeTurn?: string
   steps?: PlanStep[]
@@ -434,6 +437,7 @@ export interface Thread {
   parentId?: string
   sourceKey?: string
   nativeImport?: boolean
+  fullHistory?: boolean
   preset?: ModelChoice
   side?: boolean
   privateLocal?: boolean
@@ -522,7 +526,7 @@ export interface Api {
   >
   answer: Endpoint<ById & { requestId: string; answers: string[]; at: number }>
   acknowledge: Endpoint<ById & { at: number }>
-  sync: Endpoint<ById, { added: number }>
+  sync: Endpoint<ById, { added: number; updated?: number }>
   capabilities: Endpoint<Selection & { projectId?: string; probe?: boolean }, Capabilities>
   preset: Endpoint<Preset & { remove?: boolean }>
   state: Endpoint<Empty, Snapshot>

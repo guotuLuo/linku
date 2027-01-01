@@ -250,3 +250,18 @@
  .folderControl{max-width:51%}
 }
 @media(hover:none){.fileEntry .fileAt{opacity:1}}
+
+.nativeUpdates {
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.65;
+  margin: 4px 0 10px;
+}
+.nativeUpdates summary { width: fit-content; cursor: pointer; }
+.nativeUpdates p {
+  border-inline-start: 1px solid var(--line);
+  margin: 0;
+  padding: 5px 12px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}

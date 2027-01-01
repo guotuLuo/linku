@@ -24,6 +24,7 @@ import {
   gitAction,
 } from './review'
 import { scanHistory, keyOf } from './history'
+import { reconcileHistory } from './reconcile'
 import { linkDsh, dshSessionScope } from './dsh'
 import { sessionScope } from './codex-runtime'
 import { directoryKey } from './native-project'
@@ -1253,10 +1254,13 @@ async function start({
     folder: string | undefined,
     key: string | undefined,
     source: ReturnType<typeof historySource>,
-    offset = 0
+    offset = 0,
+    identityOnly = false
   ) {
     try {
-      return await scanHistory(engine, folder, key, source.home, source.account, offset)
+      const found = await scanHistory(engine, folder, key, source.home, source.account, offset, undefined, identityOnly)
+      if (found.incomplete && key && !found.pairs) throw Error('原生会话超过单条记录读取上限，未修改现有记录')
+      return found
     } catch (err) {
       invalid(errorMessage(err), 422)
     }
@@ -1290,6 +1294,7 @@ async function start({
   }
   function bindNative(thread: Thread, project: Project, config: Config, nativeId: string, home?: string) {
     thread.nativeImport = true
+    thread.fullHistory = true
     thread.projectId = project.id
     thread.configId = config.id
     const binding = { id: nativeId, storage: 'native' as const }
@@ -1299,9 +1304,33 @@ async function start({
     else thread.openSession = { ...binding, scope: sessionScope(project.dir, config) }
     thread.preset = { configId: config.id, model: config.model, base: config.base, label: config.label }
   }
+  function idleForHistory(thread: Thread) {
+    return !thread.archived && !jobs.has(thread.id) && !thread.queue?.length &&
+      !launching.has(thread) && !steering.has(thread) && (!thread.projectId || !reserved.has(thread.projectId)) &&
+      thread.pairs.at(-1)?.status !== 'busy'
+  }
+  function mergeHistory(thread: Thread, history: Turn[]) {
+    const merged = reconcileHistory(thread, history)
+    if (!merged) return
+    const { added, updated, pairs, positions } = merged
+    const changed = !!(added || updated || (thread.nativeImport && !thread.fullHistory))
+    if (changed) {
+      for (const child of state.threads) {
+        const ref = child.revisionOf
+        if (ref?.root === thread.id && positions[ref.index] !== undefined)
+          ref.index = positions[ref.index]
+      }
+      thread.pairs = pairs
+      if (thread.nativeImport) thread.fullHistory = true
+      thread.at = Math.max(thread.at, pairs.at(-1)?.at || 0)
+      thread.nativeSync = Date.now()
+      thread.revision = (thread.revision || 0) + 1
+    }
+    return { changed, added, updated }
+  }
   // One background reader leaves room for the manual picker and live resume
   // checks. Folder selection, draft editing and the current thread stay independent.
-  function syncProject(projectId: unknown, guard?: () => void) {
+  function syncProject(projectId: unknown, guard?: () => void, repairOnly = false) {
     requireThat(canSyncProjects)
     const project = state.projects.find((p) => !p.retired && p.id === projectId)
     requireThat(project, '项目已不可用', 409)
@@ -1321,7 +1350,7 @@ async function start({
           if (!option.installed || option.engine === 'OpenCode') continue
           check()
           try {
-            await syncSource(project, option, check)
+            if (await syncSource(project, option, check, repairOnly)) incomplete = true
           } catch {
             // A missing account must not hide working sources from another engine.
             incomplete = true
@@ -1337,14 +1366,27 @@ async function start({
       }
     })
   }
-  async function syncSource(project: Project, { engine, configId }: HistorySource, check: () => void) {
+  async function syncSource(project: Project, { engine, configId }: HistorySource, check: () => void, repairOnly: boolean) {
     const source = historySource(engine, configId)
     const preset = state.presets?.find((p) => p.projectId === project.id)
     const matches =
       preset?.engine === engine && (engine !== 'Codex' || preset.configId.split(':')[0] === source.account)
     if (preset?.locked && !matches) return
     // Keep the exclusion set fixed across pages so pagination stays stable.
-    const skip = new Set(nativeLinks(engine, source.account).keys())
+    const skip = new Set<string>()
+    const only = repairOnly ? new Set<string>() : undefined
+    const observed = new Map<string, { thread: Thread; revision?: number }>()
+    for (const [key, t] of nativeLinks(engine, source.account)) {
+      if (t.projectId !== project.id || !idleForHistory(t) ||
+          (repairOnly && (!t.nativeImport || t.fullHistory))) {
+        skip.add(key)
+        continue
+      }
+      observed.set(key, { thread: t, revision: t.revision })
+      only?.add(key)
+    }
+    if (only && !only.size) return
+    let incomplete = false
     let config: Config | undefined
     let offset: number | undefined = 0
     do {
@@ -1355,9 +1397,10 @@ async function start({
         source.home,
         source.account,
         offset,
-        { skip }
+        { skip, only }
       )
       check()
+      if (page.incomplete) incomplete = true
       offset = page.next
       if (!page.batch?.length) continue
       if (!config) {
@@ -1381,19 +1424,31 @@ async function start({
       const links = nativeLinks(engine, source.account)
       const rows = new Map(page.rows.map((row) => [row.key, row]))
       const added: Thread[] = []
+      let changed = false
       for (const { key, nativeId, pairs } of page.batch) {
         const item = rows.get(key)
-        if (!item?.resumable || links.has(key) || directoryKey(localHistoryFolder(item.folder)) !== folder)
+        if (!item?.resumable || directoryKey(localHistoryFolder(item.folder)) !== folder) continue
+        const existing = links.get(key)
+        const prior = observed.get(key)
+        if (existing || prior || repairOnly) {
+          if (existing && prior?.thread === existing && existing.revision === prior.revision &&
+              existing.projectId === project.id && idleForHistory(existing)) {
+            const result = mergeHistory(existing, pairs)
+            if (result?.changed) changed = true
+            if (!result && existing.nativeImport) incomplete = true
+          }
           continue
+        }
         const thread: Thread = { id: id(), at: item.at, title: item.title, engine, pairs, privateLocal: true }
         bindNative(thread, project, config, nativeId, source.home)
         added.push(thread)
       }
-      if (added.length) {
+      if (added.length || changed) {
         state.threads.push(...added)
         commit()
       }
     } while (offset !== undefined)
+    return incomplete
   }
   async function importLocal(
     b: RequestBody,
@@ -1455,6 +1510,13 @@ async function start({
       : state.threads.find((t) => t.sourceKey === key && t.projectId === target?.id)
     if (old) {
       requireThat(!old.archived, '该会话已归档，请在「我 → 已归档会话」中恢复', 409)
+      if (resume && old.nativeImport && idleForHistory(old)) {
+        const folder = state.projects.find(p => p.id === old.projectId && !p.retired)
+        requireThat(folder && directoryKey(checkedFolder(folder.dir)) === directoryKey(localHistoryFolder(item.folder)),
+          '会话目录已变化，未更新记录', 409)
+        verifyDirectory?.(folder.dir)
+        if (mergeHistory(old, history)?.changed) commit()
+      }
       return { rows: [], id: old.id }
     }
     const thread: Thread = {
@@ -2281,29 +2343,11 @@ async function start({
         409
       )
       requireThat(history, '原生记录尚未落盘或不在当前目录', 404)
-      const anchor = [...thread.pairs]
-        .reverse()
-        .find((p) => p.status === 'done' && p.context !== false && p.a.trim())
-      requireThat(anchor, '缺少完整的同步起点', 409)
-      const index =
-        history.length -
-        1 -
-        [...history]
-          .reverse()
-          .findIndex((p) => p.a.trim() === anchor.a.trim() && p.q.includes(anchor.q.trim()))
-      requireThat(index >= 0 && index < history.length, '无法核对最近一轮，请在本机会话中单独导入', 409)
-      const more = history
-        .slice(index + 1)
-        .filter((p) => p.a.trim())
-        .map((p) => ({ ...p, imported: true }))
-      if (more.length) {
-        thread.pairs.push(...more)
-        thread.at = Date.now()
-        thread.nativeSync = thread.at
-        thread.revision = (thread.revision || 0) + 1
-        commit()
-      }
-      return { added: more.length }
+      requireThat(idleForHistory(thread), '请等待会话空闲', 409)
+      const result = mergeHistory(thread, history)
+      requireThat(result, '无法核对原记录，保留当前会话', 409)
+      if (result.changed) commit()
+      return { added: result.added, updated: result.updated }
     }
     if(api==='history-sources'){
       requireThat(host && policy.history!==false)
@@ -3315,7 +3359,7 @@ async function start({
         requireThat(binding && binding.storage === 'native' && folder, '原生关联已失效，请重新导入', 409)
         const source = historySource(thread.engine, thread.configId)
         const key = keyOf(thread.engine, binding.id, source.account)
-        const original = await readLocal(thread.engine, folder.dir, key, source)
+        const original = await readLocal(thread.engine, folder.dir, key, source, 0, true)
         requireThat(
           original.nativeId === binding.id &&
             historySource(thread.engine, thread.configId).home === source.home,
@@ -3904,6 +3948,15 @@ async function start({
   origin = 'http://127.0.0.1:' + (await listenLocal(server, port))
   relay.start()
   phones?.start()
+  // Upgrade only previously linked imports. Never discover or start new
+  // sessions, reopen archives or drain a saved queue during this repair.
+  if (canSyncProjects) {
+    const affected = new Set(state.threads.filter(t =>
+      t.nativeImport && !t.fullHistory && !t.archived && t.engine !== 'OpenCode'
+    ).map(t => t.projectId))
+    for (const project of state.projects)
+      if (affected.has(project.id) && !project.retired) syncProject(project.id, undefined, true)
+  }
   return {
     origin,
     url: origin + '/#key=' + ownerKey,
