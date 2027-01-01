@@ -22,8 +22,10 @@ import {
   terminals,
   gitAction,
 } from './review'
-import { readHistory, keyOf } from './history'
-import { linkDsh } from './dsh'
+import { scanHistory, keyOf } from './history'
+import { linkDsh, dshSessionScope } from './dsh'
+import { sessionScope } from './codex-runtime'
+import { directoryKey } from './native-project'
 import { codexViews } from './codex-views'
 import http from 'node:http'
 import { listenLocal } from './loopback'
@@ -84,6 +86,7 @@ interface Options {
   installed?: Installed
   desktopDir?: string
   chooseDirectory?: ChooseDirectory
+  confirmHistoryFolder?: (folder: string) => Promise<boolean>
   makeCatalog?: typeof catalog
 }
 interface Job extends AbortController {
@@ -141,6 +144,7 @@ async function start({
   installed = detect(),
   desktopDir,
   chooseDirectory,
+  confirmHistoryFolder,
   makeCatalog = catalog,
   environment = process.env,
 }: Options) {
@@ -1011,6 +1015,46 @@ async function start({
     config.disabled = preset?.disabled
     return preset
   }
+  function historySource(engine: Engine, configId = 'default') {
+    const account = engine === 'Codex' ? configId.split(':')[0] : 'default'
+    const home =
+      engine !== 'Codex'
+        ? undefined
+        : account === 'default'
+          ? codexHome()
+          : state.accounts.find((a) => a.id === account)?.dir
+    requireThat(engine !== 'Codex' || home, '原账号目录未关联，请重新选择配置', 409)
+    return { home, account }
+  }
+  async function readLocal(
+    engine: Engine,
+    folder: string | undefined,
+    key: string | undefined,
+    source: ReturnType<typeof historySource>
+  ) {
+    try {
+      return await scanHistory(engine, folder, key, source.home, source.account)
+    } catch (err) {
+      invalid(errorMessage(err), 422)
+    }
+  }
+  function localHistoryFolder(dir: string) {
+    // Normalize only the extended local Win32 drive form. No network shares,
+    // relative paths, symlink substitutions or control characters from a log.
+    const cleanDir = process.platform === 'win32' ? dir.replace(/^\\\\\?\\(?=[a-z]:\\)/i, '') : dir
+    requireThat(
+      path.isAbsolute(cleanDir) &&
+        !/[\u0000-\u001f\u202a-\u202e\u2066-\u2069]/.test(cleanDir) &&
+        (process.platform !== 'win32' || /^[a-z]:[\\/]/i.test(cleanDir)),
+      '请选择本机项目，或导入副本',
+      422
+    )
+    try {
+      return checkedFolder(cleanDir)
+    } catch {
+      invalid('原项目目录不可用，可导入副本', 422)
+    }
+  }
   async function chooseConfig(engine: Engine, b: RequestBody) {
     const { configId, model, serviceTier } = b
     requireThat(configId === undefined || typeof configId === 'string', '配置错误', 422)
@@ -1714,27 +1758,35 @@ async function start({
     if (api === 'sync') {
       requireThat(host && thread && policy.history !== false && enabled(thread.engine) && !thread.archived)
       const native = thread.codexSession || thread.openSession || thread.dshSession
-      const key = thread.sourceKey || (native?.storage === 'native' && keyOf(thread.engine, native.id))
+      const source = historySource(thread.engine, thread.configId)
+      const key =
+        thread.sourceKey || (native?.storage === 'native' && keyOf(thread.engine, native.id, source.account))
       requireThat(key, '当前会话未关联可同步的记录', 422)
       const project = state.projects.find((p) => p.id === thread.projectId)
       requireThat(!project?.retired, '工作树已清理', 409)
-      const home = thread.codexSession
-        ? (
-            await chooseConfig(thread.engine, {
-              configId: thread.configId,
-              model: thread.pairs.at(-1)?.model,
-            })
-          ).home
+      const revision = thread.revision
+      const config = thread.codexSession
+        ? await chooseConfig(thread.engine, {
+            configId: thread.configId,
+            model: thread.pairs.at(-1)?.model || thread.preset?.model,
+          })
         : undefined
+      const history = (await readLocal(thread.engine, project?.dir, key, {
+        ...source,
+        home: config?.home || source.home,
+      })).pairs
       requireThat(
-        state.threads.includes(thread) &&
+        !closing &&
+          state.threads.includes(thread) &&
+          !thread.archived &&
+          thread.revision === revision &&
           !jobs.has(thread.id) &&
           !thread.queue?.length &&
-          (!thread.projectId || project),
+          (!thread.projectId || (project && state.projects.includes(project))) &&
+          historySource(thread.engine, thread.configId).home === source.home,
         '请等待会话空闲',
         409
       )
-      const history = readHistory(thread.engine, project?.dir, key, home).pairs
       requireThat(history, '原生记录尚未落盘或不在当前目录', 404)
       const anchor = [...thread.pairs]
         .reverse()
@@ -1762,28 +1814,118 @@ async function start({
     }
     if (api === 'history') {
       requireThat(host && isEngine(b.engine))
+      const engine = b.engine
+      requireThat(!b.mode || b.mode === 'copy' || b.mode === 'resume', '请选择导入方式', 422)
       const target = state.projects.find((p) => p.id === b.projectId)
-      requireThat(!b.projectId || target)
-      const key = b.key ? clean(b.key, 64) : undefined
-      const { rows, pairs: history } = readHistory(b.engine, target?.dir, key)
-      if (!key) return { rows }
-      const old = state.threads.find((t) => t.sourceKey === key && t.projectId === target?.id)
-      if (old) return { rows: [], id: old.id }
+      requireThat(!b.projectId || (target && !target.retired), '项目已不可用', 409)
+      const key = b.key === undefined ? undefined : clean(b.key, 64)
+      requireThat(!key || /^[a-f0-9]{64}$/.test(key), '请选择本机会话', 422)
+      const configId = b.configId ? clean(b.configId, 190) : 'default'
+      requireThat(!policy.configs || policy.configs.includes(engine + ':' + configId))
+      const source = historySource(engine, configId)
+      const current = state
+      const check = () => {
+        requireThat(
+          !closing &&
+            state === current &&
+            (!target || (state.projects.includes(target) && !target.retired)) &&
+            historySource(engine, configId).home === source.home,
+          '配置或项目已变化，请刷新',
+          409
+        )
+      }
+      const { rows, pairs: history, nativeId } = await readLocal(engine, target?.dir, key, source)
+      check()
+      const links = new Map<string, Thread>()
+      for (const t of state.threads) {
+        if (
+          t.engine !== engine ||
+          (engine === 'Codex' && (t.configId || 'default').split(':')[0] !== source.account)
+        )
+          continue
+        const prior = t.codexSession || t.dshSession || t.openSession
+        if (prior?.storage === 'native') links.set(keyOf(engine, prior.id, source.account), t)
+      }
+      if (!key) return { rows: rows.map((r) => ({ ...r, linked: links.has(r.key) || undefined })) }
       const item = rows.find((r) => r.key === key)
       requireThat(item && history, '找不到会话，请刷新', 404)
-      const tid = id()
-      state.threads.unshift({
-        id: tid,
+      const resume = b.mode === 'resume'
+      const old = resume
+        ? links.get(key)
+        : state.threads.find((t) => t.sourceKey === key && t.projectId === target?.id)
+      if (old) {
+        requireThat(!old.archived, '该会话已归档，请在「我 → 已归档会话」中恢复', 409)
+        return { rows: [], id: old.id }
+      }
+      const thread: Thread = {
+        id: id(),
         at: Date.now(),
         title: item.title,
-        engine: b.engine,
+        engine,
         pairs: history,
-        sourceKey: key,
         projectId: target?.id,
         privateLocal: true,
-      })
+      }
+      if (resume) {
+        requireThat(installed[engine], '本机引擎未就绪，可先导入副本', 422)
+        requireThat(item.resumable && nativeId, '这条记录无法直接续接，可导入副本', 422)
+        const config = await chooseConfig(engine, { configId, model: b.model })
+        check()
+        requireThat(
+          engine !== 'Codex' || directoryKey(config.home || codexHome()) === directoryKey(source.home!),
+          '账号目录已变化',
+          409
+        )
+        const folder = localHistoryFolder(item.folder)
+        let project =
+          target || state.projects.find((p) => !p.retired && directoryKey(p.dir) === directoryKey(folder))
+        if (!project) {
+          // A record alone never grants access to an unknown directory. Only
+          // the desktop's native prompt can introduce a new trusted project.
+          requireThat(confirmHistoryFolder, '请先在工作台打开原项目文件夹，或导入副本', 422)
+          if (!(await confirmHistoryFolder(folder))) return { rows: [], cancelled: true }
+          check()
+          const git = await isGitRoot(folder)
+          check()
+          project = state.projects.find((p) => !p.retired && directoryKey(p.dir) === directoryKey(folder))
+          project ??= { id: id(), name: path.basename(folder), dir: folder, git }
+        }
+        requireThat(
+          directoryKey(project.dir) === directoryKey(localHistoryFolder(folder)),
+          '原项目目录已变化，请刷新',
+          409
+        )
+        applyPreset(engine, config, project.id)
+        // Do not create two owners even when a second dialog was open during confirmation.
+        const now = state.threads.find((t) => {
+          const n = t.codexSession || t.dshSession || t.openSession
+          return (
+            t.engine === engine &&
+            n?.storage === 'native' &&
+            n.id === nativeId &&
+            (engine !== 'Codex' || (t.configId || 'default').split(':')[0] === source.account)
+          )
+        })
+        if (now) return { rows: [], id: now.id }
+        thread.nativeImport = true
+        thread.projectId = project.id
+        thread.configId = config.id
+        const binding = { id: nativeId, storage: 'native' as const }
+        if (engine === 'Codex')
+          thread.codexSession = { ...binding, scope: sessionScope(source.home!, config) }
+        else if (engine === 'DSH')
+          thread.dshSession = { ...binding, scope: dshSessionScope(project.dir, config) }
+        else thread.openSession = { ...binding, scope: sessionScope(project.dir, config) }
+        thread.preset = { configId, model: config.model, base: config.base, label: config.label }
+        if (!state.projects.includes(project)) state.projects.push(project)
+        state.lastProjectId = project.id
+      } else {
+        thread.sourceKey = key
+        if (engine === 'Codex' && configId !== 'default') thread.configId = configId
+      }
+      state.threads.unshift(thread)
       commit()
-      return { rows: [], id: tid }
+      return { rows: [], id: thread.id }
     }
     if (api === 'fork') {
       requireThat(host && thread)
@@ -2768,6 +2910,21 @@ async function start({
       requireThat(host)
       requireThat(isEngine(b.engine) && installed[b.engine], '引擎未就绪，请先检查本机配置', 422)
       const config = await chooseConfig(b.engine, b)
+      if (thread?.nativeImport && b.context !== false) {
+        requireThat(policy.history !== false, '当前策略不允许续接本机记录')
+        const binding = thread.codexSession || thread.dshSession || thread.openSession
+        const folder = state.projects.find((p) => p.id === thread.projectId)
+        requireThat(binding && binding.storage === 'native' && folder, '原生关联已失效，请重新导入', 409)
+        const source = historySource(thread.engine, thread.configId)
+        const key = keyOf(thread.engine, binding.id, source.account)
+        const original = await readLocal(thread.engine, folder.dir, key, source)
+        requireThat(
+          original.nativeId === binding.id &&
+            historySource(thread.engine, thread.configId).home === source.home,
+          '原会话已移动或不可用，未发送消息。请检查目录和账号。',
+          409
+        )
+      }
       recheck?.()
       if (b.id) requireThat(thread && state.threads.includes(thread) && thread.engine === b.engine)
       if (thread) requireThat((thread.configId || 'default') === config.id, '切换配置需要新建会话', 409)

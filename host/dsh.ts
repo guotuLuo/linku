@@ -46,7 +46,7 @@ export function harnessSettings(text: string) {
   return { selected, providers }
 }
 
-function dshHome() {
+export function dshHome() {
   return path.resolve(process.env.DSH_HOME || path.join(os.homedir(), '.dsh'))
 }
 
@@ -60,9 +60,13 @@ export function desktopSettings() {
   }
 }
 
+export function dshSessionScope(dir: string, config: Partial<Config>, home = dshHome()) {
+  return sessionScope(home, { ...config, id: JSON.stringify([config.id, directoryKey(dir)]) })
+}
+
 export function linkDsh(store: string, prior: NativeSession, dir: string, config: Config, threadId: string) {
   const home = dshHome()
-  const scope = sessionScope(home, { ...config, id: JSON.stringify([config.id, directoryKey(dir)]) })
+  const scope = dshSessionScope(dir, config, home)
   if (prior.storage !== 'local' || prior.scope !== scope) throw Error('DSH 配置或项目已变化。')
   try {
     copyHarnessSession(store, home, scope, prior.id, dir, threadId)
@@ -72,7 +76,7 @@ export function linkDsh(store: string, prior: NativeSession, dir: string, config
 }
 
 function sessionRoot(home: string, options: HarnessSession, projectDir: string, config: Partial<Config>) {
-  const scope = sessionScope(home, { ...config, id: JSON.stringify([config.id, directoryKey(projectDir)]) })
+  const scope = dshSessionScope(projectDir, config, home)
   const old = options.existing
   if (old && (old.scope !== scope || !validHarnessId(old.id)))
     throw Error('DSH 项目或配置已变化，请切回原配置。')

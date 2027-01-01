@@ -29,7 +29,7 @@ await fs.cp('build/host/web',join(stage,'web'),{recursive:true})
 // The CommonJS JSONC parser resolves its implementation modules dynamically.
 await fs.cp('node_modules/jsonc-parser',join(stage,'node_modules/jsonc-parser'),{recursive:true})
 await build({
-  entryPoints:['host/desktop.ts'],external:['electron','jsonc-parser'],
+  entryPoints:['host/history-worker.ts','host/desktop.ts'],external:['electron','jsonc-parser'],
   bundle:true,platform:'node',target:'node22',format:'cjs',outdir:stage,
   outExtension:{'.js':'.cjs'},legalComments:'eof'
 })

@@ -1,15 +1,10 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { ArchiveRestore, Play, Pencil, X, GitFork, MessagesSquare, Rows3, FileText } from 'lucide-react'
+import { Play, Pencil, X, GitFork, MessagesSquare, Rows3, FileText } from 'lucide-react'
 import { ChevronUp, ChevronDown, GripVertical, CornerDownLeft, ArrowUpToLine } from 'lucide-react'
 import { api } from './api'
 import { Attachments } from './attachments'
-import { Dialog, Emblem, Banner, stamp } from './ui'
 import {
-  engines,
   draftKey,
-  errorMessage,
-  type Engine,
-  type NativeHistory,
   type Pending,
   type EditDecision,
   type Snapshot,
@@ -330,92 +325,6 @@ export function Queue({
         </div>
       )}
     </section>
-  )
-}
-export function ImportHistory({
-  perform,
-  projectId,
-  engine,
-  close,
-  open,
-}: {
-  perform: Perform
-  projectId?: string
-  engine: Engine
-  close: () => void
-  open: (id: string) => void
-}) {
-  const [selected, setSelected] = useState(engine),
-    [rows, setRows] = useState<NativeHistory[]>(),
-    [error, fail] = useState(''),
-    [query, search] = useState('')
-  useEffect(() => {
-    let active = true
-    setRows(undefined)
-    fail('')
-    api('history', { engine: selected, projectId }).then(
-      (r) => {
-        if (active) setRows(r.rows)
-      },
-      (e) => {
-        if (active) fail(errorMessage(e))
-      }
-    )
-    return () => {
-      active = false
-    }
-  }, [selected, projectId])
-  return (
-    <Dialog title="导入本机会话" close={close}>
-      <section className="fields">
-        <div className="inline choices">
-          {engines.map((e) => (
-            <button aria-pressed={e === selected} key={e} onClick={() => setSelected(e)}>
-              <Emblem name={e} />
-            </button>
-          ))}
-        </div>
-        <input
-          type="search"
-          aria-label="搜索本机会话"
-          placeholder="搜索标题或目录"
-          value={query}
-          onChange={(e) => search(e.target.value)}
-        />
-        <small>导入为本机副本，续聊时使用新会话。{!projectId && '不会绑定原目录。'}</small>
-        <Banner error={error} />
-        <div className="pickList">
-          {!error && !rows ? '正在读取…' : rows?.length === 0 ? '没有匹配的历史记录' : null}
-          {rows
-            ?.filter((r) => (r.folder + r.title).toLowerCase().includes(query.toLowerCase()))
-            .map((r) => (
-              <button
-                key={r.key}
-                onClick={async () => {
-                  try {
-                    const result = await perform('history', { engine: selected, projectId, key: r.key })
-                    if (result?.id) {
-                      close()
-                      open(result.id)
-                    }
-                  } catch (e) {
-                    fail(errorMessage(e))
-                  }
-                }}
-              >
-                <ArchiveRestore />
-                <span className="grow clip">
-                  {r.title}
-                  <small className="clip">{r.folder}</small>
-                </span>
-                <small>
-                  {r.count} 轮 · {stamp(r.at)}
-                </small>
-              </button>
-            ))}
-        </div>
-      </section>
-    </Dialog>
   )
 }
 export function BranchActions({

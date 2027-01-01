@@ -13,7 +13,7 @@ const requests=[]
 const sentModels=[]
 const codexParams=[]
 const longInput='BullBear file fixture\n'+'def evaluate(order) { return order.status } // 模拟\n'.repeat(240)+'最后一行 9X'
-let receivedLongInput=false,receivedOpenContext=false
+let receivedLongInput=false,receivedOpenContext=false,importCheck=''
 let editFixture=false
 let fileTask=null
 const fixtureImage='data:image/png;base64,'+fs.readFileSync(path.join(__dirname,'../build/host/web/icon-32.png')).toString('base64')
@@ -30,6 +30,7 @@ const server=http.createServer(async(req,res)=>{
   const wire=JSON.stringify(body||{})
   if(wire.includes(JSON.stringify(longInput).slice(1,-1)))receivedLongInput=true
   if(wire.includes('data:image/'))receivedImage=true
+  if(wire.includes('linku-native-continue') && wire.includes('native-only-before-import') && wire.includes(expected))importCheck='ok'
   if(wire.includes('follow-up fixture'))receivedSteer=true
   if(wire.includes('open-session-second')&&body?.messages?.some(m=>m.role==='assistant'&&JSON.stringify(m.content).includes(expected)))receivedOpenContext=true
   if(steer&&req.url.includes('/responses')){
@@ -181,6 +182,41 @@ async function nativeProjects(installed,temp) {
     assert.equal((await ask('Codex',projectId,'迁移后追问',{id:'legacy'})).codexSession.id,migrated.id)
     assert.equal(readHistory('Codex',selected).rows.length,3)
     console.log('Original Codex rollout linked without a model request; all three indexed in the native project and original ID resumed')
+    // Generate an external session using the installed transport and disposable home.
+    // Link it into the workbench without sending anything, then check actual wire context.
+    for (const engine of ['Codex','DSH','OpenCode']) {
+      if(!installed[engine])throw Error(engine+' missing for import test')
+      const slot={Codex:'codexSession',DSH:'dshSession',OpenCode:'openSession'}[engine]
+      const field={Codex:'session',DSH:'dshSession',OpenCode:'openSession'}[engine]
+      const project={dir:other,id:second,name:path.basename(other)}
+      let external
+      const config={id:'default',provider:'loopback',model:'fixture'}
+      await run(installed[engine],engine,'native-only-before-import',AbortSignal.timeout(35000),{
+        config,project,[field]:{store,threadId:'external',title:'native-only-before-import',instructions:'local fixture',bind:value=>{external=value}}
+      })
+      assert.equal(external?.storage,'native')
+      const {keyOf}=require('../build/host/history.js')
+      const key=keyOf(engine,external.id)
+      const before=requests.length
+      const {rows}=await own('history',{engine,projectId:second})
+      assert.ok(rows.some(x=>x.key===key&&x.resumable),engine+' external record missing')
+      const link={engine,key,projectId:second,mode:'resume'}
+      const {id}=await own('history',link)
+      const thread=await get(id)
+      assert.equal(thread[slot]?.id,external.id)
+      assert.equal(thread.privateLocal,true)
+      assert.equal((await own('history',link)).id,id)
+      assert.equal(requests.length,before)
+      srv.close()
+      await boot()
+      importCheck=''
+      const reply=await ask(engine,second,'linku-native-continue',{id})
+      assert.equal(reply[slot].id,external.id)
+      assert.equal(reply.pairs.at(-1).initialContext,undefined)
+      assert.equal(importCheck,'ok',engine+' prior native context missing from loopback')
+      assert.ok(readHistory(engine,other,key).pairs.some(p=>p.q.includes('linku-native-continue')))
+      console.log(engine,'native import, no replay, same ID after restart, previous context and persisted follow-up verified')
+    }
   }finally{srv.close()}
 }
 async function main(){

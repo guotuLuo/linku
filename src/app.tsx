@@ -1076,7 +1076,7 @@ function Workspace({
       ) : (
         <PrivateChat
           key={thread?.id || route.initial?.key || 'new'}
-          {...{ data, thread, perform, details, showDetails, filePath, setFilePath, pendingDrafts }}
+          {...{ data, thread, perform, save, details, showDetails, filePath, setFilePath, pendingDrafts }}
           draft={draft}
           beside={setSplit}
           chooseFolder={chooseFolder}
@@ -1446,6 +1446,7 @@ function Workspace({
                   thread={side}
                   data={{ ...data, canBrowse: false }}
                   perform={perform}
+                  save={save}
                   details={sideMode}
                   showDetails={setSideMode}
                   filePath={sidePath}

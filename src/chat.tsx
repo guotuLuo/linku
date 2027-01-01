@@ -17,7 +17,8 @@ import { ArrowRightLeft } from 'lucide-react'
 import { DevPanel, ReviewTurn } from './develop'
 import { Panel } from './panels'
 import { TerminalSquare, FileDiff } from 'lucide-react'
-import { Queue, BranchActions, ImportHistory, Mentions, Outline, useDraft, useQueueDraft } from './sessions'
+import { ImportHistory } from './import-history'
+import { Queue, BranchActions, Mentions, Outline, useDraft, useQueueDraft } from './sessions'
 import { ArchiveRestore, ListPlus, CornerDownLeft } from 'lucide-react'
 import { CopyButton, ModelAnswer } from './answer'
 import { Attachments, largePaste, pastedText, readUploads } from './attachments'
@@ -66,6 +67,7 @@ import {
   type Pending,
   type Payload,
   type Perform,
+  type Save,
   type Snapshot,
   type ModelChoice,
 } from '../shared/contracts'
@@ -93,6 +95,7 @@ interface ChatProps {
   clearFolder: () => void
   thread?: Thread
   perform: Perform
+  save: Save
   initial?: InitialChat
   details: DetailsMode
   open: (id: string | null, initial?: InitialChat) => void
@@ -335,6 +338,9 @@ function Details({
         </button>
       </header>
       <div className="detailRows">
+        {(thread.nativeImport || thread.sourceKey) && (
+          <div><small>导入方式</small><strong>{thread.nativeImport ? '续接原会话' : '独立副本'}</strong></div>
+        )}
         {(thread.sourceKey || native?.storage === 'native') && (
           <div>
             <button
@@ -510,6 +516,7 @@ export function PrivateChat({
   data,
   thread,
   perform,
+  save,
   open,
   initial,
   details,
@@ -542,7 +549,7 @@ export function PrivateChat({
       (saved?.locked && saved) ||
       initial?.choice ||
       saved ||
-      (!last && thread?.preset) || {
+      ((!last || (thread?.nativeImport && last.inherited)) && thread?.preset) || {
         configId: thread ? thread.configId || 'default' : defaults(engine).configId,
         model: last?.model || '',
         label: last?.configLabel,
@@ -1243,8 +1250,10 @@ export function PrivateChat({
         )}
         {importing && (
           <ImportHistory
-            perform={perform}
-            projectId={project?.id}
+            save={save}
+            choice={choice}
+            project={project}
+            available={engines.filter((x) => x.found).map((x) => x.name)}
             engine={engine}
             close={() => setImporting(false)}
             open={open}

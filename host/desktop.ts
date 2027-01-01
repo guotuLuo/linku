@@ -103,6 +103,19 @@ else {
         port: Number(process.env.BULLBEAR_PORT || 0),
         publicUrl: process.env.BULLBEAR_PUBLIC_URL,
         chooseDirectory,
+        confirmHistoryFolder: async (folder) => {
+          if (!main || hidden) return false
+          const result = await dialog.showMessageBox(main, {
+            type: 'question',
+            title: '续接原会话',
+            message: '将原文件夹添加到项目并续接？',
+            detail: folder,
+            buttons: ['添加并续接', '取消'],
+            defaultId: 1,
+            cancelId: 1,
+          })
+          return result.response === 0
+        },
         desktopAccount: {
           open: (url) => shell.openExternal(url),
           request: (url, init) => net.fetch(url, init),

@@ -48,6 +48,20 @@ async function verify(root, provider, requests) {
     workspace.projects.push({ id: name, name, dir, git: false })
   }
   workspace.lastProjectId = samples[0]
+  const sessions = path.join(home, 'sessions')
+  fs.mkdirSync(sessions)
+  for (const [i, text] of ['修复任务列表状态同步', '梳理工作区切换逻辑', '补充导航回归测试'].entries()) {
+    const id = require('node:crypto').randomUUID()
+    const rows = [
+      {type:'session_meta',payload:{id,cwd:workspace.projects[0].dir}},
+      {type:'response_item',payload:{role:'user',type:'message',content:text}},
+      {type:'response_item',payload:{role:'assistant',type:'message',content:'来自本机的示例记录'}},
+    ]
+    const file = path.join(sessions,'rollout-demo-'+id+'.jsonl')
+    fs.writeFileSync(file,rows.map(x=>JSON.stringify(x)).join('\n')+'\n')
+    const when = new Date(Date.now()-60000*(i+1))
+    fs.utimesSync(file,when,when)
+  }
   const answer = [
     '已给本地队列加上断线恢复。重新连接时会先核对任务状态，避免重复执行。',
     '',
@@ -264,6 +278,28 @@ async function verify(root, provider, requests) {
     await button('项目文件').click()
     await overlay.click({ position: { x: 4, y: 80 } })
     await overlay.waitFor({ state: 'hidden' })
+    await button('输入选项').click()
+    await button('导入本机会话').click()
+    const history = page.getByRole('dialog', {name:'导入本机会话'})
+    await history.locator('.historyItem').first().waitFor()
+    assert.equal(await history.locator('.historyItem').count(),3)
+    await shot('import')
+    const query = history.getByLabel('搜索本机会话')
+    await query.fill('不存在的关键字')
+    await history.getByText('没有匹配的会话').waitFor()
+    await query.fill('工作区切换')
+    await query.press('ArrowDown')
+    await page.keyboard.press('Enter')
+    await history.waitFor({state:'hidden'})
+    await page.getByText('来自本机的示例记录',{exact:true}).first().waitFor()
+    await button('输入选项').click()
+    await button('导入本机会话').click()
+    await history.getByText('已关联',{exact:true}).waitFor()
+    await history.getByLabel('搜索本机会话').fill('工作区切换')
+    await history.getByRole('button',{name:'打开已有会话'}).click()
+    await history.waitFor({state:'hidden'})
+    assert.equal(await page.locator('.thread').filter({hasText:'梳理工作区切换逻辑'}).count(),1)
+    console.log('Native history picker, keyboard import and deduplication passed')
     assert.deepEqual(errors, [])
     console.log('Native desktop appearance passed', process.platform, process.arch, info)
   } finally {

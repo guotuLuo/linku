@@ -2285,3 +2285,104 @@ test('an active account stays linked, and relinking never restarts a failed queu
   )
   assert.equal(calls, 1)
 })
+
+test('resume imports use real projects and a verified native ID, never replay text, inherit writes or duplicate the original', async (t) => {
+  const root = tmp(t)
+  const home = path.join(root, 'fixture-home')
+  const nested = path.join(home, 'sessions', '2027')
+  fs.mkdirSync(nested, { recursive: true })
+  fs.writeFileSync(path.join(home, 'config.toml'), 'model="test"\n')
+  const cwd = fs.realpathSync.native(root)
+  const id = crypto.randomUUID()
+  const file = path.join(nested, 'rollout-fixture-' + id + '_' + crypto.randomUUID() + '.jsonl')
+  const line = (role, content) => JSON.stringify({type:'response_item',payload:{type:'message',role,content}}) + '\n'
+  const meta = {type:'session_meta',payload:{id, cwd, account_scoped:true, creator_account_id:'test'}}
+  const original = JSON.stringify(meta) + '\n' + line('user','first') + line('assistant','old answer')
+  const login = path.join(home, 'auth.json')
+  fs.writeFileSync(login, JSON.stringify({tokens:{account_id:'another'}}))
+  fs.writeFileSync(file, original)
+  fs.writeFileSync(path.join(home,'session_index.jsonl'), JSON.stringify({id,thread_name:'会话新标题'})+'\n')
+  let picked=home, confirmed=false, clicks=0, sends=0
+  const {own,restart,pair} = await fixture(t, async (_spec, _engine, input, _signal, opts) => {
+    sends++
+    assert.equal(input,'fresh question')
+    assert.equal(opts.project.dir,cwd)
+    assert.equal(opts.session.existing.id,id)
+    assert.equal(opts.write,false)
+    return 'result'
+  }, {chooseDirectory: async()=>picked, confirmHistoryFolder:async folder=>{
+    assert.equal(folder,cwd)
+    clicks++
+    return confirmed
+  }})
+  const account = await own('add-account',{name:'import demo'})
+  const selection = {engine:'Codex',configId:account.id}
+  assert.equal((await own('history',selection)).rows.length,0)
+  fs.writeFileSync(login, JSON.stringify({tokens:{account_id:'test'}}))
+  const {rows} = await own('history',selection)
+  assert.equal(rows.length,1)
+  assert.equal(rows[0].title,'会话新标题')
+  assert.equal(rows[0].resumable,true)
+  assert.equal(JSON.stringify(rows).includes(id),false)
+  const link = {...selection,key:rows[0].key,mode:'resume',dir:home,nativeId:'untrusted'}
+  await assert.rejects(own('history',{...link,key:'../bad'}),/422/)
+  assert.equal((await own('history',link)).cancelled,true)
+  assert.equal((await own('state')).projects.length,0)
+  confirmed = true
+  const {id:tid} = await own('history',link)
+  assert.equal(clicks,2)
+  assert.equal((await own('history',link)).id,tid)
+  const current = await getThread(own,tid)
+  assert.equal(current.codexSession.id,id)
+  assert.equal(current.configId,account.id)
+  assert.equal(current.privateLocal,true)
+  assert.equal(current.nativeImport,true)
+  assert.equal(current.pairs[0].q,'first')
+  assert.equal(current.pairs[0].a,'old answer')
+  assert.equal(fs.readFileSync(file,'utf8'), original)
+  const {id:copy} = await own('history',{...link,mode:'copy',projectId:current.projectId})
+  assert.notEqual(tid,copy)
+  assert.equal((await getThread(own,copy)).codexSession,undefined)
+  const phone = await pair('mobile','demo')
+  await assert.rejects(phone('history',link),/403/)
+  assert.equal((await phone('state')).threads.length,0)
+  await restart()
+  const question = {...selection,id:tid,projectId:current.projectId,question:'fresh question'}
+  await assert.rejects(own('private',{...question,write:true}),/403/)
+  fs.writeFileSync(file,JSON.stringify({...meta,payload:{...meta.payload,cwd:home}})+'\n'+line('user','different project'))
+  await assert.rejects(own('private',question),/409/)
+  assert.equal(sends,0)
+  fs.writeFileSync(file,original+line('user','external')+line('assistant','added'))
+  assert.equal((await own('sync',{id:tid})).added,1)
+  assert.equal((await own('sync',{id:tid})).added,0)
+  await own('private',question)
+  await until(async()=> (await getThread(own,tid)).pairs.at(-1).status==='done')
+  assert.equal(sends,1)
+  await own('remove-account',{id:account.id,confirm:true})
+  await assert.rejects(own('history',link),/409/)
+  await assert.rejects(own('sync',{id:tid}),/409/)
+})
+
+test('history scans the tail of oversized Codex records, skips partial writes and never treats arbitrary files as native IDs', async (t) => {
+  const {scanHistory}=require('../build/host/history')
+  const base=tmp(t), dir=path.join(base,'sessions')
+  fs.mkdirSync(dir)
+  const id=crypto.randomUUID(), file=path.join(dir,'rollout-example-'+id+'.jsonl')
+  const header = (id) => JSON.stringify({type:'session_meta',payload:{id,cwd:base}})+'\n'
+  const line = (role, content) => JSON.stringify({type:'response_item',payload:{type:'message',role,content}})+'\n'
+  const fd=fs.openSync(file,'wx')
+  try {
+    fs.writeSync(fd,header(id)+line('user','old')+line('assistant','before'))
+    fs.writeSync(fd,Buffer.from('\n'+line('user','newest')+line('assistant','after')+'{"unfinished":'),0,undefined,36*1024*1024)
+  } finally {fs.closeSync(fd)}
+  fs.writeFileSync(path.join(dir,'arbitrary.jsonl'),header(crypto.randomUUID())+line('user','unverified'))
+  const {rows}=await scanHistory('Codex',base,undefined,base)
+  assert.equal(rows.length,2)
+  assert.equal(rows.find(r=>r.title==='unverified').resumable,false)
+  const r=rows.find(x=>x.resumable)
+  assert.equal(r.truncated,true)
+  const selected=await scanHistory('Codex',base,r.key,base)
+  assert.equal(selected.nativeId,id)
+  assert.equal(selected.pairs.at(-1).q,'newest')
+  assert.equal(selected.pairs.at(-1).a,'after')
+})

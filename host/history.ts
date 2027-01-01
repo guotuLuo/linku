@@ -3,18 +3,133 @@ import os from 'node:os'
 import path from 'node:path'
 import crypto from 'node:crypto'
 import * as zlib from 'node:zlib'
+import { Worker } from 'node:worker_threads'
 import type { Engine, NativeHistory, Turn } from '../shared/contracts'
-import { codexHome } from './catalog'
-import { directoryKey } from './native-project'
+import { directoryKey, validHarnessId } from './native-project'
 
-export const keyOf = (engine: Engine, id: string) =>
+const MiB = 1024 * 1024
+export const keyOf = (engine: Engine, id: string, account = 'default') =>
   crypto
     .createHash('sha256')
-    .update(engine + '\n' + id)
+    .update(engine + '\n' + id + (engine === 'Codex' && account !== 'default' ? '\n' + account : ''))
     .digest('hex')
-export function readHistory(engine: Engine, folder?: string, key?: string, root?: string) {
-  const result: { rows: NativeHistory[]; pairs?: Turn[] } = { rows: [] }
-  function add(id: string, dir: string, title: string, time: number, pairs: Turn[]) {
+
+interface History {
+  rows: NativeHistory[]
+  pairs?: Turn[]
+  // This never leaves the host. A renderer only supplies the opaque selection key.
+  nativeId?: string
+}
+
+let readers = 0
+export function scanHistory(...args: Parameters<typeof readHistory>): Promise<History> {
+  if (readers >= 3) return Promise.reject(Error('正在读取其他会话，请稍后重试'))
+  return new Promise<History>((resolve, reject) => {
+    const worker = new Worker(path.join(__dirname, 'history-worker' + path.extname(__filename)), {
+      workerData: args,
+      env: Object.fromEntries(
+        ['HOME', 'USERPROFILE', 'CODEX_HOME', 'DSH_HOME', 'XDG_DATA_HOME', 'OPENCODE_DB'].flatMap((k) =>
+          process.env[k] ? [[k, process.env[k]]] : []
+        )
+      ),
+      resourceLimits: { maxOldGenerationSizeMb: 256 },
+    })
+    readers++
+    const timer = setTimeout(() => {
+      reject(Error('读取会话超时，请在对应项目中重试'))
+      void worker.terminate()
+    }, 30000)
+    let received = false
+    worker.once('message', (value: History) => {
+      received = true
+      resolve(value)
+    })
+    worker.once('error', () => reject(Error('无法读取本机记录，请检查配置和目录权限')))
+    worker.once('exit', () => {
+      readers--
+      clearTimeout(timer)
+      if (!received) reject(Error('读取会话未完成，请稍后重试'))
+    })
+  })
+}
+
+const codexFilename = (file: string) =>
+  /^rollout-.*-([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})(?:_[0-9a-f-]{36})?\.jsonl$/i.exec(
+    path.basename(file)
+  )?.[1]
+
+function readPart(fd: number, start: number, length: number) {
+  const bytes = Buffer.alloc(length)
+  return bytes.subarray(0, fs.readSync(fd, bytes, 0, length, start))
+}
+
+// A live rollout can contain a partial last line, tool dumps or multi-MB images.
+// A preview only needs messages. Never read an entire unbounded rollout into RAM.
+function* records(text: string) {
+  for (const line of text.split('\n')) {
+    if (!line.trim() || line.length > 4 * MiB) continue
+    try {
+      const v = JSON.parse(line)
+      if (typeof v?.type === 'string') yield v
+    } catch {
+      // A torn write should not hide earlier completed turns.
+    }
+  }
+}
+
+function codexIndex(home: string) {
+  const names = new Map<string, string>()
+  const file = path.join(home, 'session_index.jsonl')
+  try {
+    const stat = fs.lstatSync(file)
+    if (!stat.isFile()) return names
+    const fd = fs.openSync(file, 'r')
+    try {
+      const n = Math.min(stat.size, 3 * MiB)
+      for (const line of readPart(fd, stat.size - n, n)
+        .toString()
+        .split('\n')) {
+        try {
+          const row = JSON.parse(line)
+          if (typeof row.id === 'string' && typeof row.thread_name === 'string')
+            names.set(row.id, row.thread_name.trim().slice(0, 70))
+        } catch {}
+      }
+    } finally {
+      fs.closeSync(fd)
+    }
+  } catch {}
+  return names
+}
+
+function accountId(home: string) {
+  try {
+    const file = path.join(home, 'auth.json')
+    const stat = fs.lstatSync(file)
+    if (stat.isFile() && stat.size < MiB) {
+      const value = JSON.parse(fs.readFileSync(file, 'utf8'))?.tokens?.account_id
+      if (typeof value === 'string') return value
+    }
+  } catch {}
+}
+
+export function readHistory(
+  engine: Engine,
+  folder?: string,
+  key?: string,
+  root?: string,
+  account = 'default'
+) {
+  const result: History = { rows: [] }
+  function add(
+    id: string,
+    dir: string,
+    title: string,
+    time: number,
+    pairs: Turn[],
+    resumable: boolean,
+    truncated = false
+  ) {
     if (
       !pairs.length ||
       !id ||
@@ -22,48 +137,64 @@ export function readHistory(engine: Engine, folder?: string, key?: string, root?
       (folder && directoryKey(folder) !== directoryKey(dir))
     )
       return
-    const tag = keyOf(engine, id)
-    if (result.rows.some((x) => x.key === tag)) return
+    const tag = keyOf(engine, id, account)
+    if ((key && key !== tag) || result.rows.some((x) => x.key === tag)) return
     result.rows.push({
       key: tag,
       folder: dir,
-      title: (title || pairs[0].q).slice(0, 70),
+      title: (title || pairs[0].q).replace(/\s+/g, ' ').trim().slice(0, 70),
       count: pairs.length,
       at: time,
+      truncated: truncated || undefined,
+      resumable: resumable && path.isAbsolute(dir) && !dir.includes('\0'),
     })
-    if (key === tag) result.pairs = pairs.slice(-200)
+    if (key === tag) {
+      result.pairs = pairs.slice(-200)
+      if (resumable) result.nativeId = id
+    }
   }
   const home = os.homedir()
   if (engine === 'OpenCode') {
-    const file = path.join(
+    const file =
       process.env.OPENCODE_DB ||
-        path.join(process.env.XDG_DATA_HOME || path.join(home, '.local', 'share'), 'opencode', 'opencode.db')
-    )
-    if (!fs.existsSync(file)) return result
+      path.join(process.env.XDG_DATA_HOME || path.join(home, '.local', 'share'), 'opencode', 'opencode.db')
+    if (!fs.existsSync(file) || !fs.lstatSync(file).isFile()) return result
     const { DatabaseSync } = require('node:sqlite') as typeof import('node:sqlite')
     const db = new DatabaseSync(file, { readOnly: true })
     try {
       const messages = db.prepare(
-        "SELECT json_extract(m.data,'$.role') role,json_extract(p.data,'$.text') body,m.time_created stamp FROM message m JOIN part p ON m.id=p.message_id WHERE m.session_id=? AND json_extract(p.data,'$.type')='text' AND coalesce(json_extract(p.data,'$.synthetic'),0)=0 ORDER BY m.time_created,p.time_created LIMIT 600"
+        "SELECT * FROM (SELECT json_extract(m.data,'$.role') role,substr(json_extract(p.data,'$.text'),1,30000) body,m.time_created stamp,p.time_created partstamp FROM message m JOIN part p ON m.id=p.message_id WHERE m.session_id=? AND json_extract(p.data,'$.type')='text' AND coalesce(json_extract(p.data,'$.synthetic'),0)=0 ORDER BY stamp DESC,partstamp DESC LIMIT 600) ORDER BY stamp,partstamp"
       )
       for (const s of db
         .prepare('SELECT id,title,directory,time_updated FROM session ORDER BY time_updated DESC LIMIT 200')
         .all()) {
-        if (folder && path.relative(folder, String(s.directory))) continue
+        if (key && keyOf(engine, String(s.id)) !== key) continue
+        if (folder && directoryKey(folder) !== directoryKey(String(s.directory))) continue
         const pairs: Turn[] = []
-        for (const m of messages.all(s.id))
-          append(pairs, String(m.role), String(m.body || ''), Number(m.stamp))
-        add(String(s.id), String(s.directory), String(s.title), Number(s.time_updated), pairs)
-        if (key && result.pairs) break
+        const parts = messages.all(s.id)
+        for (const m of parts) append(pairs, String(m.role), String(m.body || ''), Number(m.stamp))
+        add(
+          String(s.id),
+          String(s.directory),
+          String(s.title || ''),
+          Number(s.time_updated),
+          pairs,
+          /^ses_[a-zA-Z0-9_-]{5,96}$/.test(String(s.id)),
+          parts.length === 600
+        )
       }
     } finally {
       db.close()
     }
   } else {
-    const base = path.join(
-      engine === 'Codex' ? root || codexHome() : process.env.DSH_HOME || path.join(home, '.dsh'),
-      'sessions'
-    )
+    const codex = engine === 'Codex'
+    const storage =
+      root ||
+      (codex
+        ? process.env.CODEX_HOME || path.join(home, '.codex')
+        : process.env.DSH_HOME || path.join(home, '.dsh'))
+    const names = codex ? codexIndex(storage) : undefined
+    const owner = codex ? accountId(storage) : undefined
     const files: { file: string; time: number; size: number }[] = []
     let remaining = 6000
     function walk(dir: string, depth: number) {
@@ -73,51 +204,111 @@ export function readHistory(engine: Engine, folder?: string, key?: string, root?
         const file = path.join(dir, f.name)
         if (f.isDirectory()) walk(file, depth + 1)
         else if (f.isFile() && /\.jsonl(?:\.zstd)?$/i.test(f.name)) {
-          const info = fs.statSync(file)
-          if (info.size < 32 * 1024 * 1024) files.push({ file, time: info.mtimeMs, size: info.size })
+          // On a targeted import avoid re-reading hundreds of unrelated transcripts.
+          const hint = codex
+            ? codexFilename(file)
+            : f.name === 'session.v4.jsonl.zstd' && validHarnessId(path.basename(dir))
+              ? path.basename(dir)
+              : ''
+          if (key && hint && keyOf(engine, hint, account) !== key) continue
+          const info = fs.lstatSync(file, { throwIfNoEntry: false })
+          if (info?.isFile()) files.push({ file, time: info.mtimeMs, size: info.size })
         }
       }
     }
-    walk(base, 0)
-    let budget = 96 * 1024 * 1024
-    for (const { file, time, size } of files.sort((a, b) => b.time - a.time).slice(0, 200)) {
-      if (size > budget) continue
-      budget -= size
+    walk(path.join(storage, 'sessions'), 0)
+    let budget = 224 * MiB
+    for (const { file, time, size } of files.sort((a, b) => b.time - a.time).slice(0, folder ? 800 : 200)) {
+      if (result.rows.length >= 200 || budget <= 0) break
+      const compressed = file.endsWith('.zstd')
+      const max = compressed ? 32 * MiB : key ? 24 * MiB : MiB
+      if ((compressed && size > max) || Math.min(size, max) > budget) continue
+      const truncated = size > max
+      const headBytes = truncated ? Math.min(max / 2, MiB) : size
+      const tailBytes = truncated ? max - headBytes : 0
       try {
-        let dir = '',
-          id = '',
-          title = ''
-        const pairs: Turn[] = []
-        const input = fs.readFileSync(file)
-        for (const chunk of chunks(input, file.endsWith('.zstd'))) {
-          for (const line of chunk.split('\n')) {
-            if (!line.trim()) continue
-            const row = JSON.parse(line)
-            if (row.type === 'session_meta' || row.type === 'session') {
-              const meta = row.payload || row
-              dir = meta.cwd
-              id = meta.id
+        const fd = fs.openSync(file, 'r')
+        try {
+          const head = readPart(fd, 0, headBytes)
+          budget -= head.length
+          const read = chunks(head, compressed)
+          const first = read.next().value
+          if (!first) continue
+          const row = JSON.parse(first.split('\n', 1)[0])
+          if (row.type !== (codex ? 'session_meta' : 'session')) continue
+          const meta = row.payload || row
+          const dir = meta.cwd,
+            id = meta.id
+          if (
+            typeof id !== 'string' ||
+            !id ||
+            typeof dir !== 'string' ||
+            (folder && directoryKey(folder) !== directoryKey(dir)) ||
+            (key && keyOf(engine, id, account) !== key)
+          )
+            continue
+          if (
+            codex &&
+            meta.account_scoped &&
+            meta.creator_account_id &&
+            owner &&
+            owner !== meta.creator_account_id
+          )
+            continue
+          if (codex ? meta.source?.subagent : meta.delegationDepth > 0) continue
+          const native = codex
+            ? codexFilename(file) === id
+            : validHarnessId(id) &&
+              path.basename(path.dirname(file)) === id &&
+              path.basename(file) === 'session.v4.jsonl.zstd'
+          let title = names?.get(id) || ''
+          const pairs: Turn[] = []
+          function collect(text: string, turns: Turn[]) {
+            for (const event of records(text)) {
+              if (codex && event.type === 'response_item' && event.payload?.type === 'message') {
+                const m = event.payload
+                if (m.phase !== 'commentary')
+                  append(turns, m.role, plain(m.content), Date.parse(event.timestamp) || time)
+              }
+              if (!codex && ['user/message', 'assistant/message'].includes(event.type)) {
+                const m = event.data?.message || event.data
+                if (event.type === 'user/message' && m?.source?.kind && m.source.kind !== 'user') continue
+                append(
+                  turns,
+                  m?.role || (event.type === 'user/message' ? 'user' : 'assistant'),
+                  plain(m?.content),
+                  Number(event.time) || time
+                )
+              }
+              if (event.type === 'session/title' && typeof event.data?.title === 'string')
+                title = event.data.title
             }
-            if (engine === 'Codex' && row.type === 'response_item' && row.payload?.type === 'message') {
-              const m = row.payload
-              if (m.phase !== 'commentary')
-                append(pairs, m.role, plain(m.content), Date.parse(row.timestamp) || time)
-            }
-            if (engine === 'DSH' && ['user/message', 'assistant/message'].includes(row.type)) {
-              const m = row.data?.message || row.data
-              if (row.type === 'user/message' && m?.source?.kind && m.source.kind !== 'user') continue
-              append(
-                pairs,
-                m?.role || (row.type === 'user/message' ? 'user' : 'assistant'),
-                plain(m?.content),
-                Number(row.time) || time
-              )
-            }
-            if (row.type === 'session/title') title = row.data?.title || ''
           }
+          collect(first, pairs)
+          for (const text of read) collect(text, pairs)
+          if (tailBytes) {
+            const tail: Turn[] = []
+            budget -= tailBytes
+            const bytes = readPart(fd, size - tailBytes, tailBytes)
+            collect(bytes.subarray(bytes.indexOf(10) + 1).toString(), tail)
+            if (tail.length) {
+              title ||= pairs[0]?.q || ''
+              pairs.splice(0, pairs.length, ...tail)
+            }
+          }
+          if (!pairs.length && codex && truncated) {
+            // A first question with an embedded image can exceed the preview.
+            const extra = Math.min(size, 8 * MiB, budget)
+            if (extra > headBytes) {
+              collect(readPart(fd, 0, extra).toString(), pairs)
+              budget -= extra
+            }
+          }
+          add(id, dir, title, time, pairs, native, truncated)
+          if (key && result.pairs) break
+        } finally {
+          fs.closeSync(fd)
         }
-        add(id, dir, title, time, pairs)
-        if (key && result.pairs) break
       } catch {
         continue
       }
