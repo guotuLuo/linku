@@ -9,6 +9,7 @@ struct LinkuApp: App {
     @AppStorage("lockOnBackground") private var lock = false
     @State private var unlocked = false
     @State private var authenticating = false
+    @State private var launching = true
 
     var body: some Scene {
         WindowGroup {
@@ -26,11 +27,19 @@ struct LinkuApp: App {
                 } else {
                     Workspace()
                 }
-                if phase != .active {
-                    Color(uiColor: .systemBackground).ignoresSafeArea().overlay { Wordmark() }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .allowsHitTesting(!launching && phase == .active)
+            .accessibilityHidden(launching || phase != .active)
+            .overlay {
+                if launching || phase != .active {
+                    LaunchCover(launching: $launching, active: phase == .active)
+                        .ignoresSafeArea()
+                        .transition(.opacity)
                         .accessibilityHidden(true)
                 }
             }
+            .statusBarHidden(launching)
             .tint(Color.accentColor)
             .environmentObject(store)
             .environmentObject(updates)
@@ -61,6 +70,41 @@ struct LinkuApp: App {
                     store.foreground(phase == .active)
                 }
             } catch { store.problem = "无法解锁，请重试。" }
+        }
+    }
+}
+
+// The first SwiftUI frame matches the centered, 112 pt mark in LaunchScreen.
+// Foregrounding an already running app only removes the privacy cover.
+private struct LaunchCover: View {
+    @Binding var launching: Bool
+    let active: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduced
+    @State private var angle = 0.0
+    private let unit: CGFloat = 112 / 128
+
+    var body: some View {
+        ZStack {
+            Color.black
+            ZStack {
+                Circle().stroke(.white, lineWidth: 10 * unit)
+                    .frame(width: 68 * unit, height: 68 * unit)
+                Circle().trim(from: 0.75, to: 1)
+                    .stroke(Color(red: 40 / 255, green: 123 / 255, blue: 1), lineWidth: 10 * unit)
+                    .frame(width: 100 * unit, height: 100 * unit)
+                    .rotationEffect(.degrees(angle))
+            }
+            .offset(x: -4 * unit, y: 4 * unit)
+        }
+        .task(id: active) {
+            guard active, launching else { return }
+            if !reduced {
+                withAnimation(.timingCurve(0.4, 0, 0.18, 1, duration: 0.72)) { angle = 360 }
+                do { try await Task.sleep(for: .milliseconds(720)) }
+                catch { return }
+            }
+            guard !Task.isCancelled else { return }
+            withAnimation(.easeOut(duration: reduced ? 0.12 : 0.18)) { launching = false }
         }
     }
 }

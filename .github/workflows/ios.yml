@@ -48,11 +48,26 @@ jobs:
           xcrun simctl bootstatus "$PHONE" -b
           xcodebuild -quiet -project ios/linku.xcodeproj -scheme linku -configuration Debug -destination "platform=iOS Simulator,id=$PHONE" -derivedDataPath "$RUNNER_TEMP/ios" build
           app="$RUNNER_TEMP/ios/Build/Products/Debug-iphonesimulator/linku.app"
+          test "$(plutil -extract UILaunchStoryboardName raw -o - "$app/Info.plist")" = LaunchScreen
+          test -d "$app/LaunchScreen.storyboardc"
           xcrun simctl install "$PHONE" "$app"
+          # Only capture the fresh installation. The pairing test starts after recording.
+          xcrun simctl io "$PHONE" recordVideo --codec=h264 "$RUNNER_TEMP/linku-launch.mp4" &
+          recording=$!
+          sleep 1
           xcrun simctl launch "$PHONE" io.github.guotuLuo.linku -AppleLanguages '(zh-Hans)' -AppleLocale zh_CN -linkuAutomaticUpdates NO
           sleep 4
           xcrun simctl io "$PHONE" screenshot "$RUNNER_TEMP/pairing.png"
+          kill -INT "$recording" || true
+          wait "$recording" || true
           xcrun simctl terminate "$PHONE" io.github.guotuLuo.linku
+      - name: Save cold launch video
+        uses: actions/upload-artifact@v4
+        with:
+          name: iphone-launch
+          path: ${{ runner.temp }}/linku-launch.mp4
+          retention-days: 3
+          if-no-files-found: warn
       - name: Run signed-out simulator UI checks on an isolated desktop
         run: node scripts/ios-bridge.cjs --simulator
       - name: Save simulated screens

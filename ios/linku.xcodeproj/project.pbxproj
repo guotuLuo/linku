@@ -6,6 +6,7 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		75D1B60A00000000000000F2 /* LaunchScreen.storyboard in Resources */ = {isa = PBXBuildFile; fileRef = 75D1B60A00000000000000F1 /* LaunchScreen.storyboard */; };
 		75D1B60A0000000000000028 /* Actions.swift in Sources */ = {isa = PBXBuildFile; fileRef = 75D1B60A0000000000000014 /* Actions.swift */; };
 		75D1B60A0000000000000029 /* Conversation.swift in Sources */ = {isa = PBXBuildFile; fileRef = 75D1B60A0000000000000015 /* Conversation.swift */; };
 		75D1B60A000000000000002A /* Keychain.swift in Sources */ = {isa = PBXBuildFile; fileRef = 75D1B60A0000000000000016 /* Keychain.swift */; };
@@ -27,6 +28,7 @@
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
+		75D1B60A00000000000000F1 /* LaunchScreen.storyboard */ = {isa = PBXFileReference; lastKnownFileType = file.storyboard; path = LaunchScreen.storyboard; sourceTree = "<group>"; };
 		75D1B60A0000000000000014 /* Actions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Actions.swift; sourceTree = "<group>"; };
 		75D1B60A0000000000000015 /* Conversation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Conversation.swift; sourceTree = "<group>"; };
 		75D1B60A0000000000000016 /* Keychain.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Keychain.swift; sourceTree = "<group>"; };
@@ -95,6 +97,7 @@
 				75D1B60A00000000000000A3 /* Terminal.swift */,
 				75D1B60A00000000000000A4 /* Models.swift */,
 				75D1B60A000000000000001E /* Assets.xcassets */,
+				75D1B60A00000000000000F1 /* LaunchScreen.storyboard */,
 			);
 			path = linku;
 			sourceTree = "<group>";
@@ -125,7 +128,7 @@
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 		75D1B60A0000000000000008 /* Frameworks */ = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
-		75D1B60A0000000000000009 /* Resources */ = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (75D1B60A0000000000000032,); runOnlyForDeploymentPostprocessing = 0; };
+		75D1B60A0000000000000009 /* Resources */ = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (75D1B60A0000000000000032, 75D1B60A00000000000000F2,); runOnlyForDeploymentPostprocessing = 0; };
 		75D1B60A000000000000000A = {isa = XCConfigurationList; buildConfigurations = (75D1B60A000000000000000C, 75D1B60A000000000000000D,); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
 		75D1B60A000000000000000B = {isa = XCConfigurationList; buildConfigurations = (75D1B60A000000000000000E, 75D1B60A000000000000000F,); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
 		75D1B60A000000000000000C = {
@@ -159,7 +162,7 @@
 				INFOPLIST_KEY_NSFaceIDUsageDescription = "验证你的身份后再显示电脑会话。";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
-				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
+				INFOPLIST_KEY_UILaunchStoryboardName = LaunchScreen;
 				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone = "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
 				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks";
 				MARKETING_VERSION = 1.8.1;
@@ -203,7 +206,7 @@
 				INFOPLIST_KEY_NSFaceIDUsageDescription = "验证你的身份后再显示电脑会话。";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
-				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
+				INFOPLIST_KEY_UILaunchStoryboardName = LaunchScreen;
 				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone = "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
 				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks";
 				MARKETING_VERSION = 1.8.1;
