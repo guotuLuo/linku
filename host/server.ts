@@ -385,6 +385,7 @@ async function start({
   }
   // The public relay has no dispatch path to desktop HTTP endpoints. Bind a
   // small, explicit set of operations to one live, paired device.
+  let pendingOperations = 0
   const phones =
     vault && mobileEnabled
       ? phoneLink({
@@ -409,7 +410,11 @@ async function start({
             }
           },
           disconnected: mobileProjects.close,
-          handle: phoneOperation,
+          async handle(dev, req, check) {
+            pendingOperations++
+            try { return await phoneOperation(dev, req, check) }
+            finally { pendingOperations-- }
+          },
         })
       : undefined
   async function phoneOperation(dev: StoredDevice, req: PhoneRequest, check: () => void) {
@@ -3483,9 +3488,14 @@ async function start({
         }
         if (closing || res.destroyed) return
       }
-      const result = await route(api, body, user)
-      if (!subject && result && typeof result === 'object' && 'id' in result) subject = result.id
-      respond(result)
+      pendingOperations++
+      try {
+        const result = await route(api, body, user)
+        if (!subject && result && typeof result === 'object' && 'id' in result) subject = result.id
+        respond(result)
+      } finally {
+        pendingOperations--
+      }
     } catch (error) {
       if (error instanceof Error && 'status' in error && typeof error.status === 'number')
         respond({ error: error.message }, error.status)
@@ -3504,6 +3514,19 @@ async function start({
   return {
     origin,
     url: origin + '/#key=' + ownerKey,
+    updateBlocker() {
+      if (jobs.size || writers.size || reserved.size || pendingOperations ||
+        state.threads.some(t => launching.has(t) || steering.has(t) || t.pairs.at(-1)?.status === 'busy'))
+        return '有任务正在处理，完成后可以更新。'
+      if (state.threads.some(t => t.queue?.length)) return '有消息正在排队，请先处理队列。'
+      if (mobileProjects.transferring()) return '请等待手机文件传输完成。'
+      if (state.projects.some(p => terminal.active(p.id) || mobileProjects.active(p.id)))
+        return '终端仍在运行，请先结束终端。'
+      const drafts = new Set([...Object.keys(state.drafts || {}), ...Object.keys(state.draftFiles || {})])
+      const count = [...drafts].filter(k => state.drafts?.[k]?.trim() || state.draftFiles?.[k]?.length).length
+      if (count) return '还有 ' + count + ' 份草稿或附件，处理后可以更新。'
+      return undefined
+    },
     resumePhone() {
       if (!closing) phones?.resume()
     },

@@ -104,14 +104,18 @@ macOS 从 Finder 启动时只有精简的 `PATH`。`host/agents.ts` 的 `macPath
 
 1. 同步 `package.json`、锁文件和相关说明。在[版本记录](../CHANGELOG.md)最上方沿用现有二级标题格式，写一段读者能直接验证的变化。需要注意的兼容性或升级限制写在该版本正文里。
 2. 测试、打包并验证升级后历史。给通过验证的提交打 `vX.Y.Z` 标签。Windows 压缩包命名为 `linku-X.Y.Z-win-x64.zip`，macOS Apple Silicon 压缩包命名为 `linku-X.Y.Z-mac-arm64.zip`。
-3. 在仓库根目录执行下面的命令。脚本从版本记录读取标题、正文和上一个版本，计算本地 ZIP 的 SHA-256，输出 GitHub Release 的 `name` 和 `body`。它只在本机生成文案，不上传文件。第二个参数省略时只生成 Windows 段落。
+3. 从 v1.8.0 起，稳定版同时提供 Windows、Mac、iOS 源码包和签名清单。保持 Xcode 两处版本号与 `package.json` 一致。iOS 压缩包只包含发布提交中的工程、配套源码与许可文件。使用 `node scripts/check-update.cjs <当前平台的完整 ZIP 路径>` 测试隔离目录下的升级与回退，Windows 测试要求同名解压目录位于 ZIP 旁。Mac 验证流程已包含这一步。下载并核对 Mac 制品后，在 Windows 发布机上运行以下命令。
 
    ```powershell
    $version = (Get-Content -Raw package.json | ConvertFrom-Json).version
-   $notes = node scripts/release-notes.mjs "release/linku-$version-win-x64.zip" "release/linku-$version-mac-arm64.zip" | ConvertFrom-Json
+   node scripts/sign-update.mjs --check
+   npm run sign:update
+   $notes = node scripts/release-notes.mjs "release/linku-$version-win-x64.zip" "release/linku-$version-mac-arm64.zip" "release/linku-$version-ios-source.zip" | ConvertFrom-Json
    $notes.name
    $notes.body
    ```
 
-4. 发布时使用生成的标题、正文和同一个 ZIP，再核对远端标签、附件大小、摘要和下载链接。旧版保留用于回退。
+4. `sign:update` 读取三个已验证的 ZIP，签发 `release/linku-update.json`，不会联网。创建 GitHub Release 草稿，上传这三个 ZIP 原件及该 JSON，逐个核对远端标签、附件大小和 SHA-256 后再公开。保持清单名称不带版本号。发布后核对 [latest 更新入口](https://github.com/guotuLuo/linku/releases/latest/download/linku-update.json) 返回的是这份清单。保留旧版供回退。
+   签名私钥只保存在发布机当前 Windows 用户的 `%LOCALAPPDATA%\linku-publisher\update-v1.dpapi`，由 DPAPI 保护。保留该用户配置和受保护的机器备份。不要把密钥、凭据或本地配置上传到代码仓库、Release 或 CI。桌面和 iPhone 均固定了对应的公钥。首次建钥后不要再次初始化。更换签名密钥前需要使用旧密钥发布包含新公钥的过渡版。旧密钥丢失时已有安装需要手动升级一次。
+
 5. [首页](../README.md)的徽章由 Shields.io 从 GitHub 读取，更新可能有延迟。三个下载按钮分别指向各平台最近发布的 ZIP。只更新本次提供了附件的平台，同步 README 中的链接、替代文字和[按钮图](assets/)里的版本号。逐个打开链接，核对文件名。

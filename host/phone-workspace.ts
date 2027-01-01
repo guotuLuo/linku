@@ -326,6 +326,7 @@ export function phoneWorkspace(store: string) {
     terminal,
     drop: (id: string) => reconcile(id),
     reconcile,
+    transferring: () => uploads.size > 0,
     active: (project: string) => [...shells.values()].some((s) => s.terminal.active(project)),
     close() {
       for (const id of uploads.keys()) discard(id)

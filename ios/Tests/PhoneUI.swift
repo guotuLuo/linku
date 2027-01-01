@@ -23,6 +23,12 @@ final class PhoneUI: XCTestCase {
             XCTAssertTrue(element.wait(for: \.isEnabled, toEqual: true, timeout: 24), "Control disabled at line \(line)", line: line)
             element.tap()
         }
+        func checkUpdates() {
+            tap(app.buttons["软件更新"].firstMatch)
+            XCTAssertTrue(app.buttons["检查更新"].firstMatch.waitForExistence(timeout: 8))
+            tap(app.buttons["完成"].firstMatch)
+        }
+        checkUpdates()
         tap(app.buttons["输入配对码"])
         let field = app.secureTextFields.firstMatch
         tap(field)
@@ -151,6 +157,7 @@ final class PhoneUI: XCTestCase {
         XCTAssertTrue(app.buttons["解除配对"].firstMatch.waitForExistence(timeout: 16))
         try await Task.sleep(for: .milliseconds(750))
         _ = try await fixture("device")
+        checkUpdates()
         tap(app.buttons["解除配对"].firstMatch)
         tap(app.buttons["确认解除"])
         XCTAssertTrue(app.buttons["输入配对码"].waitForExistence(timeout: 15))

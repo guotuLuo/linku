@@ -57,6 +57,7 @@ import { Publish, Transfer } from './knowledge'
 import { CopyButton, ModelAnswer } from './answer'
 import { RemoteDesk } from './remote'
 import { AgentEditor } from './dialogs'
+import { UpdateBadge } from './updates'
 import { Settings as WorkbenchSettings } from './settings'
 import { Portrait } from './account'
 import { PrivateChat, LiveStatus } from './chat'
@@ -1358,6 +1359,7 @@ function Workspace({
               >
                 <Portrait name={data.user.name} />
                 <strong>{data.user.name}</strong>
+                <UpdateBadge />
                 <ChevronRight className="accountArrow" />
               </button>
             ) : (

@@ -1,0 +1,78 @@
+.updateDot {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--accent);
+  margin-left: auto;
+}
+.accountHome .updateDot {
+  margin: 0 4px;
+}
+.settingsCard .prefRow.updateStatus {
+  gap: 14px;
+  padding-block: 20px;
+}
+.updateStatus > img {
+  width: 42px;
+  height: 42px;
+  flex: none;
+  border-radius: 11px;
+}
+.updateStatus > div {
+  min-width: 0;
+  flex: 1;
+}
+.updateStatus > button {
+  flex: none;
+}
+.updateProgress,
+.updateHint,
+.updateNotes {
+  padding: 14px 18px;
+  border-top: 1px solid var(--line);
+}
+.updateProgress,
+.updateHint {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+.updateProgress progress {
+  min-width: 0;
+  flex: 1;
+  height: 8px;
+  accent-color: var(--accent);
+}
+.updateProgress small {
+  font-variant-numeric: tabular-nums;
+}
+.updateHint {
+  color: var(--text);
+  font-size: 13px;
+  justify-content: space-between;
+}
+.updateHint button {
+  flex: none;
+}
+.updateNotes ul {
+  margin: 8px 0 0;
+  padding-left: 18px;
+}
+.updateNotes li {
+  color: var(--text);
+  font-size: 13px;
+  line-height: 1.65;
+  margin: 5px 0;
+}
+@media (max-width: 620px) {
+  .settingsCard .prefRow.updateStatus {
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: center;
+  }
+  .updateStatus > img {
+    width: 32px;
+    height: 32px;
+  }
+}

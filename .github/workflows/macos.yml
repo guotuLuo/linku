@@ -39,6 +39,7 @@ jobs:
           app="$RUNNER_TEMP/verify/$base/linku.app"
           codesign --verify --deep --strict --verbose=2 "$app"
           cd ..
+          node scripts/check-update.cjs "release/$base.zip"
           LINKU_SCREENSHOTS="$RUNNER_TEMP/appearance" node scripts/desktop-appearance.cjs "$app/Contents/MacOS/linku"
       - uses: actions/upload-artifact@v4
         with:

@@ -4,6 +4,7 @@ import AVFoundation
 
 struct Pairing: View {
     @EnvironmentObject private var store: Store
+    @State private var updates = false
     @State private var scanning = false
     @State private var code = ""
     @State private var manual = false
@@ -15,6 +16,9 @@ struct Pairing: View {
             HStack {
                 Wordmark()
                 Spacer()
+                Button { updates = true } label: {
+                    Image(systemName: "info.circle").frame(width: 44, height: 44)
+                }.tint(.secondary).accessibilityLabel("软件更新")
             }
             .padding(.horizontal, 22)
             .frame(height: 58)
@@ -39,7 +43,7 @@ struct Pairing: View {
             }
             Text(invite == nil ? "连接你的电脑" : "确认连接")
                 .font(.title.bold()).padding(.bottom, 9)
-            Text(invite?.address ?? "在电脑的「设置 › 设备配对」中生成二维码")
+            Text(invite?.address ?? "在电脑的「我 › 设备配对」中生成二维码")
                 .font(.subheadline)
                 .multilineTextAlignment(.center)
                 .foregroundStyle(.secondary)
@@ -85,6 +89,7 @@ struct Pairing: View {
             .padding(.horizontal, 28).padding(.bottom, 24)
         }
         .background(Backdrop())
+        .sheet(isPresented: $updates) { SoftwareUpdate() }
         .fullScreenCover(isPresented: $scanning) {
             ZStack {
                 Camera { value in

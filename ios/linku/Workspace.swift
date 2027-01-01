@@ -208,6 +208,7 @@ private struct DeviceSettings: View {
     @AppStorage("lockOnBackground") private var lock = false
     @State private var remove = false
     @State private var local = false
+    @State private var updates = false
 
     private func permissions(_ access: Access) -> [String] {
         let values = [(access.start == true, "新建"), (access.reply, "续聊"), (access.stop, "停止"),
@@ -252,6 +253,13 @@ private struct DeviceSettings: View {
                             store.problem = "请先在 iPhone 上设置解锁密码。"
                         } else { lock = new }
                     }))
+                    Button { updates = true } label: {
+                        HStack {
+                            Text("软件更新")
+                            Spacer()
+                            Image(systemName: "chevron.right").font(.footnote.bold()).foregroundStyle(.tertiary)
+                        }.contentShape(Rectangle())
+                    }.tint(.primary)
                 }
                 Section {
                     Button(store.online ? "解除配对" : "清除本机连接", role: .destructive) {
@@ -264,6 +272,7 @@ private struct DeviceSettings: View {
             .contentMargins(.bottom, 50, for: .scrollContent)
         }
         .background(Backdrop())
+        .sheet(isPresented: $updates) { SoftwareUpdate() }
         .confirmationDialog(local ? "清除本机连接？" : "解除与电脑的配对？", isPresented: $remove, titleVisibility: .visible) {
             Button(local ? "确认清除" : "确认解除", role: .destructive) {
                 Task { await store.disconnect(onlyHere: local) }

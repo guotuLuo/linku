@@ -184,13 +184,21 @@ internal static class Launcher
             using (var hash = SHA256.Create())
                 id = BitConverter.ToString(hash.ComputeHash(Encoding.UTF8.GetBytes(profile.ToUpperInvariant())));
             // Keep the lock shared with older installations during upgrades.
-            using (var signal = new EventWaitHandle(false, EventResetMode.AutoReset,
-                @"Local\BullBear.Activate." + id, out first)) {
-                if (!first) { signal.Set(); return 0; }
-                if (portable) ImportOnce(profile);
-                int code = Run(profile, signal, args);
-                if (code != 0) Report("桌面进程已退出。请检查程序和工作区权限。若从解压目录启动，请运行 Install-linku.ps1 -UpdateShortcut 后使用工作台快捷方式。", code);
-                return code;
+            // Electron relaunch waits for the host, but its parent launcher can
+            // still be releasing the workspace event. Never bypass that lock.
+            int attempts = args.Length == 1 && args[0] == "--after-update" ? 80 : 0;
+            while (true) {
+                using (var signal = new EventWaitHandle(false, EventResetMode.AutoReset,
+                    @"Local\BullBear.Activate." + id, out first)) {
+                    if (first) {
+                        if (portable) ImportOnce(profile);
+                        int code = Run(profile, signal, args);
+                        if (code != 0) Report("桌面进程已退出。请检查程序和工作区权限。若从解压目录启动，请运行 Install-linku.ps1 -UpdateShortcut 后使用工作台快捷方式。", code);
+                        return code;
+                    }
+                    if (attempts-- <= 0) { signal.Set(); return 0; }
+                }
+                Thread.Sleep(75);
             }
         } catch (Exception ex) {
             Report(ex is InvalidOperationException ? ex.Message :

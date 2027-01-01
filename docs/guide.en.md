@@ -10,6 +10,12 @@ Install and sign in to at least one of the three command-line tools first. linku
 
 Download the ZIP for your platform from the [project page](../README.md). Each release lists the SHA-256 checksums for its files. Before upgrading, finish any running tasks, close linku and [back up your workspace](guide.md#工作区与备份).
 
+### Built-in updates
+
+Install v1.8.0 or later once using the steps below. From then on, open **我 → 软件更新** (your name → Software Update). The default checks GitHub Releases on startup and about every six hours. Downloads are verified against the signed manifest, size and SHA-256. No workspace content or credentials are sent. You can choose to be notified only (仅检查) or check manually (手动).
+
+Click **重启并更新** to restart. If there is a Windows shortcut or a writable Mac app, the default also applies updates on a clean quit. Active tasks, queued messages, drafts, attachments, transfers and terminals postpone installation. Windows keeps the previous folder and redirects matching shortcuts. macOS keeps a hidden backup beside the app. If installation fails, open the release page to update manually. On iPhone, tap the info icon before pairing or open **设备 → 软件更新**. Share the new project link with your Mac and reinstall with Xcode using the same team and bundle identifier.
+
 ### Windows x64
 
 Extract the entire `-win-x64.zip` archive. The Windows build is unsigned. To run it as a portable app, open `linku.exe`. To install it for your account and create a shortcut, open PowerShell in the extracted folder and run

@@ -1,7 +1,7 @@
 {
   "name": "linku",
   "productName": "linku",
-  "version": "1.7.2",
+  "version": "1.8.0",
   "private": true,
   "description": "linku 个人工作台",
   "main": "build/host/desktop.js",
@@ -14,6 +14,7 @@
     "check:adapters": "npm run build && node scripts/check-adapters.cjs",
     "smoke": "npm run build && node scripts/smoke.cjs",
     "dist": "npm run build && node scripts/package.mjs",
+    "sign:update": "node scripts/sign-update.mjs",
     "dist:mac": "npm run build && node scripts/package-mac.mjs",
     "build:relay": "node scripts/build-relay.mjs",
     "smoke:phone": "npm run build && node scripts/phone-desktop.cjs"

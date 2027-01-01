@@ -47,6 +47,7 @@ async function fixture(t, run = async (_spec, name) => '测试回显 ' + name, e
     pair,
     send,
     dir,
+    blocker: () => server.updateBlocker(),
     restart: async (change) => {
       server.close()
       if (change) {
@@ -99,6 +100,29 @@ const sampleText = {
 }
 const sampleImage = { name: '屏幕.png', type: 'image/png', data: 'data:image/png;base64,iVBORw0KGgo=' }
 const free = 'project:free'
+
+test('desktop updates defer to active jobs, queued messages, unsent drafts and attachments', async (t) => {
+  let finish
+  const { own, blocker } = await fixture(t, async () => new Promise((resolve) => (finish = resolve)))
+  assert.equal(blocker(), undefined)
+  await own('save-draft', { key: free, text: '输入中' })
+  assert.match(blocker(), /1 份草稿/)
+  await own('draft-files', { key: free, add: [sampleImage] })
+  await own('save-draft', { key: free, text: '' })
+  assert.match(blocker(), /1 份草稿/)
+  const [image] = (await own('state')).draftFiles[free]
+  await own('draft-files', { key: free, remove: image.id })
+  assert.equal(blocker(), undefined)
+  const { id } = await own('private', plain)
+  await until(() => finish)
+  assert.match(blocker(), /任务/)
+  await own('queue', { id, action: 'add', text: '暂存' })
+  const item = (await getThread(own, id)).queue[0].id
+  await own('queue', { id, action: 'begin-edit', item, text: '暂存' })
+  finish('done')
+  await until(() => /排队/.test(blocker()))
+  assert.equal((await getThread(own, id)).pairs.length, 1)
+})
 
 test('Recent preserves native sessions, keeps the selected folder out of projects and runs a queue in order', async (t) => {
   const desktopDir = fs.realpathSync.native(tmp(t))

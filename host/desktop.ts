@@ -1,6 +1,7 @@
 import { app, BrowserWindow, Menu, dialog, session, safeStorage, powerMonitor, net, shell } from 'electron'
 import path from 'node:path'
 import { start } from './server'
+import { desktopUpdates } from './desktop-updates'
 import { catalog } from './catalog'
 import { preparePath } from './agents'
 import { macMenuTemplate } from './mac-menu'
@@ -8,6 +9,7 @@ import type { ChooseDirectory } from './types'
 import { exportFormats, fileLimits } from '../shared/contracts'
 
 let main: BrowserWindow | undefined, server: Awaited<ReturnType<typeof start>> | undefined
+let updates: ReturnType<typeof desktopUpdates> | undefined
 const partition = 'bullbear-app'
 const isMac = process.platform === 'darwin'
 const profile = process.env.BULLBEAR_DATA
@@ -66,6 +68,7 @@ async function createWindow() {
     icon: path.join(__dirname, 'web/linku.ico'),
     show: false,
     webPreferences: {
+      preload: path.join(__dirname, 'update-preload' + path.extname(__filename)),
       nodeIntegration: false,
       sandbox: true,
       contextIsolation: true,
@@ -143,7 +146,11 @@ else {
         makeCatalog: (installed, accounts) => catalog(installed, accounts, (url, options) => net.fetch(url, options)),
         vault: safeStorage.isEncryptionAvailable() ? safeStorage : undefined,
       })
-      powerMonitor.on('resume', () => server?.resumePhone())
+      updates = desktopUpdates(server.origin, () => main, server.updateBlocker, hidden)
+      powerMonitor.on('resume', () => {
+        server?.resumePhone()
+        if (!hidden && app.isPackaged) updates?.resume()
+      })
       const desktop = session.fromPartition(partition)
       const blobPrefix = 'blob:' + server.origin + '/'
       desktop.setPermissionRequestHandler((_c, permission, reply) =>
@@ -186,5 +193,20 @@ else {
   app.on('activate', () => {
     if (isMac && app.isReady() && server) void createWindow()
   })
-  app.on('before-quit', () => server?.close())
+  let exiting = false
+  app.on('before-quit', (event) => {
+    if (updates?.installing()) {
+      event.preventDefault()
+      return
+    }
+    const pending = !exiting && updates?.onExit()
+    if (pending) {
+      event.preventDefault()
+      exiting = true
+      void pending.finally(() => app.quit())
+      return
+    }
+    updates?.close()
+    server?.close()
+  })
 }

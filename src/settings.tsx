@@ -1,8 +1,10 @@
+import { Updates, UpdateBadge } from './updates'
 import { ChoiceGroup, useSelectionMotion } from './motion'
 import { moveFocus } from './keyboard'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import {
   Archive,
+  ArrowDownCircle,
   ArrowLeft,
   ChartColumn,
   ChevronDown,
@@ -54,6 +56,7 @@ const pages = [
     group: '',
     keywords: '启动 项目 会话 默认引擎 快捷提示 回复用量 侧边栏 时间 团队入口',
   },
+  { id: 'updates', label: '软件更新', icon: ArrowDownCircle, group: '', keywords: '版本 下载 检查更新 自动更新 升级 GitHub' },
   { id: 'archive', label: '已归档会话', icon: Archive, group: '', keywords: '历史 恢复 重命名' },
   {
     id: 'engines',
@@ -151,6 +154,7 @@ export function Settings({ account, data, prefs, save, close, openThread, usageV
     .filter(
       (p) =>
         (p.id !== 'admin' || prefs.teamUI) &&
+        (p.id !== 'updates' || !!window.linkuUpdates) &&
         (p.label + ' ' + p.group + ' ' + p.keywords).toLowerCase().includes(needle)
     )
     .sort((a, b) => Number(b.label.includes(needle)) - Number(a.label.includes(needle)))
@@ -271,6 +275,7 @@ export function Settings({ account, data, prefs, save, close, openThread, usageV
                 >
                   <Icon />
                   {label}
+                  {id === 'updates' && <UpdateBadge />}
                   {id === 'archive' && count > 0 && <span className="archiveCount">{count}</span>}
                 </button>
               </div>
@@ -318,6 +323,7 @@ export function Settings({ account, data, prefs, save, close, openThread, usageV
         <div ref={content} className="settingsContent">
           <div className="settingsInner" key={page}>
             <Banner error={error} />
+            {page === 'updates' && <Updates />}
             {page === 'account' && (
               <AccountPanel
                 name={data.user.name}
