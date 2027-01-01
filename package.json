@@ -1,7 +1,7 @@
 {
   "name": "linku",
   "productName": "linku",
-  "version": "1.7.1",
+  "version": "1.7.2",
   "private": true,
   "description": "linku 个人工作台",
   "main": "build/host/desktop.js",
