@@ -89,10 +89,8 @@
   dialog[open]::backdrop, dialog.settingsDialog[open] {
     animation: fade-layer 155ms ease-out;
   }
-  .settingsInner, .startChat {
-    animation: reveal-layer 180ms var(--settle);
-  }
-  .dialogue > .talkWidth {
+  /* Keep the welcome actions anchored to the composer as content changes. */
+  .settingsInner, .startChat, .dialogue > .talkWidth {
     animation: reveal-copy 140ms ease-out;
   }
   .changesRail, .detailRail {

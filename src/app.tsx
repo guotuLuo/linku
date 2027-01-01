@@ -577,7 +577,12 @@ function SearchPanel({ data, nav, close }: { data: Snapshot; nav: Nav; close: ()
           }}
           onKeyDown={(e) => {
             if (e.nativeEvent.isComposing) return
-            if (e.key === 'Enter') open(index)
+            if (e.key === 'Enter') {
+              // The dialog closes on keydown. Don't let the same Enter also
+              // activate the button that regains focus behind it.
+              e.preventDefault()
+              open(index)
+            }
             if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
               e.preventDefault()
               const n = Math.min(entries.length - 1, Math.max(0, index + (e.key === 'ArrowDown' ? 1 : -1)))
