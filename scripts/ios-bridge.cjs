@@ -199,6 +199,7 @@ async function verify() {
         'personal',
         'folders',
         'history',
+        'imported',
         'model',
         'diff',
         'files',

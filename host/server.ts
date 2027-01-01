@@ -672,12 +672,13 @@ async function start({
       }
       if (req.id !== undefined || (req.op !== 'send' && req.op !== 'models')) {
         requireThat(thread && allowed(dev, thread))
-        requireThat(thread.pairs.length && thread.pairs.at(-1)?.at === req.at, '会话已更新，请刷新', 409)
+        const current = thread.pairs.at(-1)
+        requireThat(current && Math.trunc(current.at) === req.at, '会话已更新，请刷新', 409)
       }
       if (req.op === 'answer') {
         await route(
           'answer',
-          { id: req.id, at: req.at, requestId: req.requestId, answers: req.answers },
+          { id: req.id, at: thread?.pairs.at(-1)?.at, requestId: req.requestId, answers: req.answers },
           user
         )
         return {}
@@ -686,7 +687,7 @@ async function start({
         requireThat(req.op !== 'decide' || typeof req.allow === 'boolean')
         await route(
           'remote-action',
-          { id: req.id, at: req.at, action: req.op, requestId: req.requestId, allow: req.allow },
+          { id: req.id, at: thread?.pairs.at(-1)?.at, action: req.op, requestId: req.requestId, allow: req.allow },
           user
         )
         return {}

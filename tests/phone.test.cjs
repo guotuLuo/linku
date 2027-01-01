@@ -734,6 +734,51 @@ test('phone reconnects on silent network loss, handshake errors and a released s
   assert.equal(link.status().phase, 'off')
 })
 
+test('historical fractional and repeated milliseconds permit scrolling to the oldest turn on iOS', async (t) => {
+  const { own, dir, invite, configure, restart } = await setup(t)
+  await configure()
+  const phone = await invite(true)
+  await phone.pair()
+  const file = path.join(dir, 'workspace.json')
+  const data = JSON.parse(fs.readFileSync(file, 'utf8'))
+  const id = randomUUID()
+  const at = Date.now() - 10000
+  data.threads.push({
+    id,
+    title: '分数时间',
+    engine: 'Codex',
+    privateLocal: true,
+    at,
+    pairs: Array.from({ length: 34 }, (_, i) => ({
+      q: 'turn' + i,
+      a: 'ok',
+      at: at + 0.45,
+      status: 'done',
+      inherited: true,
+    })),
+  })
+  fs.writeFileSync(file, JSON.stringify(data))
+  await restart()
+  const view = await phone.sync(id)
+  const record = view.records.find((r) => r.id === id)
+  assert.equal(record.at, at)
+  let page = view.thread
+  const turns = []
+  while (page) {
+    turns.unshift(...page.turns)
+    assert.ok(turns.length <= 34)
+    if (!page.more) break
+    page = (await phone.sync(id, turns[0].at)).thread
+  }
+  assert.deepEqual(
+    turns.map((p) => p.at),
+    Array.from({ length: 34 }, (_, i) => at - 33 + i)
+  )
+  assert.equal(turns[0].q, 'turn0')
+  assert.equal((await phone.call({ op: 'send', id, at, question: 'next' })).id, id)
+  await until(async () => !(await own('state')).running.length)
+})
+
 test('personal iPhone follows current and future threads and projects, separately from host tool grants', async (t) => {
   const { own, invite, configure, restart } = await setup(t)
   await configure()
@@ -992,7 +1037,11 @@ test('personal iPhone scans three engines, links each native session once and se
   assert.equal((await own('state')).projects.length, 1)
   assert.equal(calls.length, 0)
   for (const [engine, id] of Object.entries(threads)) {
-    const record = (await phone.sync(id)).records.find((r) => r.id === id)
+    const page = await phone.sync(id)
+    const record = page.records.find((r) => r.id === id)
+    assert.ok(Number.isSafeInteger(record.at))
+    assert.equal(record.at, page.thread.turns.at(-1).at)
+    assert.ok(page.thread.turns.every((turn) => Number.isSafeInteger(turn.at)))
     assert.equal((await phone.call({ op: 'send', id, at: record.at, question: 'new question' })).id, id)
     await until(() => calls.some((c) => c[0] === engine))
     const call = calls.at(-1)

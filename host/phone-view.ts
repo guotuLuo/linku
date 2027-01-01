@@ -47,7 +47,7 @@ export function phoneView(
       projectId:
         project && (rights.personal || rights.projects?.includes(project.id)) ? project.id : undefined,
       engine: t.engine,
-      at: last.at,
+      at: Math.trunc(last.at),
       model: last.actualModel || last.model || last.baseModel,
       status: last.status,
       phase: job?.phase,
@@ -73,10 +73,15 @@ export function phoneView(
     const turns: PhoneTurn[] = []
     let i = t.pairs.length - 1,
       remaining = 100000
-    if (before !== undefined) while (i >= 0 && t.pairs[i].at >= before) i--
+    // Older imports may share a fractional file mtime. Normalize on the
+    // wire without rewriting the user's existing history or skipping a page.
+    let next = Number.MAX_SAFE_INTEGER
     for (; i >= 0 && turns.length < 16; i--) {
-      const p = t.pairs[i],
-        text = (p === last && job?.partial) || p.a
+      const p = t.pairs[i]
+      const at = Math.min(Math.trunc(p.at), next - 1)
+      next = at
+      if (before !== undefined && at >= before) continue
+      const text = (p === last && job?.partial) || p.a
       const q = p.q.slice(0, 4000),
         a = text.slice(0, 60000)
       if (q.length + a.length > remaining) break
@@ -84,7 +89,7 @@ export function phoneView(
       turns.unshift({
         q,
         a,
-        at: p.at,
+        at,
         status: p.status,
         changes: rights.diff ? p.review?.count : undefined,
         truncated: q.length !== p.q.length || a.length !== text.length || undefined,

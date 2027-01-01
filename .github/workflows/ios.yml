@@ -69,6 +69,7 @@ jobs:
             ${{ runner.temp }}/updates.png
             ${{ runner.temp }}/personal.png
             ${{ runner.temp }}/history.png
+            ${{ runner.temp }}/imported.png
             ${{ runner.temp }}/folders.png
             ${{ runner.temp }}/model.png
             ${{ runner.temp }}/diff.png

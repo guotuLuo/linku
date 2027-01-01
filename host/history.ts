@@ -8,6 +8,7 @@ import type { Engine, NativeHistory, Turn } from '../shared/contracts'
 import { directoryKey, validHarnessId } from './native-project'
 
 const MiB = 1024 * 1024
+const millis = (at: number) => (Number.isSafeInteger(Math.trunc(at)) && at > 0 ? Math.trunc(at) : 0)
 export const keyOf = (engine: Engine, id: string, account = 'default') =>
   crypto
     .createHash('sha256')
@@ -146,12 +147,20 @@ export function readHistory(
       folder: dir,
       title: (title || pairs[0].q).replace(/\s+/g, ' ').trim().slice(0, 70),
       count: pairs.length,
-      at: time,
+      at: millis(time),
       truncated: truncated || undefined,
       resumable: resumable && path.isAbsolute(dir) && !dir.includes('\0'),
     })
     if (key === tag) {
       result.pairs = pairs.slice(-200)
+      // Missing timestamps fall back to the file mtime. Keep message IDs
+      // distinct even when many turns share the same (fractional) mtime.
+      let next = Number.MAX_SAFE_INTEGER
+      for (let i = result.pairs.length - 1; i >= 0; i--) {
+        const turn = result.pairs[i]
+        turn.at = Math.min(millis(turn.at) || millis(time), next - 1)
+        next = turn.at
+      }
       if (resumable) result.nativeId = id
     }
   }
