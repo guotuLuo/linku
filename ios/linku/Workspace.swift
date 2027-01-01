@@ -1,19 +1,6 @@
 import SwiftUI
 import LocalAuthentication
-
-// The brand is a label. Keep it outside the shared glass button group.
-private extension ToolbarContent {
-    @ToolbarContentBuilder
-    func ungroupedBrand() -> some ToolbarContent {
-        #if compiler(>=6.2)
-        if #available(iOS 26.0, *) {
-            self.sharedBackgroundVisibility(.hidden)
-        } else { self }
-        #else
-        self
-        #endif
-    }
-}
+import AuthenticationServices
 
 struct Workspace: View {
     @EnvironmentObject private var store: Store
@@ -33,26 +20,27 @@ struct Workspace: View {
             }
             .navigationBarTitleDisplayMode(.inline)
             .navigationTitle(store.tab.rawValue)
-            .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
-                    HStack(spacing: 8) {
-                        Image("Mark").resizable().frame(width: 25, height: 25).clipShape(.rect(cornerRadius: 7))
-                        Text(verbatim: "linku").font(.headline.weight(.bold)).tracking(-0.65)
-                    }.accessibilityElement(children: .combine)
-                }.ungroupedBrand()
-                ToolbarItem(placement: .principal) { Color.clear.frame(width: 1, height: 1) }
-                ToolbarItem(placement: .topBarTrailing) {
+            .toolbar(.hidden, for: .navigationBar)
+            .safeAreaInset(edge: .top, spacing: 0) {
+                HStack(spacing: 8) {
+                    Image("Mark").resizable().frame(width: 25, height: 25)
+                        .clipShape(.rect(cornerRadius: 7)).accessibilityHidden(true)
+                    Text(verbatim: "linku").font(.headline.weight(.bold)).tracking(-0.55).fixedSize()
+                    Spacer()
                     Button { store.refresh() } label: {
-                        HStack(spacing: 6) {
+                        HStack(spacing: 7) {
                             Circle().fill(store.online ? Color.green : Color.secondary).frame(width: 7, height: 7)
                             Text(store.online ? "电脑在线" : (store.network != nil ? "离线" : "连接中"))
                             Image(systemName: "arrow.clockwise")
                         }.font(.footnote.weight(.medium)).foregroundStyle(Color.secondary)
+                            .frame(minHeight: 44).contentShape(.rect)
                     }.buttonStyle(.plain).accessibilityLabel("刷新连接")
                 }
+                .padding(.horizontal, 20).padding(.vertical, 3)
+                .background(WorkspacePaper())
             }
             .navigationDestination(for: Store.Screen.self) { screen in
-                Conversation(screen: screen)
+                Conversation(screen: screen).toolbar(.visible, for: .navigationBar)
             }
         }
     }
@@ -126,8 +114,18 @@ private struct Sessions: View {
                 if !query.isEmpty { ContentUnavailableView.search(text: query).onTapGesture { searching = false } }
                 else if pending { ContentUnavailableView("没有待处理的请求", systemImage: "checkmark.circle") }
                 else {
-                    ContentUnavailableView("还没有会话", systemImage: "bubble.left.and.bubble.right",
-                        description: Text(store.canStart ? "点右上角新建会话" : "在电脑「设备配对」中选择允许访问的会话"))
+                    if let provider = store.overview?.provider, store.overview?.rights.personal != true {
+                        ContentUnavailableView {
+                            Label("同步电脑会话", systemImage: "rectangle.on.rectangle")
+                        } description: {
+                            Text("登录电脑上的同一账号即可查看和续聊")
+                        } actions: {
+                            PhoneAccount(provider: provider).buttonStyle(.borderedProminent)
+                        }
+                    } else {
+                        ContentUnavailableView("还没有会话", systemImage: "bubble.left.and.bubble.right",
+                            description: Text(store.canStart ? "点右上角新建会话" : "在电脑「设备配对」中开启全部会话，或选择共享的会话"))
+                    }
                 }
             } else {
                 ScrollView {
@@ -217,6 +215,53 @@ private struct SessionRow: View {
     }
 }
 
+private struct PhoneAccount: View {
+    @EnvironmentObject private var store: Store
+    @Environment(\.webAuthenticationSession) private var browser
+    @State private var working = false
+    @State private var confirm = false
+    let provider: String
+
+    var body: some View {
+        let signedIn = store.overview?.signedIn == true
+        Button {
+            if signedIn { confirm = true } else { connect() }
+        } label: {
+            HStack {
+                Text(signedIn ? "退出账号同步" : (provider == "apple" ? "使用 Apple 登录" : "使用 Google 登录"))
+                if working { ProgressView() }
+            }
+        }
+        .disabled(working || !store.online)
+        .confirmationDialog("退出账号并停止同步？", isPresented: $confirm) {
+            Button("退出账号同步", role: .destructive) { connect(signOut: true) }
+        } message: { Text("手机保留配对，电脑上的会话不受影响。") }
+    }
+
+    private func connect(signOut: Bool = false) {
+        guard !working, let device = store.device else { return }
+        working = true
+        Task {
+            defer { working = false }
+            do {
+                if signOut { _ = try await store.remote(Request(.signOut)) }
+                else {
+                    guard let login = try await store.remote(Request(.signIn)).login else { throw LinkError("请在电脑上登录") }
+                    let url = try login.authorizeURL(provider: provider)
+                    let callback = try await browser.authenticate(using: url, callbackURLScheme: "linku")
+                    // Wait for the foreground refresh after dismissing the sign-in sheet.
+                    for _ in 0..<40 where !store.online { try await Task.sleep(for: .milliseconds(150)) }
+                    guard device.id == store.device?.id else { return }
+                    _ = try await store.remote(login.verification(callback))
+                }
+                store.refresh()
+            } catch ASWebAuthenticationSessionError.canceledLogin { }
+            catch is CancellationError { }
+            catch { store.problem = error.localizedDescription }
+        }
+    }
+}
+
 private struct DeviceSettings: View {
     @EnvironmentObject private var store: Store
     @AppStorage("lockOnBackground") private var lock = false
@@ -251,9 +296,13 @@ private struct DeviceSettings: View {
                     }
                 }
                 if let view = store.overview {
-                    Section("电脑已授权") {
+                    Section("会话与权限") {
+                        LabeledContent("同步范围", value: view.rights.personal == true ? "全部会话和项目" : "指定会话")
+                        if let provider = view.provider, view.signedIn == true || view.rights.personal != true {
+                            PhoneAccount(provider: provider)
+                        }
                         LabeledContent("可见会话", value: "\(view.records.count)")
-                        LabeledContent("可用项目", value: view.projects.isEmpty ? "无" : view.projects.map(\.name).joined(separator: "、"))
+                        LabeledContent("可用项目", value: view.projects.isEmpty ? "无" : "\(view.projects.count) 个")
                         let actions = permissions(view.rights)
                         DisclosureGroup {
                             ForEach(actions, id: \.self) { name in

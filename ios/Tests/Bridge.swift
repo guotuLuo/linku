@@ -8,6 +8,17 @@ struct Bridge {
         let rows = PatchRow.numbered(["+untracked", "@@ -5,2 +7,3 @@", " one", "-two", "+three", "+four",
                                      "\\ No newline", "@@ -19 +42 @@", " context", "@@ broken", "+none"])
         precondition(rows.map(\.number) == [nil, nil, 7, 6, 8, 9, nil, nil, 42, nil, nil])
+        let mock = URL(string: "https://linku-fixture.supabase.co/auth/v1/authorize?provider=apple&redirect_to=linku%3A%2F%2Fphone%2Fsign-in&code_challenge_method=s256&code_challenge=test")!
+        let login = PhoneLogin(ticket: "device-bound", url: mock)
+        let authorize = try login.authorizeURL(provider: "apple")
+        precondition(authorize == mock)
+        precondition((try? login.authorizeURL(provider: "google")) == nil)
+        let verify = try login.verification(URL(string: "linku://phone/sign-in?code=temp-code")!)
+        precondition(verify.ticket == login.ticket && verify.code == "temp-code")
+        for url in ["https://phone/sign-in?code=temp-code", "linku://other/sign-in?code=temp-code",
+                    "linku://phone/sign-in?code=short", "linku://phone/sign-in?code=temp-code&code=duplicate"] {
+            precondition((try? login.verification(URL(string: url)!)) == nil)
+        }
         guard let code = readLine() else { throw LinkError("Missing test invitation") }
         let invitation = try Device.invitation(code)
         precondition(invitation.origin.host == "127.0.0.1")

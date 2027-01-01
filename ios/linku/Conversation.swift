@@ -22,7 +22,7 @@ struct Conversation: View {
     private var writable: Bool {
         if composing {
             return !project.isEmpty && store.overview?.rights.edit == true &&
-                store.overview?.projects.contains(where: { $0.id == project }) == true
+                store.overview?.projects.contains(where: { $0.id == project && $0.tools != false }) == true
         }
         return current?.editable == true
     }

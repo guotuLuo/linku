@@ -26,8 +26,11 @@ export function phoneView(
   }
   if (!terminal || !writes) rights.terminal = false
   const projects = state.projects
-    .filter((p) => !p.retired && rights.projects?.includes(p.id))
-    .map(({ id, name, git }) => ({ id, name, git: rights.diff ? git : undefined }))
+    .filter((p) => !p.retired && (rights.personal || rights.projects?.includes(p.id)))
+    .map(({ id, name, git }) => {
+      const tools = !!rights.projects?.includes(id)
+      return { id, name, git: tools && rights.diff ? git : undefined, tools: tools ? undefined : false }
+    })
   const records: PhoneRecord[] = []
   let thread: PhoneView['thread']
   for (const t of state.threads) {
@@ -41,7 +44,8 @@ export function phoneView(
       id: t.id,
       title: t.title,
       project: project?.name,
-      projectId: project && rights.projects?.includes(project.id) ? project.id : undefined,
+      projectId:
+        project && (rights.personal || rights.projects?.includes(project.id)) ? project.id : undefined,
       engine: t.engine,
       at: last.at,
       model: last.actualModel || last.model || last.baseModel,
@@ -89,7 +93,7 @@ export function phoneView(
     thread = { id: t.id, turns, more: i >= 0 }
   }
   rights.ids = records.map((t) => t.id)
-  rights.projects = projects.map((p) => p.id)
+  rights.projects = projects.filter((p) => p.tools !== false).map((p) => p.id)
   records.sort((a, b) => b.at - a.at)
   return {
     revision,

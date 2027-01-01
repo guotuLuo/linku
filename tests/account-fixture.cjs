@@ -13,6 +13,7 @@ const publishable = 'sb_publishable_' + 'fixture'.repeat(4)
 const expires = () => Math.floor(Date.now() / 1000) + 1800
 
 function cloudMock() {
+  let phoneUser
   let provider = 'google',
     verifier,
     record
@@ -59,13 +60,19 @@ function cloudMock() {
           assert.equal(body.refresh_token, 'refresh-only')
         }
         return Response.json({
-          access_token: 'access-only',
+          access_token: phoneUser ? 'phone-only' : 'access-only',
           token_type: 'bearer',
           refresh_token: 'refresh-only',
           expires_in: 1800,
           expires_at: expires(),
-          user: user(),
+          user: phoneUser || user(),
         })
+      }
+      if (init.headers.get('authorization') === 'Bearer phone-only') {
+        if (name === '/auth/v1/user') return Response.json(phoneUser)
+        assert.equal(name, '/auth/v1/logout')
+        assert.equal(url.searchParams.get('scope'), 'local')
+        return new Response(null, { status: 204 })
       }
       assert.equal(init.headers.get('authorization'), 'Bearer access-only')
       if (name === '/auth/v1/user') return Response.json(user())
@@ -97,7 +104,20 @@ function cloudMock() {
       return Response.json([output])
     },
   }
-  return { account, traffic }
+  function phoneBrowser(value, same = true) {
+    const url = new URL(value)
+    assert.equal(url.origin, origin)
+    assert.equal(url.pathname, '/auth/v1/authorize')
+    assert.equal(url.searchParams.get('redirect_to'), 'linku://phone/sign-in')
+    assert.equal(url.searchParams.get('provider'), provider)
+    assert.equal(url.searchParams.get('code_challenge_method').toLowerCase(), 's256')
+    verifier = url.searchParams.get('code_challenge')
+    phoneUser = user()
+    // An identical e-mail must not resolve to the wrong subject.
+    if (!same) phoneUser.id = '03332dc1-1694-4d7f-b705-3b1e2863f158'
+    return 'one-time-test-code'
+  }
+  return { account, traffic, phoneBrowser }
 }
 
 module.exports = { cloudMock, origin, publishable, vault }

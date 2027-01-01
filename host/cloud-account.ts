@@ -1,5 +1,5 @@
 import type { Session } from '@supabase/auth-js'
-import { randomUUID, randomBytes } from 'node:crypto'
+import { createHash, randomUUID, randomBytes } from 'node:crypto'
 import http from 'node:http'
 import { listenLocal } from './loopback'
 import fs from 'node:fs'
@@ -14,7 +14,14 @@ export interface DesktopAccount {
   request: DesktopFetch
   choose: (save: boolean) => Promise<string | null>
 }
-type Login = { id: string; provider: Provider; email: string; access: string; refresh: string; expires: number }
+type Login = {
+  id: string
+  provider: Provider
+  email: string
+  access: string
+  refresh: string
+  expires: number
+}
 type Config = { origin: string; key: string; providers: Provider[]; login?: Login }
 const uuid = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i
 const providers: Provider[] = ['google', 'apple']
@@ -100,6 +107,16 @@ export class CloudAccount {
   private config?: Config
   private active?: AbortController
   private unreadable = false
+  private phoneLogins = new Map<
+    string,
+    {
+      owner: string
+      ticket: string
+      expires: number
+      auth: Awaited<ReturnType<CloudAccount['auth']>>
+      timer: NodeJS.Timeout
+    }
+  >()
   constructor(
     dir: string,
     private vault: Vault,
@@ -148,6 +165,101 @@ export class CloudAccount {
   }
   cancel() {
     this.active?.abort()
+    for (const id of this.phoneLogins.keys()) this.cancelPhone(id)
+  }
+  phoneIdentity() {
+    const c = this.config
+    if (!c?.login) return
+    const binding = createHash('sha256')
+      .update(JSON.stringify([c.origin, c.login.id]))
+      .digest('hex')
+    return { provider: c.login.provider, binding }
+  }
+  cancelPhone(device: string) {
+    const item = this.phoneLogins.get(device)
+    if (!item) return
+    clearTimeout(item.timer)
+    this.phoneLogins.delete(device)
+    void item.auth.dispose()
+  }
+  // A phone proves account ownership once, inside its existing encrypted device
+  // connection. The SDK holds the PKCE verifier on this desktop. The phone never
+  // receives a desktop session, a refresh token or a cloud profile.
+  async beginPhone(device: string) {
+    const identity = this.phoneIdentity()
+    if (!identity) profileError('请先在电脑上登录')
+    await this.authorize()
+    const c = this.config!
+    if (!c.login || this.phoneIdentity()?.binding !== identity.binding) profileError('电脑账号已变化')
+    const auth = await this.auth(c)
+    const redirectTo = 'linku://phone/sign-in'
+    try {
+      const result = await auth.signInWithOAuth({
+        provider: identity.provider,
+        options: { redirectTo, skipBrowserRedirect: true },
+      })
+      const url = new URL(result.data.url || '')
+      if (
+        url.origin !== c.origin ||
+        url.pathname !== '/auth/v1/authorize' ||
+        url.searchParams.get('redirect_to') !== redirectTo ||
+        url.searchParams.get('code_challenge_method')?.toLowerCase() !== 's256' ||
+        !url.searchParams.has('code_challenge') ||
+        c !== this.config
+      )
+        throw Error()
+      this.cancelPhone(device)
+      const ticket = randomUUID()
+      const timer = setTimeout(() => this.cancelPhone(device), 180000)
+      timer.unref()
+      this.phoneLogins.set(device, {
+        owner: identity.binding,
+        ticket,
+        expires: Date.now() + 180000,
+        auth,
+        timer,
+      })
+      return { ticket, url: url.href }
+    } catch {
+      await auth.dispose()
+      return profileError('无法发起登录，请刷新后再试')
+    }
+  }
+  async confirmPhone(device: string, ticket?: string, code?: string) {
+    const item = this.phoneLogins.get(device),
+      c = this.config
+    if (
+      !c?.login ||
+      !item ||
+      ticket !== item.ticket ||
+      item.expires < Date.now() ||
+      item.owner !== this.phoneIdentity()?.binding ||
+      typeof code !== 'string' ||
+      !/^[a-zA-Z0-9_-]{8,256}$/.test(code)
+    )
+      profileError('登录请求已失效，请重新登录')
+    clearTimeout(item.timer)
+    this.phoneLogins.delete(device)
+    let access: string | undefined
+    try {
+      const result = await item.auth.exchangeCodeForSession(code)
+      access = result.data.session?.access_token
+      if (result.error || !access || access === c.login.access) profileError('手机登录失败')
+      await this.verify(c, result.data.session, c.login.provider, undefined, true)
+      if (this.config !== c || this.phoneIdentity()?.binding !== item.owner) profileError('电脑账号已变化')
+      return item.owner
+    } catch {
+      return profileError('未能验证为电脑上的同一账号，请检查账号和回调地址')
+    } finally {
+      await item.auth.dispose()
+      // This browser session was only needed for identification. Never sign out
+      // the existing desktop session or other devices.
+      if (access && access !== c.login.access)
+        void this.request(c, '/auth/v1/logout?scope=local', {
+          method: 'POST',
+          headers: { authorization: 'Bearer ' + access },
+        }).catch(() => {})
+    }
   }
   private async request(c: Config, route: string, init: RequestInit = {}, signal?: AbortSignal) {
     const url = new URL(route, c.origin)
@@ -189,7 +301,13 @@ export class CloudAccount {
     if (!config.providers.length) profileError('此项目还未启用 Google 或 Apple 登录')
     this.persist(config)
   }
-  private async verify(c: Config, session: Session | null, provider: Provider, signal?: AbortSignal) {
+  private async verify(
+    c: Config,
+    session: Session | null,
+    provider: Provider,
+    signal?: AbortSignal,
+    checkOnly = false
+  ) {
     if (!session?.access_token || !session.refresh_token || !Number.isSafeInteger(session.expires_at))
       profileError('登录已失效，请重新登录')
     const response = await this.request(
@@ -208,6 +326,7 @@ export class CloudAccount {
     )
       profileError('身份提供方不匹配，请重新登录')
     if (signal?.aborted) profileError('登录已取消')
+    if (checkOnly) return
     const email = typeof user.email === 'string' ? user.email.slice(0, 200) : ''
     this.persist({
       ...c,
@@ -261,6 +380,7 @@ export class CloudAccount {
     }
   }
   async logout(forget: boolean) {
+    this.cancel()
     const c = this.config
     this.persist(c && !forget ? { ...c, login: undefined } : undefined)
     if (!c?.login) return
@@ -294,7 +414,9 @@ export class CloudAccount {
       creating = saving && expected === null
     if (op !== 'check' && !creating && (typeof expected !== 'string' || !uuid.test(expected)))
       profileError('请重新检查云端版本')
-    const query = new URLSearchParams({ select: 'revision,updated_at' + (op === 'download' ? ',content' : '') })
+    const query = new URLSearchParams({
+      select: 'revision,updated_at' + (op === 'download' ? ',content' : ''),
+    })
     if (!creating) query.set('owner', 'eq.' + login.id)
     if (expected) query.set('revision', 'eq.' + expected)
     const body = saving

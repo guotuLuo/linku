@@ -131,6 +131,19 @@ export function personalAccount(options: {
     }
   }
   return {
+    phoneIdentity: () => cloud?.phoneIdentity(),
+    cancelPhone: (id: string) => cloud?.cancelPhone(id),
+    async phoneLogin(device: string, ticket?: string, code?: string) {
+      if (!cloud || closed || !cloud.phoneIdentity()) profileError('请先在电脑登录')
+      if (busy) profileError('请等待当前账号操作完成')
+      busy = true
+      try {
+        if (ticket === undefined) return { login: await cloud.beginPhone(device) }
+        return { owner: await cloud.confirmPhone(device, ticket, code) }
+      } finally {
+        busy = false
+      }
+    },
     async run(action: AccountRequest) {
       const lock = action.op !== 'state' && action.op !== 'cancel'
       if (lock && busy) profileError('请等待当前操作完成')

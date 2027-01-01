@@ -67,8 +67,8 @@ async function setup(t, run = async () => '手机测试完成', extra = {}) {
     if (!r.ok) throw Error(String(r.status))
     return r.json()
   }
-  async function invite() {
-    const data = await own('phone-invite', { name: '我的 iPhone' })
+  async function invite(personal = false) {
+    const data = await own('phone-invite', { name: '我的 iPhone', personal })
     const [version, host, id, code] = data.code.split('|')
     assert.equal(version, 'linku1')
     assert.equal(host, origin)
@@ -732,4 +732,90 @@ test('phone reconnects on silent network loss, handshake errors and a released s
   link.resume()
   assert.equal(sockets.length, attempts + 1)
   assert.equal(link.status().phase, 'off')
+})
+
+test('personal iPhone follows current and future threads and projects, separately from host tool grants', async (t) => {
+  const { own, invite, configure, restart } = await setup(t)
+  await configure()
+  const before = await own('private', { engine: 'Codex', question: 'before pairing' })
+  const phone = await invite(true)
+  await phone.pair()
+  const limited = await invite()
+  await limited.pair()
+  const original = await phone.sync(before.id)
+  assert.equal(original.rights.personal, true)
+  assert.equal(original.thread.turns[0].q, 'before pairing')
+  const folder = await own('add-project')
+  const after = await own('private', { engine: 'DSH', question: 'after pairing', projectId: folder.id })
+  const updated = await phone.sync(after.id)
+  assert.deepEqual(new Set(updated.records.map((r) => r.id)), new Set([before.id, after.id]))
+  assert.equal(updated.projects[0].id, folder.id)
+  assert.equal(updated.projects[0].tools, false)
+  assert.equal((await limited.sync()).records.length, 0)
+  assert.equal((await phone.call({ op: 'folder', projectId: folder.id })).status, 403)
+  assert.equal(
+    (await phone.call({ op: 'send', edit: true, engine: 'Codex', projectId: folder.id, question: 'edit' }))
+      .status,
+    403
+  )
+  const msg = await phone.call({ op: 'send', engine: 'Codex', projectId: folder.id, question: 'new' })
+  assert.ok(msg.id)
+  await restart()
+  const next = await phone.sync(msg.id)
+  assert.equal(next.records.length, 3)
+  assert.equal(next.thread.turns[0].q, 'new')
+  await own('remote-rights', { id: phone.id, ids: [] })
+  assert.equal((await phone.sync()).records.length, 0)
+  assert.equal((await phone.call({ op: 'signIn' })).status, 422)
+})
+
+test('verified phone login binds to the exact desktop account and device, no bearer credentials leave desktop', async (t) => {
+  const { cloudMock, origin, publishable } = require('./account-fixture.cjs')
+  const { account, phoneBrowser } = cloudMock()
+  const { own, invite, configure, restart } = await setup(t, undefined, { desktopAccount: account })
+  await configure()
+  const { id } = await own('private', { engine: 'Codex', question: 'only the owner' })
+  const phone = await invite()
+  await phone.pair()
+  const other = await invite()
+  await other.pair()
+  const empty = await phone.sync()
+  await own('account', { op: 'connect', origin, key: publishable })
+  await own('account', { op: 'login', provider: 'apple' })
+  const view = (await phone.call({ op: 'sync', revision: empty.revision })).view
+  assert.equal(view.provider, 'apple')
+  assert.equal(view.records.length, 0)
+  async function begin(same) {
+    const { login } = await phone.call({ op: 'signIn' })
+    assert.ok(login)
+    assert.doesNotMatch(
+      JSON.stringify(login),
+      /access-only|publishable|refresh-only|phone-only|email|code_verifier/
+    )
+    return { op: 'verifySignIn', ticket: login.ticket, code: phoneBrowser(login.url, same) }
+  }
+  const mismatch = await begin(false)
+  assert.equal((await phone.call(mismatch)).status, 422)
+  assert.equal((await phone.sync()).records.length, 0)
+  const correct = await begin(true)
+  assert.equal((await other.call(correct)).status, 422)
+  assert.equal((await phone.call(correct)).status, undefined)
+  assert.equal((await other.sync()).records.length, 0)
+  const owner = await phone.sync(id)
+  assert.equal(owner.signedIn, true)
+  assert.equal(owner.thread.turns[0].q, 'only the owner')
+  assert.equal(owner.rights.approve, false)
+  assert.doesNotMatch(
+    JSON.stringify(owner),
+    /access-only|publishable|refresh-only|phone-only|example.invalid|ownerBinding/
+  )
+  await restart()
+  assert.equal((await phone.sync()).signedIn, true)
+  await phone.call({ op: 'signOut' })
+  assert.equal((await phone.sync()).records.length, 0)
+  assert.equal((await phone.call(correct)).status, 422)
+  assert.equal((await phone.call(await begin(true))).status, undefined)
+  await own('account', { op: 'logout' })
+  assert.equal((await phone.sync()).records.length, 0)
+  assert.equal((await phone.sync()).provider, undefined)
 })

@@ -1,6 +1,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { randomUUID } from 'node:crypto'
+import { personalRights } from './mobile'
 import type { StoredDevice } from './types'
 import {
   newPhoneKey,
@@ -60,7 +61,7 @@ export function phoneLink({ dir, vault, changed, device, accept, handle, disconn
     attempts = 0,
     epoch = randomUUID()
   let wake: (() => void) | undefined
-  let invite: { id: string; name: string; expires: number; key: string } | undefined
+  let invite: { id: string; name: string; expires: number; key: string; personal: boolean } | undefined
   const used = new Map<string, number>()
   const status = (): PhoneStatus => ({ phase, origin: settings?.origin ?? '' })
   const update = (value: PhoneStatus['phase']) => {
@@ -119,7 +120,7 @@ export function phoneLink({ dir, vault, changed, device, accept, handle, disconn
         hash: '',
         phoneKey: vault.encryptString(data.key).toString('base64'),
         expires: Date.now() + 7 * 86400000,
-        rights: { ids: [], reply: false, approve: false, stop: false },
+        rights: pending.personal ? personalRights() : { ids: [], reply: false, approve: false, stop: false },
       })
       response.id = id
     } else {
@@ -274,12 +275,12 @@ export function phoneLink({ dir, vault, changed, device, accept, handle, disconn
       else connect()
       changed()
     },
-    issue(name: string) {
+    issue(name: string, personal = false) {
       if (!settings || phase !== 'online') throw Error('请先连接中转服务')
       const id = randomUUID(),
         expires = Date.now() + 300000,
         key = newPhoneKey()
-      invite = { id, name, expires, key }
+      invite = { id, name, expires, key, personal }
       return { id, code: ['linku1', settings.origin, id, key].join('|'), expires }
     },
     resume() {

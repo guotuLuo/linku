@@ -4,12 +4,22 @@ import path from 'node:path'
 import type { StoredDevice } from './types'
 import type { Thread, RemoteRights } from '../shared/contracts'
 export const emptyRights: RemoteRights = { ids: [], reply: false, approve: false, stop: false }
+export const personalRights = (): RemoteRights => ({
+  personal: true,
+  ids: [],
+  projects: [],
+  reply: true,
+  start: true,
+  models: true,
+  approve: false,
+  stop: false,
+})
 export const allowed = (d: StoredDevice, t: Thread) =>
   d.role === 'mobile' &&
   d.expires > Date.now() &&
   !t.archived &&
-  !t.privateLocal &&
-  !!d.rights?.ids.includes(t.id)
+  ((d.relay === true && d.user === 'owner' && d.rights?.personal === true) ||
+    (!t.privateLocal && !!d.rights?.ids.includes(t.id)))
 export function subscription(obj: unknown) {
   const v = obj as Partial<webpush.PushSubscription> | null
   if (!v || typeof v.endpoint !== 'string' || v.endpoint.length > 3000 || !v.keys) return

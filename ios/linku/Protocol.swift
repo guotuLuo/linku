@@ -5,13 +5,13 @@ import CryptoKit
 // Dates in packets are milliseconds since the Unix epoch.
 struct Access: Decodable, Equatable {
     let reply, approve, stop: Bool
-    let start, edit, answer: Bool?
+    let start, edit, answer, personal: Bool?
     let diff, files, upload, terminal, models: Bool?
 }
 
 struct Project: Decodable, Identifiable {
     let id, name: String
-    let git: Bool?
+    let git, tools: Bool?
 }
 
 struct Approval: Decodable, Identifiable {
@@ -88,6 +88,8 @@ struct Page: Decodable {
 
 struct Overview: Decodable {
     let revision, name: String
+    let provider: String?
+    let signedIn: Bool?
     let expires: Int64
     let rights: Access
     let engines: [String]
@@ -99,6 +101,7 @@ struct Overview: Decodable {
 struct Request: Encodable {
     enum Operation: String, Encodable {
         case pair, sync, send, decide, answer, stop, logout
+        case signIn, verifySignIn, signOut
         case models, diff, folder, preview, download, upload, terminal
     }
     let request = UUID().uuidString.lowercased()
@@ -106,6 +109,7 @@ struct Request: Encodable {
     var epoch: String?
     var time: Int64?
     var key, id, revision: String?
+    var ticket, code: String?
     var before, at: Int64?
     var question, engine, projectId, requestId: String?
     var edit, allow: Bool?
@@ -175,7 +179,37 @@ struct ShellOutput: Decodable {
     let revision: String
 }
 
+struct PhoneLogin: Decodable {
+    let ticket: String
+    let url: URL
+
+    func authorizeURL(provider: String) throws -> URL {
+        let parts = URLComponents(url: url, resolvingAgainstBaseURL: false)
+        func param(_ key: String) -> String? { parts?.queryItems?.first { $0.name == key }?.value }
+        guard url.scheme == "https", url.host?.hasSuffix(".supabase.co") == true,
+              url.user == nil, url.password == nil, url.port == nil, url.fragment == nil,
+              url.path == "/auth/v1/authorize", ["google", "apple"].contains(provider),
+              param("provider") == provider, param("redirect_to") == "linku://phone/sign-in",
+              param("code_challenge_method")?.lowercased() == "s256", param("code_challenge") != nil
+        else { throw LinkError("登录地址无效") }
+        return url
+    }
+
+    func verification(_ callback: URL) throws -> Request {
+        guard callback.scheme == "linku", callback.host == "phone", callback.path == "/sign-in",
+              callback.port == nil, callback.fragment == nil, callback.user == nil, callback.password == nil,
+              let params = URLComponents(url: callback, resolvingAgainstBaseURL: false)?.queryItems,
+              params.count == 1, params[0].name == "code", let code = params[0].value,
+              (8...256).contains(code.utf8.count) else { throw LinkError("未能完成登录，请核对电脑账号") }
+        var request = Request(.verifySignIn)
+        request.ticket = ticket
+        request.code = code
+        return request
+    }
+}
+
 struct Response: Decodable {
+    let login: PhoneLogin?
     let request, epoch: String
     let time: Int64
     let id, error: String?

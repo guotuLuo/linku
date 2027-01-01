@@ -43,33 +43,54 @@ export function Rights({ device, data, save }: { device: Device; data: Snapshot;
   return (
     <details className="statBlock deviceRights">
       <summary>
-        {device.relay ? '会话与权限' : '任务授权'} · {device.rights?.ids.length || 0}
+        {device.relay ? '会话与权限' : '任务授权'} ·{' '}
+        {device.rights?.personal ? '全部' : device.rights?.ids.length || 0}
       </summary>
       <small>
         {device.seen ? '最近在线 ' + stamp(device.seen) : ''} {device.notifications ? ' · 已开启通知' : ''}
       </small>
       <fieldset disabled={saving}>
-        <div className="pickList">
-          {tasks.map((t) => (
-            <label className="pinLine" key={t.id}>
-              <input
-                type="checkbox"
-                checked={rights.ids.includes(t.id)}
-                onChange={(e) =>
-                  change({
-                    ids: e.target.checked ? [...rights.ids, t.id] : rights.ids.filter((k) => k !== t.id),
-                  })
-                }
-              />
-              <span className="clip">{t.title}</span> <small>{t.engine}</small>
-            </label>
-          ))}
-          {!tasks.length && <small>暂无可授权会话</small>}
-        </div>
+        {device.relay && data.phone?.personalAvailable && (
+          <label className="pinLine">
+            <input
+              type="checkbox"
+              checked={!!rights.personal}
+              onChange={(e) =>
+                change(
+                  e.target.checked
+                    ? { personal: true, reply: true, start: true, models: true }
+                    : { personal: false }
+                )
+              }
+            />
+            同步全部会话和项目
+          </label>
+        )}
+        {!rights.personal && (
+          <div className="pickList">
+            {tasks.map((t) => (
+              <label className="pinLine" key={t.id}>
+                <input
+                  type="checkbox"
+                  checked={rights.ids.includes(t.id)}
+                  onChange={(e) =>
+                    change({
+                      ids: e.target.checked ? [...rights.ids, t.id] : rights.ids.filter((k) => k !== t.id),
+                    })
+                  }
+                />
+                <span className="clip">{t.title}</span> <small>{t.engine}</small>
+              </label>
+            ))}
+            {!tasks.length && <small>暂无可授权会话</small>}
+          </div>
+        )}
         <small>
-          {device.relay
-            ? '手机可查看所选会话的问答，附件原件保留在电脑。'
-            : '所选会话将同步最新一轮问答。允许审批时还会显示请求内容。'}
+          {rights.personal
+            ? '包含新增和导入的会话，可在手机添加项目、导入本机记录。归档、草稿和附件原件不共享。'
+            : device.relay
+              ? '手机可查看所选会话的问答，附件原件保留在电脑。'
+              : '所选会话将同步最新一轮问答。允许审批时还会显示请求内容。'}
         </small>
         <div className="rightOptions">
           {device.relay && permission('start', '新建会话')}
@@ -82,7 +103,9 @@ export function Rights({ device, data, save }: { device: Device; data: Snapshot;
         </div>
         {device.relay && projects.length > 0 && (
           <details className="phoneProjects">
-            <summary>授权项目 · {rights.projects?.length || 0}</summary>
+            <summary>
+              {rights.personal ? '项目工具权限' : '授权项目'} · {rights.projects?.length || 0}
+            </summary>
             <div className="pickList">
               {projects.map((p) => (
                 <label className="pinLine" key={p.id}>
@@ -101,7 +124,11 @@ export function Rights({ device, data, save }: { device: Device; data: Snapshot;
                 </label>
               ))}
             </div>
-            <small>只对所选项目生效，项目中的其他会话仍会保密。</small>
+            <small>
+              {rights.personal
+                ? '下列操作仅对勾选的项目开放。'
+                : '只对所选项目生效，项目中的其他会话仍会保密。'}
+            </small>
             <div className="rightOptions">
               {data.canEditProjects && permission('edit', '允许在所选项目中按轮编辑')}
               {permission('files', '浏览和下载项目文件')}
@@ -120,6 +147,7 @@ export function Rights({ device, data, save }: { device: Device; data: Snapshot;
             onClick={() =>
               change({
                 ids: [],
+                personal: false,
                 projects: [],
                 start: false,
                 edit: false,

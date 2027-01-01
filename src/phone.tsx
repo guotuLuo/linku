@@ -19,6 +19,7 @@ export function PhonePanel({ data, save, status }: { data: Snapshot; save: Save;
     [origin, address] = useState(status.origin),
     [token, update] = useState(''),
     [name, rename] = useState('我的 iPhone'),
+    [personal, trust] = useState(false),
     [error, fail] = useState(''),
     [copied, copy] = useState(false),
     [busy, wait] = useState(false),
@@ -32,6 +33,7 @@ export function PhonePanel({ data, save, status }: { data: Snapshot; save: Save;
     if (!invite) return
     if (consumed) {
       acknowledge(invite.id)
+      trust(false)
       set(null)
       return
     }
@@ -69,7 +71,7 @@ export function PhonePanel({ data, save, status }: { data: Snapshot; save: Save;
   }
   function pair() {
     return perform(async () => {
-      const result = await api('phone-invite', { name })
+      const result = await api('phone-invite', { name, personal: personal && !!status.personalAvailable })
       copy(false)
       acknowledge('')
       set({
@@ -165,8 +167,18 @@ export function PhonePanel({ data, save, status }: { data: Snapshot; save: Save;
             {paired ? (
               <div className="phoneSuccess">
                 <Check size={17} />
-                配对成功，在下方选择可访问的会话。
-                <button className="text" onClick={() => acknowledge('')}>
+                {data.devices.find((d) => d.id === (invite?.id || pairedId))?.rights?.personal
+                  ? '已配对，正在同步全部会话。'
+                  : status.provider
+                    ? '在手机「设备」中登录同一账号即可同步全部会话。'
+                    : '配对成功，在下方设置会话与权限。'}
+                <button
+                  className="text"
+                  onClick={() => {
+                    acknowledge('')
+                    trust(false)
+                  }}
+                >
                   再添加
                 </button>
               </div>
@@ -174,7 +186,7 @@ export function PhonePanel({ data, save, status }: { data: Snapshot; save: Save;
               <div className="phoneCode">
                 <img alt="手机远程配对二维码" src={invite.qr} />
                 <div>
-                  <strong>用 iPhone 扫码</strong>
+                  <strong>{personal ? '仅用自己的 iPhone 扫码' : '用 iPhone 扫码'}</strong>
                   <p>在 linku App 内扫描。二维码 5 分钟内有效，仅可使用一次。</p>
                   <button
                     className="outline"
@@ -215,7 +227,25 @@ export function PhonePanel({ data, save, status }: { data: Snapshot; save: Save;
                     配对手机
                   </button>
                 </div>
-                <small>仅同步你授权的会话。每次配对有效期 7 天。</small>
+                {status.personalAvailable && (
+                  <label className="pinLine">
+                    <input
+                      type="checkbox"
+                      checked={personal}
+                      disabled={busy}
+                      onChange={(e) => trust(e.target.checked)}
+                    />
+                    信任这台 iPhone
+                  </label>
+                )}
+                <small>
+                  {personal
+                    ? '扫码后可查看和续聊全部未归档会话，含新会话与导入记录，并可添加项目。'
+                    : status.provider
+                      ? '手机登录同一账号后可同步全部会话，也可手动选择。'
+                      : '配对后手动选择共享的会话。'}
+                  配对有效期 7 天。
+                </small>
               </>
             )}
           </div>

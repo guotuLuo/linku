@@ -13,9 +13,10 @@ struct ToolLauncher: View {
 
     private var projects: [Project] {
         guard let view = store.overview else { return [] }
-        if let session { return view.projects.filter { $0.id == session.projectId } }
-        if let projectId { return view.projects.filter { $0.id == projectId } }
-        return view.projects.filter {
+        let authorized = view.projects.filter { $0.tools != false }
+        if let session { return authorized.filter { $0.id == session.projectId } }
+        if let projectId { return authorized.filter { $0.id == projectId } }
+        return authorized.filter {
             view.rights.files == true || view.rights.terminal == true || (view.rights.diff == true && $0.git == true)
         }
     }

@@ -14,6 +14,8 @@ import type {
 } from './contracts'
 
 export interface PhoneStatus {
+  personalAvailable?: boolean
+  provider?: 'google' | 'apple'
   origin: string
   phase: 'off' | 'connecting' | 'online' | 'offline' | 'occupied' | 'refused'
 }
@@ -45,12 +47,14 @@ export interface PhoneTurn {
   truncated?: boolean
 }
 export interface PhoneView {
+  provider?: 'google' | 'apple'
+  signedIn?: boolean
   revision: string
   name: string
   expires: number
   rights: RemoteRights
   engines: Engine[]
-  projects: { id: string; name: string; git?: boolean }[]
+  projects: { id: string; name: string; git?: boolean; tools?: boolean }[]
   records: PhoneRecord[]
   thread?: { id: string; turns: PhoneTurn[]; more: boolean }
 }
@@ -72,6 +76,7 @@ export interface PhoneModels {
   serviceTier?: ServiceTier
 }
 export interface PhoneResult {
+  login?: { ticket: string; url: string }
   view?: PhoneView
   id?: string
   models?: PhoneModels
@@ -95,6 +100,9 @@ export interface PhoneRequest {
   revision?: string
   op:
     | 'pair'
+    | 'signIn'
+    | 'verifySignIn'
+    | 'signOut'
     | 'sync'
     | 'send'
     | 'decide'
@@ -108,6 +116,8 @@ export interface PhoneRequest {
     | 'download'
     | 'upload'
     | 'terminal'
+  ticket?: string
+  code?: string
   source?: string
   choice?: string
   effort?: Effort

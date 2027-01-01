@@ -298,6 +298,29 @@ async function start({
       )
   }
   const mobileProjects = phoneWorkspace(dir)
+  const personalPhones = !environment.BULLBEAR_POLICY_FILE && !org.sso && !policy.requireSSO
+  function resetPhoneAccess(dev: StoredDevice) {
+    personal.cancelPhone(dev.id)
+    delete dev.ownerBinding
+    dev.rights = { ...emptyRights, ids: [] }
+    mobileProjects.drop(dev.id)
+  }
+  function reconcilePhoneAccounts() {
+    const identity = personal.phoneIdentity()
+    let dirty = false
+    for (const dev of state.devices) {
+      if (
+        (dev.rights?.personal &&
+          (!personalPhones || !dev.relay || dev.role !== 'mobile' || dev.user !== 'owner')) ||
+        (dev.ownerBinding && dev.ownerBinding !== identity?.binding)
+      ) {
+        resetPhoneAccess(dev)
+        dirty = true
+      }
+    }
+    if (dirty) commit()
+  }
+  reconcilePhoneAccounts()
   const terminal = terminals(),
     writers = new Set<string>()
   // Only the live host holds grants. A restored, imported or forked thread is a different object.
@@ -364,7 +387,10 @@ async function start({
     for (const d of state.devices) if (d.rights) d.rights.ids = d.rights.ids.filter((key) => key !== id)
   }
   function removeDevices(devices: StoredDevice[]) {
-    for (const device of devices) if (device.relay) mobileProjects.drop(device.id)
+    for (const device of devices) if (device.relay) {
+      mobileProjects.drop(device.id)
+      personal.cancelPhone(device.id)
+    }
     const members = new Set(devices.filter((d) => d.role === 'member' && !d.realm).map((d) => d.user))
     state.devices = state.devices.filter((d) => !devices.includes(d))
     for (const a of state.agents)
@@ -419,6 +445,10 @@ async function start({
       : undefined
   async function phoneOperation(dev: StoredDevice, req: PhoneRequest, check: () => void) {
     const user: User = { id: dev.user, name: dev.name, role: 'mobile', device: dev.id }
+    if (dev.ownerBinding && dev.ownerBinding !== personal.phoneIdentity()?.binding) {
+      resetPhoneAccess(dev)
+      commit()
+    }
     if (!dev.seen || Date.now() - dev.seen > 60_000) {
       dev.seen = Date.now()
       structural = ++state.seq
@@ -431,18 +461,22 @@ async function start({
       const revision = epoch + '-' + state.seq + '-' + (req.id || '')
       if (req.before === undefined && req.revision === revision) return {}
       return {
-        view: phoneView(
-          state,
-          dev,
-          jobs,
-          revision,
-          engines.filter((e) => enabled(e) && !!installed[e]),
-          policy.remoteApprovals !== false,
-          policy.writes !== false,
-          req.id,
-          req.before,
-          policy.terminal !== false
-        ),
+        view: {
+          provider: personalPhones ? personal.phoneIdentity()?.provider : undefined,
+          signedIn: dev.ownerBinding ? true : undefined,
+          ...phoneView(
+            state,
+            dev,
+            jobs,
+            revision,
+            engines.filter((e) => enabled(e) && !!installed[e]),
+            policy.remoteApprovals !== false,
+            policy.writes !== false,
+            req.id,
+            req.before,
+            policy.terminal !== false
+          ),
+        },
       }
     }
     requireThat(
@@ -452,6 +486,9 @@ async function start({
         'answer',
         'decide',
         'logout',
+        'signIn',
+        'verifySignIn',
+        'signOut',
         'diff',
         'models',
         'folder',
@@ -470,6 +507,27 @@ async function start({
       }
       const rights = dev.rights
       requireThat(rights)
+      if (req.op === 'signIn' || req.op === 'verifySignIn' || req.op === 'signOut') {
+        requireThat(personalPhones && dev.relay && dev.user === 'owner')
+        if (req.op === 'signOut') {
+          requireThat(dev.ownerBinding)
+          resetPhoneAccess(dev)
+          commit()
+          return {}
+        }
+        requireThat(!rights.personal && !dev.ownerBinding, '此手机已开启全部会话', 409)
+        const verify = req.op === 'verifySignIn'
+        requireThat(!verify || (typeof req.ticket === 'string' && typeof req.code === 'string'))
+        const result = await personal.phoneLogin(dev.id, verify ? req.ticket : undefined, req.code)
+        check()
+        requireThat(dev.rights === rights && !closing, '设备权限已变化，请重新登录', 409)
+        if (result.login) return { login: result.login }
+        requireThat(result.owner && result.owner === personal.phoneIdentity()?.binding)
+        dev.ownerBinding = result.owner
+        dev.rights = { ...rights, personal: true, start: true, reply: true, models: true }
+        commit()
+        return {}
+      }
       const thread = state.threads.find((t) => t.id === req.id)
       if (['diff', 'folder', 'preview', 'download', 'upload', 'terminal'].includes(req.op)) {
         const snapshot = req.op === 'diff' && req.scope !== 'project'
@@ -498,7 +556,8 @@ async function start({
         verify()
         if (req.op === 'diff') {
           requireThat(rights.diff)
-          const turn = snapshot && req.scope === 'turn' ? thread?.pairs.find((p) => p.at === req.at) : undefined
+          const turn =
+            snapshot && req.scope === 'turn' ? thread?.pairs.find((p) => p.at === req.at) : undefined
           const baseline = thread && jobs.get(thread.id)?.baseline
           const live =
             turn && turn === thread?.pairs.at(-1) && baseline && rights.projects?.includes(project.id)
@@ -543,7 +602,11 @@ async function start({
         requireThat(thread.pairs.length && thread.pairs.at(-1)?.at === req.at, '会话已更新，请刷新', 409)
       }
       if (req.op === 'answer') {
-        await route('answer', { id: req.id, at: req.at, requestId: req.requestId, answers: req.answers }, user)
+        await route(
+          'answer',
+          { id: req.id, at: req.at, requestId: req.requestId, answers: req.answers },
+          user
+        )
         return {}
       }
       if (req.op === 'stop' || req.op === 'decide') {
@@ -569,8 +632,13 @@ async function start({
           requireThat(rights.reply && allowed(dev, thread) && thread.projectId === projectId)
           requireThat(thread.pairs.at(-1) === last && !thread.queue?.length, '会话或队列已更新', 409)
         } else {
-          requireThat(rights.start && (!projectId || rights.projects?.includes(projectId)))
-          requireThat(rights.ids.length < 100, '请先在电脑上整理手机授权的会话', 409)
+          requireThat(
+            rights.start &&
+              (!projectId ||
+                rights.projects?.includes(projectId) ||
+                (rights.personal && state.projects.some((p) => p.id === projectId && !p.retired)))
+          )
+          requireThat(rights.personal || rights.ids.length < 100, '请先在电脑上整理手机授权的会话', 409)
         }
         if (edit)
           requireThat(
@@ -595,7 +663,9 @@ async function start({
       ) {
         requireThat(rights.models && enabled(engine) && installed[engine])
         requireThat(!projectId || state.projects.some((p) => p.id === projectId && !p.retired))
-        const locked = projectId ? state.presets?.find((p) => p.projectId === projectId && p.locked) : undefined
+        const locked = projectId
+          ? state.presets?.find((p) => p.projectId === projectId && p.locked)
+          : undefined
         const activeCatalog = models
         let list = await activeCatalog.list(engine)
         let unavailable = false
@@ -667,7 +737,9 @@ async function start({
   }
   function userFor(key: string): User {
     if (key === ownerKey) return { ...hostUser, name: state.name }
-    const dev = state.devices.find((x) => !x.relay && x.hash === hash(key) && x.expires > Date.now() && deviceAllowed(x))
+    const dev = state.devices.find(
+      (x) => !x.relay && x.hash === hash(key) && x.expires > Date.now() && deviceAllowed(x)
+    )
     if (dev && (!dev.seen || Date.now() - dev.seen > 60000)) {
       dev.seen = Date.now()
       structural = ++state.seq
@@ -838,7 +910,9 @@ async function start({
       editGrants: host ? state.threads.filter(canEdit).map((t) => t.id) : undefined,
       accounts: host ? state.accounts.map(({ id, name }) => ({ id, name })) : [],
       remoteReady: host && !!remote,
-      phone: host ? phones?.status() : undefined,
+      phone: host && phones ? {
+        ...phones.status(), personalAvailable: personalPhones, provider: personalPhones ? personal.phoneIdentity()?.provider : undefined,
+      } : undefined,
       engines: host ? engines.filter(enabled).map((name) => ({ name, found: !!installed[name] })) : [],
       running: host ? [...jobs.keys()] : [],
       activity: host ? Object.fromEntries(Array.from(jobs, ([k, ctl]) => [k, ctl.progress])) : {},
@@ -1189,7 +1263,12 @@ async function start({
     if (api === 'state') return snapshot(user)
     if (api === 'account') {
       requireThat(host && self && !closing)
-      return personal.run(b as AccountRequest)
+      const result = await personal.run(b as AccountRequest)
+      if (['login', 'logout', 'forget'].includes(b.op as string)) {
+        reconcilePhoneAccounts()
+        structural = ++state.seq
+      }
+      return result
     }
     if (api === 'codex-views') {
       requireThat(host && viewEnabled && !closing)
@@ -1335,7 +1414,8 @@ async function start({
       if(api==='phone-invite'){
         pairs.clear()
         const name=clean(b.name,28)
-        try{return phones.issue(name)}catch(e){invalid(errorMessage(e),409)}
+        requireThat(b.personal !== true || personalPhones)
+        try{return phones.issue(name, b.personal === true)}catch(e){invalid(errorMessage(e),409)}
       }
       requireThat(b.action==='configure'||b.action==='start'||b.action==='stop')
       try {phones.control(b.action,b.origin,b.token)}catch{invalid('请检查中转地址和连接密钥',422)}
@@ -1362,7 +1442,11 @@ async function start({
         '请选择可用项目',
         422
       )
+      requireThat(b.personal !== true || (personalPhones && dev.relay && dev.user === 'owner'))
+      personal.cancelPhone(dev.id)
+      if (b.personal !== true) delete dev.ownerBinding
       dev.rights = {
+        ...(b.personal === true ? { personal: true } : {}),
         ...(dev.relay
           ? {
               diff: b.diff === true,
@@ -3214,7 +3298,7 @@ async function start({
           t.recentFolder = recentFolder
           delete state.recentDraft
         }
-        if (newPhoneThread?.rights) newPhoneThread.rights.ids.unshift(t.id)
+        if (newPhoneThread?.rights && !newPhoneThread.rights.personal) newPhoneThread.rights.ids.unshift(t.id)
         state.threads.unshift(t)
       }
       if (attachments && !pending && !retry && state.draftFiles) delete state.draftFiles[key]

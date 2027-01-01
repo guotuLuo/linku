@@ -53,7 +53,9 @@ export interface User {
   device?: string
 }
 export interface RemoteRights {
-  /** Personal relay only. Project grants allow starting new threads, not reading old ones. */
+  /** A trusted personal iPhone sees existing and future sessions. Sensitive tools
+   * still require explicit project grants. Never accepted for web devices. */
+  personal?: boolean
   start?: boolean
   projects?: string[]
   edit?: boolean
@@ -520,7 +522,7 @@ export interface Api {
   pair: Endpoint<{ name: string; role: DeviceRole }, Invite>
   'cancel-pair': Endpoint<Empty>
   'phone-connect': Endpoint<{ action: 'configure' | 'start' | 'stop'; origin?: string; token?: string }>
-  'phone-invite': Endpoint<{ name: string }, { id: string; code: string; expires: number }>
+  'phone-invite': Endpoint<{ name: string; personal?: boolean }, { id: string; code: string; expires: number }>
   'remote-rights': Endpoint<ById & RemoteRights>
   'remote-action': Endpoint<
     ById & {
