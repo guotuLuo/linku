@@ -123,6 +123,7 @@ function Row({ label, detail, children }: { label: string; detail?: string; chil
 
 interface SettingsProps {
   account?: boolean
+  updates?: number
   usageView: (enabled: boolean) => void
   data: Snapshot
   prefs: Preferences
@@ -130,8 +131,8 @@ interface SettingsProps {
   close: () => void
   openThread: (id: string) => void
 }
-export function Settings({ account, data, prefs, save, close, openThread, usageView }: SettingsProps) {
-  const [page, select] = useState<Page>(account ? 'account' : 'general')
+export function Settings({ account, updates, data, prefs, save, close, openThread, usageView }: SettingsProps) {
+  const [page, select] = useState<Page>(updates ? 'updates' : account ? 'account' : 'general')
   const rail = useRef<HTMLElement>(null)
   useSelectionMotion(rail, page, 'button[aria-current=page]')
   useEffect(() => {
@@ -166,6 +167,9 @@ export function Settings({ account, data, prefs, save, close, openThread, usageV
     search('')
     content.current?.scrollTo(0, 0)
   }
+  useEffect(() => {
+    if (updates) navigate('updates')
+  }, [updates])
   useEffect(() => {
     function shortcut(e: KeyboardEvent) {
       if (e.isComposing || e.ctrlKey || e.altKey || e.metaKey) return

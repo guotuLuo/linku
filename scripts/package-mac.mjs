@@ -101,3 +101,16 @@ digest.update(await fs.readFile(zip))
 console.log('macOS',arch+':',join(dest,'linku.app'))
 console.log('ZIP:',zip)
 console.log('SHA-256:',digest.digest('hex'))
+
+// The ZIP stays compatible with the v1.8.0 signed updater. The first install
+// should expose only the app and the standard Applications drop target.
+const imageRoot=join(stage,'disk-image')
+const dmg=zip.replace(/\.zip$/,'.dmg')
+await fs.mkdir(imageRoot)
+execFileSync('/usr/bin/ditto',[app,join(imageRoot,'linku.app')])
+await fs.symlink('/Applications',join(imageRoot,'Applications'))
+execFileSync('/usr/bin/hdiutil',['create','-ov','-format','UDZO','-fs','HFS+',
+  '-volname','linku '+pkg.version,'-srcfolder',imageRoot,dmg],{stdio:'inherit'})
+execFileSync('/usr/bin/hdiutil',['verify',dmg],{stdio:'inherit'})
+console.log('DMG:',dmg)
+console.log('SHA-256:',createHash('sha256').update(await fs.readFile(dmg)).digest('hex'))

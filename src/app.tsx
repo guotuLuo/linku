@@ -100,7 +100,7 @@ type Nav = (page: Route['page'], id?: string | null, initial?: InitialChat) => v
 type Modal =
   | { type: 'editor'; agent: EditableAgent | null }
   | { type: 'search' | 'desk' }
-  | { type: 'settings'; account?: boolean }
+  | { type: 'settings'; account?: boolean; updates?: number }
   | { type: 'delete'; id: string }
 type Open = (id: string) => void
 type Edit = (agent: EditableAgent | null) => void
@@ -640,6 +640,13 @@ function Workspace({
   const [modal, setModal] = useState<Modal | null>(null),
     [drawer, setDrawer] = useState(false),
     [warning, setWarning] = useState('')
+  useEffect(() => {
+    if (!host) return
+    return window.linkuUpdates?.onOpen(() => {
+      setDrawer(false)
+      setModal({ type: 'settings', updates: Date.now() })
+    })
+  }, [host])
   const [fold, setFold] = useState(false),
     [projectsFolded, setProjectsFolded] = useState(false),
     [collapsed, setCollapsed] = useState(false),
@@ -1569,6 +1576,7 @@ function Workspace({
       {modal?.type === 'settings' && (
         <WorkbenchSettings
           account={modal.account}
+          updates={modal.updates}
           {...{ data, prefs, save, close, usageView }}
           openThread={(id) => {
             close()

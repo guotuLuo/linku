@@ -318,3 +318,25 @@ test('a stale or replaced release cannot evict the last trusted update', async (
   await u.onExit()
   assert.deepEqual(u.installations, [false])
 })
+
+test('a mounted Mac copy can check or reveal its actual app but cannot silently install', async (t) => {
+  let reveals = 0
+  const u = fixture(t, {
+    target: 'mac-arm64',
+    needsInstall: true, onExit: false, location: '/Volumes/linku/linku.app',
+    reveal() { reveals++ },
+  })
+  await u.start()
+  await u.send('check')
+  const state = await u.wait('available')
+  assert.equal(state.needsInstall, true)
+  assert.equal(state.location, '/Volumes/linku/linku.app')
+  await u.send('reveal')
+  assert.equal(reveals, 1)
+  await u.send('download')
+  await u.send('restart')
+  assert.equal(u.onExit(), undefined)
+  assert.deepEqual(u.calls, [feedUrl])
+  assert.deepEqual(u.installations, [])
+  assert.equal(u.quits(), 0)
+})

@@ -35,12 +35,28 @@ jobs:
           base="linku-$(node -p "require('./package.json').version")-mac-arm64"
           cd release
           shasum -a 256 "$base.zip" | tee "$base.zip.sha256"
+          shasum -a 256 "$base.dmg" | tee "$base.dmg.sha256"
+          mount="$RUNNER_TEMP/linku-disk"
+          hdiutil attach -readonly -nobrowse -noverify -mountpoint "$mount" "$base.dmg"
+          trap 'hdiutil detach "$mount"' EXIT
+          test "$(readlink "$mount/Applications")" = "/Applications"
+          codesign --verify --deep --strict --verbose=2 "$mount/linku.app"
           ditto -x -k "$base.zip" "$RUNNER_TEMP/verify"
           app="$RUNNER_TEMP/verify/$base/linku.app"
           codesign --verify --deep --strict --verbose=2 "$app"
+          cmp "$mount/linku.app/Contents/Resources/app.asar" "$app/Contents/Resources/app.asar"
           cd ..
           node scripts/check-update.cjs "release/$base.zip"
           LINKU_SCREENSHOTS="$RUNNER_TEMP/appearance" node scripts/desktop-appearance.cjs "$app/Contents/MacOS/linku"
+      - name: Verify upgrade from the pre-updater Mac release
+        run: |
+          base="linku-$(node -p "require('./package.json').version")-mac-arm64"
+          curl -fLsS --retry 3 --max-time 180 -o "$RUNNER_TEMP/previous.zip" "https://github.com/guotuLuo/linku/releases/download/v1.6.0/linku-1.6.0-mac-arm64.zip"
+          echo "7263deedad42105f1029534a991edca1ac93d1fc19170315ad68839ecd90bdb0  $RUNNER_TEMP/previous.zip" | shasum -a 256 -c -
+          ditto -x -k "$RUNNER_TEMP/previous.zip" "$RUNNER_TEMP/previous"
+          previous="$RUNNER_TEMP/previous/linku-1.6.0-mac-arm64/linku.app"
+          codesign --verify --deep --strict "$previous"
+          node scripts/check-mac-launch.cjs "$previous" "$RUNNER_TEMP/verify/$base/linku.app"
       - uses: actions/upload-artifact@v4
         with:
           name: mac-arm64
@@ -50,6 +66,8 @@ jobs:
           path: |
             release/linku-*-mac-arm64.zip
             release/linku-*-mac-arm64.zip.sha256
+            release/linku-*-mac-arm64.dmg
+            release/linku-*-mac-arm64.dmg.sha256
       - uses: actions/upload-artifact@v4
         if: always()
         with:

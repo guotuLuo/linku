@@ -2,12 +2,13 @@ import type { MenuItemConstructorOptions } from 'electron'
 
 // macOS only exposes copy, paste, undo and standard window commands through the
 // application menu. Without one, Command-C / Command-V do nothing in Electron.
-export function macMenuTemplate(): MenuItemConstructorOptions[] {
+export function macMenuTemplate(checkUpdates: () => void = () => {}): MenuItemConstructorOptions[] {
   return [
     {
       label: 'linku',
       submenu: [
         { role: 'about', label: '关于 linku' },
+        { label: '检查更新…', click: checkUpdates },
         { type: 'separator' },
         { role: 'hide', label: '隐藏 linku' },
         { role: 'hideOthers', label: '隐藏其他' },

@@ -40,3 +40,50 @@ test('macOS menu roles cover clipboard editing, window and quit commands', () =>
   assert.ok(window.submenu.some(item => item.role === 'minimize'))
   assert.ok(window.submenu.some(item => item.role === 'togglefullscreen'))
 })
+
+const {macLocation,macPrompt,allowMacReplacement,macConflict} = require('../build/host/mac-startup.js')
+test('Mac updates are directly accessible immediately below About', () => {
+  let clicked=0
+  const menu=macMenuTemplate(()=>{clicked++})[0].submenu
+  const index=menu.findIndex(x=>x.role==='about')
+  assert.equal(menu[index+1].label,'检查更新…')
+  menu[index+1].click()
+  assert.equal(clicked,1)
+})
+test('Mac launches from an image, Downloads or a duplicate offer a safe installation', () => {
+  const home='/Users/linku'
+  const where=dir=>macLocation(dir+'/linku.app/Contents/MacOS/linku',home)
+  const installed={folder:'/Applications/linku.app',version:'1.6.0'}
+  const dmg=where('/Volumes/linku 1.8.1')
+  const moved=where('/private/var/folders/x/AppTranslocation/y/d')
+  const archive=where(home+'/Downloads/linku-1.8.1-mac-arm64')
+  assert.equal(moved.label,'macOS 临时运行位置')
+  assert.equal(dmg.transient,true)
+  assert.equal(moved.transient,true)
+  assert.equal(archive.label,'~/Downloads/linku-1.8.1-mac-arm64/linku.app')
+  for(const location of [dmg,moved,archive]) {
+    const question=macPrompt(location,'1.8.1',installed)
+    assert.match(question.message,/1\.6\.0.*1\.8\.1/)
+    assert.equal(question.buttons[0],'更新并打开')
+    assert.equal(macPrompt(location,'1.8.1',undefined).buttons[0],'安装并打开')
+    assert.equal(macPrompt(location,'1.8.1','unknown'),undefined)
+    assert.equal(macPrompt(location,'1.6.0',installed),undefined)
+    assert.equal(macPrompt(location,'1.5.0',installed),undefined)
+  }
+  for (const dir of ['/Applications',home+'/Applications']) {
+    assert.equal(where(dir).installed,true)
+    assert.equal(macPrompt(where(dir),'1.8.1',installed),undefined)
+  }
+  assert.equal(macLocation('/Applications/.linku-backup-1.6.0-id.app/Contents/MacOS/linku',home).transient,true)
+  assert.equal(macLocation('/tmp/not-an-app/Contents/MacOS/linku',home),undefined)
+  assert.equal(macPrompt(where('/home/portable'),'1.8.1',undefined),undefined)
+  assert.equal(allowMacReplacement(installed,{...installed},'exists'),true)
+  assert.equal(allowMacReplacement(installed,{...installed},'existsAndRunning'),false)
+  assert.equal(allowMacReplacement(installed,{...installed,version:'1.9.0'},'exists'),false)
+  assert.equal(allowMacReplacement(installed,{...installed,folder:'different'},'exists'),false)
+  assert.equal(allowMacReplacement(installed,'unknown','exists'),false)
+  assert.equal(allowMacReplacement(undefined,installed,'exists'),false)
+  const conflict=macConflict('1.8.1')
+  assert.match(conflict.detail,/v1\.8\.1.*⌘Q/)
+  assert.match(conflict.buttons[1],/保留/)
+})

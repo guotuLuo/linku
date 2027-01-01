@@ -26,6 +26,16 @@
 .updateStatus > button {
   flex: none;
 }
+.settingsCard .runningLocation > div {
+  min-width: 0;
+}
+.runningLocation small {
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+.runningLocation button {
+  flex-shrink: 0;
+}
 .updateProgress,
 .updateHint,
 .updateNotes {

@@ -23,6 +23,9 @@ export interface UpdateHost {
   changed: (state: UpdateState) => void
   blocked: () => string | undefined
   onExit: boolean
+  location?: string
+  needsInstall?: boolean
+  reveal?: () => void
   install: (file: string, release: Release, guard: () => void, restart: boolean) => Promise<void>
   release: (url: string) => Promise<void>
   quit: () => void
@@ -70,6 +73,8 @@ export function createUpdates(host: UpdateHost, signingKey?: string) {
     phase: target ? 'idle' : 'unsupported',
     mode: 'auto',
     onExit: host.onExit,
+    location: host.location,
+    needsInstall: host.needsInstall,
   }
   try {
     fs.mkdirSync(cache, { recursive: true, mode: 0o700 })
@@ -200,7 +205,7 @@ export function createUpdates(host: UpdateHost, signingKey?: string) {
     if (ok && state.mode === 'auto' && candidate && paused !== candidate.version) await download()
   }
   async function download() {
-    if (operation || !candidate || state.phase !== 'available' || stopped) return
+    if (host.needsInstall || operation || !candidate || state.phase !== 'available' || stopped) return
     const active = (operation = new AbortController())
     const release = candidate
     const file = fileOf(release)
@@ -235,7 +240,7 @@ export function createUpdates(host: UpdateHost, signingKey?: string) {
     if (reason) throw new UpdateError(reason)
   }
   async function install(restart: boolean) {
-    if (operation || state.phase !== 'ready' || !candidate || !target || stopped) return
+    if (host.needsInstall || operation || state.phase !== 'ready' || !candidate || !target || stopped) return
     const release = candidate
     const file = fileOf(release)
     operation = new AbortController()
@@ -285,6 +290,8 @@ export function createUpdates(host: UpdateHost, signingKey?: string) {
     if (stopped) return { ...state }
     if (command === 'state') {
       if (state.phase === 'ready') state.blocked = host.blocked()
+    } else if (command === 'reveal') {
+      host.reveal?.()
     } else if (command === 'release') {
       await host.release(releases + (state.latest ? '/tag/v' + state.latest : '/latest'))
     } else if (command === 'mode' && modeValue(mode) && state.phase !== 'installing') {

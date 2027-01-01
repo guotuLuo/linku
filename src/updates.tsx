@@ -1,5 +1,13 @@
 import { useEffect, useState, useSyncExternalStore } from 'react'
-import { ArrowDownToLine, ArrowUpRight, Check, LoaderCircle, RefreshCw, RotateCw } from 'lucide-react'
+import {
+  ArrowDownToLine,
+  ArrowUpRight,
+  Check,
+  FolderOpen,
+  LoaderCircle,
+  RefreshCw,
+  RotateCw,
+} from 'lucide-react'
 import type { UpdateBridge, UpdateCommand, UpdateMode, UpdateState } from '../shared/updates'
 import './updates.css'
 
@@ -93,7 +101,7 @@ export function Updates() {
                 {phase === 'idle' && !checked && '尚未检查更新'}
               </small>
             </div>
-            {phase === 'unsupported' ? (
+            {phase === 'unsupported' || (state.needsInstall && (ready || available)) ? (
               <button className="outline" onClick={() => invoke('release')}>
                 查看发布页
                 <ArrowUpRight />
@@ -120,6 +128,23 @@ export function Updates() {
               </button>
             )}
           </div>
+          {state.location && (
+            <div className="prefRow runningLocation">
+              <div>
+                <strong>正在运行的应用</strong>
+                <small dir="ltr">{state.location}</small>
+              </div>
+              <button className="outline" onClick={() => invoke('reveal')}>
+                <FolderOpen />
+                在访达中显示
+              </button>
+            </div>
+          )}
+          {state.needsInstall && (
+            <div className="updateHint" role="status">
+              请将 linku.app 拖入「应用程序」，按 ⌘Q 退出后从那里打开，才能安装更新。
+            </div>
+          )}
           {progress && (
             <div className="updateProgress">
               <progress
@@ -163,9 +188,11 @@ export function Updates() {
                 <strong>更新方式</strong>
                 <small>
                   {mode === 'auto'
-                    ? state.onExit
-                      ? '后台下载，退出时有未完成的任务、队列或草稿会暂缓安装。'
-                      : '后台下载，准备好后在这里重启并更新。'
+                    ? state.needsInstall
+                      ? '当前只能检查新版本。'
+                      : state.onExit
+                        ? '后台下载，退出时有未完成的任务、队列或草稿会暂缓安装。'
+                        : '后台下载，准备好后在这里重启并更新。'
                     : mode === 'notify'
                       ? '发现新版本时，在「我」旁显示提示。'
                       : '只在点击检查更新时连接 GitHub。'}

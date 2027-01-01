@@ -5,6 +5,7 @@ import { desktopUpdates } from './desktop-updates'
 import { catalog } from './catalog'
 import { preparePath } from './agents'
 import { macMenuTemplate } from './mac-menu'
+import { macLocation, installedMac, macPrompt, allowMacReplacement, macConflict } from './mac-startup'
 import type { ChooseDirectory } from './types'
 import { exportFormats, fileLimits } from '../shared/contracts'
 
@@ -30,7 +31,16 @@ preparePath()
 // application menu. Without one, Command-C / Command-V do nothing in Electron.
 function installMenu() {
   if (!isMac) return Menu.setApplicationMenu(null)
-  Menu.setApplicationMenu(Menu.buildFromTemplate(macMenuTemplate()))
+  Menu.setApplicationMenu(Menu.buildFromTemplate(macMenuTemplate(async () => {
+    if (!updates || !server) return
+    updates.open()
+    if (!main) await createWindow()
+    if (main?.isMinimized()) main.restore()
+    if (!hidden) {
+      main?.show()
+      main?.focus()
+    }
+  })))
   app.setAboutPanelOptions({
     applicationName: 'linku',
     applicationVersion: app.getVersion(),
@@ -87,8 +97,47 @@ async function createWindow() {
   await main.loadURL(server!.url)
 }
 
-if (!app.requestSingleInstanceLock()) app.quit()
-else {
+// A pre-updater Mac build keeps the workspace after its red window button
+// closes. The second process owns no workspace and must never quit the first.
+async function otherInstance() {
+  if (isMac && app.isPackaged) {
+    if (hidden) console.log('linku:workspace-in-use', app.getVersion())
+    else {
+      await app.whenReady()
+      const choice = await dialog.showMessageBox({
+        type: 'info', ...macConflict(app.getVersion()), defaultId: 1, cancelId: 1,
+      })
+      if (choice.response === 0) app.relaunch()
+    }
+  }
+}
+
+async function offerMacInstall() {
+  if (!isMac || !app.isPackaged || hidden || profile || app.isInApplicationsFolder()) return false
+  const home = app.getPath('home')
+  const existing = installedMac(home)
+  const prompt = macPrompt(macLocation(process.execPath, home), app.getVersion(), existing)
+  if (!prompt) return false
+  const result = await dialog.showMessageBox({ type: 'question', ...prompt, defaultId: 0, cancelId: 1 })
+  if (result.response !== 0) return false
+  try {
+    if (app.moveToApplicationsFolder({
+      conflictHandler: (kind) => allowMacReplacement(existing, installedMac(home), kind),
+    })) return true
+  } catch {
+    // Finder can handle permissions when the native move was denied.
+  }
+  await dialog.showMessageBox({
+    type: 'info', message: '未更改已安装的 linku',
+    detail: '本次将运行下载的副本。你可以退出所有 linku 窗口后，把 linku.app 拖进「应用程序」完成安装。',
+    buttons: ['知道了'],
+  })
+  return false
+}
+
+if (!app.requestSingleInstanceLock()) {
+  void otherInstance().finally(() => app.quit())
+} else {
   app.on('second-instance', () => {
     if (main) {
       if (main.isMinimized()) main.restore()
@@ -98,6 +147,7 @@ else {
   app
     .whenReady()
     .then(async () => {
+      if (await offerMacInstall()) return
       installMenu()
       if (isMac && !app.isPackaged) app.dock?.setIcon(path.join(__dirname, 'web/icon-512.png'))
       server = await start({

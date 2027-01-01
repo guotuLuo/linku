@@ -1,5 +1,6 @@
 export type UpdateMode = 'auto' | 'notify' | 'manual'
-export type UpdateCommand = 'state' | 'check' | 'download' | 'cancel' | 'restart' | 'release' | 'mode'
+export type UpdateCommand =
+  'state' | 'check' | 'download' | 'cancel' | 'restart' | 'release' | 'mode' | 'reveal'
 export type UpdatePhase =
   | 'idle'
   | 'checking'
@@ -22,8 +23,11 @@ export interface UpdateState {
   error?: string
   blocked?: string
   onExit?: boolean
+  location?: string
+  needsInstall?: boolean
 }
 export interface UpdateBridge {
   send(command: UpdateCommand, mode?: UpdateMode): Promise<UpdateState>
+  onOpen(callback: () => void): () => void
   subscribe(callback: (state: UpdateState) => void): () => void
 }
