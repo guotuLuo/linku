@@ -43,11 +43,17 @@ enum ReplyMarkdown {
     static func inline(_ source: String) -> AttributedString {
         var rich = (try? AttributedString(markdown: source, options: .init(
             interpretedSyntax: .inlineOnlyPreservingWhitespace))) ?? AttributedString(source)
-        let invalid = rich.runs.compactMap { run -> Range<AttributedString.Index>? in
-            guard let url = run.link, !isWeb(url) else { return nil }
+        // Foundation may include the Chinese sentence after an unbracketed
+        // URL in its destination. Re-evaluate bare addresses before display.
+        let reset = rich.runs.compactMap { run -> Range<AttributedString.Index>? in
+            guard let url = run.link else { return nil }
+            guard isWeb(url) else { return run.range }
+            let label = String(rich[run.range].characters)
+            guard label.lowercased().hasPrefix("http"),
+                  !source.contains("[\(label)]"), !source.contains("<\(label)>") else { return nil }
             return run.range
         }
-        for range in invalid { rich[range].link = nil }
+        for range in reset { rich[range].link = nil }
         guard source.localizedCaseInsensitiveContains("http"), let address else { return rich }
         let visible = String(rich.characters)
         let ns = visible as NSString

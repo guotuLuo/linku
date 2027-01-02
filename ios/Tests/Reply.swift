@@ -25,9 +25,9 @@ struct ReplyTests {
         precondition(table.columns == [.leading, .center, .trailing])
         precondition(table.clipboard == "验证项\t参考\t结果\n已成功\t说明\t-123\na|b\tdemo\t102")
         precondition(table.rows[1][1].runs.first?.link?.absoluteString == "https://example.org/guide?q=1&x=2#notes")
-        precondition(content.runs.compactMap(\.link).map(\.absoluteString) == [
-            "https://example.org/download", "https://example.org/path"
-        ])
+        let destinations = content.runs.compactMap(\.link).map(\.absoluteString)
+        precondition(destinations == ["https://example.org/download", "https://example.org/path"],
+                     "Expected two destinations without punctuation, got \(destinations) in \(content)")
         precondition(language == "markdown" && code.hasSuffix("[示例](https://example.org/ignore)"))
         let blocked = ReplyMarkdown.inline("[文件](file:///tmp/demo) [跳转](custom:launch) `https://example.org/not-a-link`")
         precondition(blocked.runs.allSatisfy { $0.link == nil })
