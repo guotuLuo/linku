@@ -17,14 +17,22 @@ async function verifyAnswerLink(app, page) {
   await link.waitFor()
   await page.getByRole('button', { name: '复制表格' }).waitFor()
   const before = page.url()
-  await app.evaluate(({shell, Menu}) => {
+  await app.evaluate(({shell, Menu, BrowserWindow}) => {
     const original = shell.openExternal, popup = Menu.prototype.popup
-    const state = globalThis.replyTest = { links: [], labels: [] }
+    const state = globalThis.replyTest = { links: [], labels: [], selected: null }
+    const contents = BrowserWindow.getAllWindows()[0].webContents
+    // macOS can select link text on right-click. Verify the actual selection.
+    const capture = (_event, params) => { state.selected = Boolean(params.selectionText) }
+    contents.once('context-menu', capture)
     shell.openExternal = async url => { state.links.push(url) }
     Menu.prototype.popup = function () { state.labels = this.items.map(i => i.label) }
-    state.restore = () => { shell.openExternal = original; Menu.prototype.popup = popup }
+    state.restore = () => {
+      contents.removeListener('context-menu', capture)
+      shell.openExternal = original
+      Menu.prototype.popup = popup
+    }
   })
-  const read = () => app.evaluate(() => [globalThis.replyTest.links, globalThis.replyTest.labels])
+  const read = () => app.evaluate(() => [globalThis.replyTest.links, globalThis.replyTest.labels, globalThis.replyTest.selected])
   try {
     await link.evaluate(a => a.click())
     await page.waitForTimeout(90)
@@ -34,7 +42,10 @@ async function verifyAnswerLink(app, page) {
     await link.click({ button:'middle' })
     await link.click({ button:'right' })
     for (let i=0;i<25 && !(await read())[1].length;i++) await page.waitForTimeout(80)
-    assert.deepEqual(await read(), [[address,address,address],['在浏览器中打开','复制链接地址']])
+    const [opened, labels, selected] = await read()
+    assert.equal(typeof selected, 'boolean')
+    assert.deepEqual(opened, [address, address, address])
+    assert.deepEqual(labels, ['在浏览器中打开', '复制链接地址', ...(selected ? ['复制所选文字'] : [])])
     await link.evaluate(a => a.setAttribute('href','file:///invalid'))
     await link.click()
     await page.waitForTimeout(90)
