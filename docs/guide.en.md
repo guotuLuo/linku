@@ -38,6 +38,12 @@ Drag a project name to reorder it, or focus the name and use **Alt+↑/↓** (Op
 
 Press **Ctrl+K** on Windows or **⌘K** on macOS to search previous sessions. linku stores history and attachments on your computer. Depending on your CLI configuration, prompts, files and command output may go to a model provider.
 
+### Reading replies
+
+Web links in new and imported replies open in the default browser. Right-click a link in the desktop app to copy its address. Only HTTP and HTTPS links are active. Code stays literal and external images are never fetched when displaying a reply.
+
+Scroll sideways within a wide table. Use the copy icon in the header to paste rows and columns into a spreadsheet, or **复制** below the reply to copy the original Markdown and link destinations.
+
 ### Resume an existing agent session
 
 Choose **导入本机会话** from the composer menu. Use **全部** to search across Codex, DSH and OpenCode and select multiple sessions. **续接原会话** resumes the original native session and working folder. Confirm the folder if it is new to linku. Importing sends no messages. **导入副本** creates a separate text copy. You can use **同步本机记录** in session details to append completed turns from another client.
