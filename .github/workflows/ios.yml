@@ -28,6 +28,8 @@ jobs:
           npm run build
           swiftc -parse-as-library -D LINKU_TESTS ios/linku/{Protocol,Transport,AccountDirectory}.swift ios/Tests/Bridge.swift -o "$RUNNER_TEMP/bridge"
           node scripts/ios-bridge.cjs "$RUNNER_TEMP/bridge"
+          swiftc -parse-as-library ios/linku/ReplyMarkdown.swift ios/Tests/Reply.swift -o "$RUNNER_TEMP/check-replies"
+          "$RUNNER_TEMP/check-replies"
           swiftc -parse-as-library -D LINKU_TESTS ios/linku/SoftwareUpdate.swift ios/Tests/Release.swift -o "$RUNNER_TEMP/check-release"
           "$RUNNER_TEMP/check-release"
       - name: Check iPhone device build and start simulator

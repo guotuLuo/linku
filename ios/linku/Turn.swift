@@ -50,7 +50,7 @@ private struct FullTurn: View {
     @Environment(\.dismiss) private var dismiss
     let session: Session
     let key: String
-    @State private var chunks: [TurnText] = []
+    @State private var chunks: [ReadingSection] = []
     @State private var next: Int? = 0
     @State private var failure: String?
     @State private var attempt = 0
@@ -64,7 +64,11 @@ private struct FullTurn: View {
                             Text(chunk.kind == "question" ? "提问" : chunk.kind == "steers" ? "引导" : session.engine)
                                 .font(.subheadline.bold()).foregroundStyle(.secondary).padding(.top, 12)
                         }
-                        Text(verbatim: chunk.text).textSelection(.enabled)
+                        if chunk.kind == "answer" {
+                            Answer(text: chunk.text).equatable()
+                        } else {
+                            Text(verbatim: chunk.text).textSelection(.enabled)
+                        }
                     }
                     if let failure {
                         Text(failure).foregroundStyle(.secondary)
@@ -90,7 +94,7 @@ private struct FullTurn: View {
             guard let chunk = try await store.remote(request).turnText,
                   chunk.next == nil || (chunk.next ?? 0) > offset else { throw LinkError("消息已变化") }
             guard !Task.isCancelled, next == offset else { return }
-            chunks.append(chunk)
+            ReadingSection.append(chunk.text, kind: chunk.kind, to: &chunks)
             next = chunk.next
         } catch {
             if !Task.isCancelled { failure = error.localizedDescription }
@@ -139,6 +143,7 @@ private func copyText(_ value: String) {
 struct CopyText: View {
     let value: String
     var showLabel = false
+    var label: String? = nil
     @State private var copied = false
 
     var body: some View {
@@ -154,7 +159,7 @@ struct CopyText: View {
             .contentShape(.rect)
         }
         .buttonStyle(.plain).sensoryFeedback(.success, trigger: copied) { _, new in new }
-        .accessibilityLabel(showLabel ? "复制回复" : "复制代码")
+        .accessibilityLabel(label ?? (showLabel ? "复制回复" : "复制代码"))
         .task(id: copied) {
             guard copied else { return }
             try? await Task.sleep(for: .milliseconds(1300))
@@ -166,60 +171,109 @@ struct CopyText: View {
 private struct Answer: View, Equatable {
     let text: String
 
-    private struct SectionText {
-        let code: String?
-        let value: String
-    }
-
-    private var blocks: [SectionText] {
-        var list: [SectionText] = []
-        var language: String?
-        var lines: [String] = []
-        func flush() {
-            if !lines.isEmpty {
-                let content = lines.joined(separator: "\n")
-                if !content.isEmpty { list.append(SectionText(code: language, value: content)) }
-                lines.removeAll(keepingCapacity: true)
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            ForEach(Array(ReplyMarkdown.blocks(text).enumerated()), id: \.offset) { index, block in
+                switch block {
+                case .prose(let value):
+                    Text(value).lineSpacing(5)
+                case let .heading(level, value):
+                    Text(value).font(level == 1 ? .title2 : level == 2 ? .title3 : .headline)
+                        .fontWeight(.semibold).accessibilityAddTraits(.isHeader)
+                        .padding(.top, index == 0 ? 0 : 6)
+                case .quote(let value):
+                    Text(value).lineSpacing(4).foregroundStyle(.secondary).padding(.leading, 12)
+                        .overlay(alignment: .leading) {
+                            Capsule().fill(Color.secondary.opacity(0.3)).frame(width: 3)
+                        }
+                case .divider:
+                    Divider().padding(.vertical, 2)
+                case let .code(language, value):
+                    code(language, value)
+                case .table(let table):
+                    AnswerTable(table: table)
+                }
             }
         }
-        for line in text.components(separatedBy: "\n") {
-            if line.hasPrefix("```") {
-                flush()
-                language = language == nil ? String(line.dropFirst(3)).trimmingCharacters(in: .whitespaces) : nil
-            } else { lines.append(line) }
-        }
-        flush()
-        return list
+        .fixedSize(horizontal: false, vertical: true)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .textSelection(.enabled)
+        .environment(\.openURL, OpenURLAction { url in
+            ReplyMarkdown.isWeb(url) ? .systemAction : .discarded
+        })
     }
+
+    private func code(_ language: String, _ value: String) -> some View {
+        VStack(spacing: 0) {
+            HStack {
+                Label(language.isEmpty ? "纯文本" : language, systemImage: "chevron.left.forwardslash.chevron.right")
+                    .font(.caption.weight(.medium)).lineLimit(1).padding(.leading, 14)
+                Spacer()
+                CopyText(value: value)
+            }
+            Divider()
+            ScrollView(.horizontal) {
+                Text(verbatim: value).font(.system(.footnote, design: .monospaced)).padding(14)
+            }
+        }
+        .background(Color.secondary.opacity(0.065), in: .rect(cornerRadius: 14))
+        .overlay { RoundedRectangle(cornerRadius: 14).stroke(Color.secondary.opacity(0.14), lineWidth: 0.6).allowsHitTesting(false) }
+    }
+}
+
+private struct AnswerTable: View {
+    let table: ReplyMarkdown.Table
+    @Environment(\.dynamicTypeSize) private var size
+    @ScaledMetric(relativeTo: .subheadline) private var columnWidth: CGFloat = 152
 
     var body: some View {
-        ForEach(Array(blocks.enumerated()), id: \.offset) { _, block in
-            if let language = block.code {
-                VStack(spacing: 0) {
-                    HStack {
-                        Label(language.isEmpty ? "纯文本" : language, systemImage: "chevron.left.forwardslash.chevron.right")
-                            .font(.caption.weight(.medium)).lineLimit(1).padding(.leading, 14)
-                        Spacer()
-                        CopyText(value: block.value)
-                    }
-                    Divider()
-                    ScrollView(.horizontal) {
-                        Text(verbatim: block.value)
-                            .font(.system(.footnote, design: .monospaced))
-                            .textSelection(.enabled).padding(14)
-                    }
+        Group {
+            if table.columns.count > 3 || size.isAccessibilitySize {
+                ScrollView(.horizontal) {
+                    rows.frame(width: columnWidth * CGFloat(table.columns.count))
                 }
-                .background(Color.secondary.opacity(0.065), in: .rect(cornerRadius: 14))
-                .overlay { RoundedRectangle(cornerRadius: 14).stroke(Color.secondary.opacity(0.14), lineWidth: 0.6).allowsHitTesting(false) }
             } else {
-                let raw = block.value.trimmingCharacters(in: .newlines)
-                let rich = try? AttributedString(markdown: raw, options: .init(
-                    interpretedSyntax: .inlineOnlyPreservingWhitespace))
-                Text(rich ?? AttributedString(raw)).lineSpacing(5)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .frame(maxWidth: .infinity, alignment: .leading).textSelection(.enabled)
-                    .environment(\.openURL, OpenURLAction { _ in .discarded })
+                rows
             }
         }
+        .font(.subheadline).monospacedDigit()
+        .clipShape(.rect(cornerRadius: 12))
+        .overlay {
+            RoundedRectangle(cornerRadius: 12)
+                .strokeBorder(Color.secondary.opacity(0.22), lineWidth: 0.75)
+                .allowsHitTesting(false)
+        }
+    }
+
+    private var rows: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            ForEach(table.rows.indices, id: \.self) { row in
+                if row > 0 { Divider() }
+                HStack(alignment: row == 0 ? .center : .top, spacing: 0) {
+                    ForEach(table.columns.indices, id: \.self) { column in
+                        cell(row: row, column: column)
+                    }
+                }
+                .frame(minHeight: row == 0 ? 44 : 40)
+                .background(row == 0 ? Color.secondary.opacity(0.08) : .clear)
+            }
+        }
+    }
+
+    private func cell(row: Int, column: Int) -> some View {
+        let alignment = table.columns[column]
+        let copy = row == 0 && column == table.columns.count - 1
+        return Text(table.rows[row][column])
+            .fontWeight(row == 0 ? .semibold : nil)
+            .multilineTextAlignment(alignment == .center ? .center : alignment == .trailing ? .trailing : .leading)
+            .frame(maxWidth: .infinity, alignment: alignment == .center ? .center : alignment == .trailing ? .trailing : .leading)
+            .padding(.leading, copy && alignment == .trailing ? 42 : 12)
+            .padding(.trailing, copy && alignment != .trailing ? 42 : 12)
+            .padding(.vertical, 10)
+            .frame(minWidth: 0, maxWidth: .infinity, minHeight: row == 0 ? 44 : 40)
+            .accessibilityAddTraits(row == 0 ? .isHeader : [])
+            .overlay(alignment: alignment == .trailing ? .leading : .trailing) {
+                if copy { CopyText(value: table.clipboard, label: "复制表格") }
+            }
     }
 }

@@ -249,6 +249,10 @@ final class PhoneUI: XCTestCase {
         tap(automatic)
         let answer = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "从接收和分发")).firstMatch
         XCTAssertTrue(answer.waitForExistence(timeout: 24), "Automatic import did not show the original answer")
+        XCTAssertTrue(app.buttons["复制表格"].firstMatch.waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts["102 条"].firstMatch.exists)
+        XCTAssertFalse(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "](https://example.org")).firstMatch.exists)
+        try await Task.sleep(for: .milliseconds(450))
         _ = try await fixture("imported")
         tap(app.navigationBars.buttons.firstMatch)
         tap(library)

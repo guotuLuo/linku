@@ -16,6 +16,7 @@
 		75D1B60A000000000000002E /* Store.swift in Sources */ = {isa = PBXBuildFile; fileRef = 75D1B60A000000000000001A /* Store.swift */; };
 		75D1B60A000000000000002F /* Transport.swift in Sources */ = {isa = PBXBuildFile; fileRef = 75D1B60A000000000000001B /* Transport.swift */; };
 		75D1B60A0000000000000030 /* Turn.swift in Sources */ = {isa = PBXBuildFile; fileRef = 75D1B60A000000000000001C /* Turn.swift */; };
+		75D1B60A0000000000000112 /* ReplyMarkdown.swift in Sources */ = {isa = PBXBuildFile; fileRef = 75D1B60A0000000000000111 /* ReplyMarkdown.swift */; };
 		75D1B60A0000000000000031 /* Workspace.swift in Sources */ = {isa = PBXBuildFile; fileRef = 75D1B60A000000000000001D /* Workspace.swift */; };
 		75D1B60A00000000000000C2 /* SoftwareUpdate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 75D1B60A00000000000000C1 /* SoftwareUpdate.swift */; };
 		75D1B60A00000000000000D2 /* Library.swift in Sources */ = {isa = PBXBuildFile; fileRef = 75D1B60A00000000000000D1 /* Library.swift */; };
@@ -38,6 +39,7 @@
 		75D1B60A000000000000001A /* Store.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Store.swift; sourceTree = "<group>"; };
 		75D1B60A000000000000001B /* Transport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Transport.swift; sourceTree = "<group>"; };
 		75D1B60A000000000000001C /* Turn.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Turn.swift; sourceTree = "<group>"; };
+		75D1B60A0000000000000111 /* ReplyMarkdown.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReplyMarkdown.swift; sourceTree = "<group>"; };
 		75D1B60A000000000000001D /* Workspace.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Workspace.swift; sourceTree = "<group>"; };
 		75D1B60A00000000000000C1 /* SoftwareUpdate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SoftwareUpdate.swift; sourceTree = "<group>"; };
 		75D1B60A00000000000000D1 /* Library.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Library.swift; sourceTree = "<group>"; };
@@ -88,6 +90,7 @@
 				75D1B60A000000000000001A /* Store.swift */,
 				75D1B60A000000000000001B /* Transport.swift */,
 				75D1B60A000000000000001C /* Turn.swift */,
+				75D1B60A0000000000000111 /* ReplyMarkdown.swift */,
 				75D1B60A000000000000001D /* Workspace.swift */,
 				75D1B60A00000000000000C1 /* SoftwareUpdate.swift */,
 				75D1B60A00000000000000D1 /* Library.swift */,
@@ -116,6 +119,7 @@
 				75D1B60A000000000000002E /* Store.swift in Sources */,
 				75D1B60A000000000000002F /* Transport.swift in Sources */,
 				75D1B60A0000000000000030 /* Turn.swift in Sources */,
+				75D1B60A0000000000000112 /* ReplyMarkdown.swift in Sources */,
 				75D1B60A0000000000000031 /* Workspace.swift in Sources */,
 				75D1B60A00000000000000C2 /* SoftwareUpdate.swift in Sources */,
 				75D1B60A00000000000000D2 /* Library.swift in Sources */,

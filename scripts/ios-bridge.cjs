@@ -47,7 +47,19 @@ async function verify() {
         { type: 'response_item', payload: { role: 'user', type: 'message', content: '核对行情推送延迟' } },
         {
           type: 'response_item',
-          payload: { role: 'assistant', type: 'message', content: '从接收和分发两个环节核对' },
+          payload: { role: 'assistant', type: 'message', content: [
+            '从接收和分发两个环节核对。',
+            '',
+            '### 实际验证结果',
+            '',
+            '| 验证项 | 结果 |',
+            '| --- | --- |',
+            '| 收到消息 | **102 条** |',
+            '| 重复消息 | 0 条 |',
+            '| 状态 | 已完成 |',
+            '',
+            '完整记录见[更新说明](https://example.org/guide)。',
+          ].join('\n') },
         },
       ]
         .map((r) => JSON.stringify(r) + '\n')
