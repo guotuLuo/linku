@@ -9,6 +9,44 @@ const path = require('node:path')
 const { seed } = require('../build/host/data')
 const { version } = require('../package.json')
 
+// Replace only the OS browser and menu sinks. Real input must cross the
+// isolated preload and the native allowlist. No URL leaves the test machine.
+async function verifyAnswerLink(app, page) {
+  const link = page.getByRole('link', { name: '更新说明' })
+  const address = 'https://example.invalid/docs?q=1&lang=zh#intro'
+  await link.waitFor()
+  await page.getByRole('button', { name: '复制表格' }).waitFor()
+  const before = page.url()
+  await app.evaluate(({shell, Menu}) => {
+    const original = shell.openExternal, popup = Menu.prototype.popup
+    const state = globalThis.replyTest = { links: [], labels: [] }
+    shell.openExternal = async url => { state.links.push(url) }
+    Menu.prototype.popup = function () { state.labels = this.items.map(i => i.label) }
+    state.restore = () => { shell.openExternal = original; Menu.prototype.popup = popup }
+  })
+  const read = () => app.evaluate(() => [globalThis.replyTest.links, globalThis.replyTest.labels])
+  try {
+    await link.evaluate(a => a.click())
+    await page.waitForTimeout(90)
+    assert.deepEqual((await read())[0],[])
+    await link.click()
+    await link.press('Enter')
+    await link.click({ button:'middle' })
+    await link.click({ button:'right' })
+    for (let i=0;i<25 && !(await read())[1].length;i++) await page.waitForTimeout(80)
+    assert.deepEqual(await read(), [[address,address,address],['在浏览器中打开','复制链接地址']])
+    await link.evaluate(a => a.setAttribute('href','file:///invalid'))
+    await link.click()
+    await page.waitForTimeout(90)
+    assert.equal((await read())[0].length,3)
+    assert.equal(page.url(),before)
+    assert.equal(app.windows().length,1)
+    console.log('Answer links: native click, Enter, middle button, copy menu and blocked targets passed')
+  } finally {
+    await app.evaluate(() => { globalThis.replyTest.restore(); delete globalThis.replyTest })
+  }
+}
+
 async function verify(root, provider, requests) {
   const home = path.join(root, 'codex')
   fs.mkdirSync(home)
@@ -101,7 +139,7 @@ async function verify(root, provider, requests) {
     const at = Date.now() - (i + 1) * 60000
     const pair = {
       q: i ? title : '断线之后让队列继续执行，记得处理重复消息。',
-      a: i ? '已整理完成。' : answer,
+      a: i === 2 ? '已整理完成。查看[更新说明](https://example.invalid/docs?q=1&lang=zh#intro)\n\n| 版本 | 检查 |\n|---|---|\n| 本机 | 通过 |' : i ? '已整理完成。' : answer,
       at,
       status: 'done',
       duration: 16300,
@@ -247,6 +285,8 @@ async function verify(root, provider, requests) {
     console.log('Codex model list, profile isolation, refresh, search and keyboard selection passed')
     const thread = page.locator('.thread').filter({ hasText: '修复消息队列重复执行' }).first()
     if (!(await thread.isVisible())) await button('linku 的会话').click()
+    await page.locator('.thread').filter({hasText:'补充会话同步测试'}).first().click()
+    await verifyAnswerLink(app, page)
     await thread.click()
     await page.locator('.answerBlock').waitFor()
     await page.mouse.move(490, 65)

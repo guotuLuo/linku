@@ -1,4 +1,4 @@
-import { app, BrowserWindow, Menu, dialog, session, safeStorage, powerMonitor, net, shell } from 'electron'
+import { app, BrowserWindow, Menu, dialog, session, safeStorage, powerMonitor, net, shell, clipboard } from 'electron'
 import path from 'node:path'
 import { start } from './server'
 import { desktopUpdates } from './desktop-updates'
@@ -8,6 +8,7 @@ import { macMenuTemplate } from './mac-menu'
 import { macLocation, installedMac, macPrompt, allowMacReplacement, macConflict } from './mac-startup'
 import type { ChooseDirectory } from './types'
 import { exportFormats, fileLimits } from '../shared/contracts'
+import { answerLink } from '../shared/answer-link'
 
 let main: BrowserWindow | undefined, server: Awaited<ReturnType<typeof start>> | undefined
 let updates: ReturnType<typeof desktopUpdates> | undefined
@@ -58,6 +59,40 @@ const chooseDirectory: ChooseDirectory = async (kind) => {
   return chosen.canceled ? null : chosen.filePaths[0]
 }
 
+function attachAnswerLinks(owner: BrowserWindow, origin: string) {
+  const contents = owner.webContents
+  const open = async (url: string) => {
+    if (owner.isDestroyed()) return
+    try {
+      await shell.openExternal(url)
+    } catch {
+      if (owner.isDestroyed()) return
+      const result = await dialog.showMessageBox(owner, {
+        message: '无法打开默认浏览器',
+        buttons: ['复制链接地址', '取消'],
+        cancelId: 1,
+      })
+      if (result.response === 0) clipboard.writeText(url)
+    }
+  }
+  contents.ipc.on('linku:answer-link', (event, raw: unknown) => {
+    const frame = event.senderFrame
+    if (!frame || frame !== contents.mainFrame || frame.origin !== origin) return
+    const url = answerLink(raw)
+    if (url) void open(url)
+  })
+  contents.on('context-menu', (event, params) => {
+    const url = answerLink(params.linkURL)
+    if (!url || contents.mainFrame.origin !== origin) return
+    event.preventDefault()
+    Menu.buildFromTemplate([
+      { label: '在浏览器中打开', click: () => void open(url) },
+      { label: '复制链接地址', click: () => clipboard.writeText(url) },
+      ...(params.selectionText ? [{ label: '复制所选文字', click: () => contents.copy() }] : []),
+    ]).popup({ window: owner })
+  })
+}
+
 let firstWindow = true
 async function createWindow() {
   if (main) return
@@ -93,6 +128,7 @@ async function createWindow() {
     },
   })
   main.on('closed', () => (main = undefined))
+  attachAnswerLinks(main, server!.origin)
   main.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
   main.webContents.on('will-navigate', (e) => e.preventDefault())
   main.once('ready-to-show', () => {

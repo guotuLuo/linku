@@ -1,12 +1,13 @@
 import { createElement, memo, useEffect, useRef, useState, type ReactNode } from 'react'
 import { Check, CircleAlert, CodeXml, Copy, WrapText } from 'lucide-react'
 import MarkdownIt from 'markdown-it'
+import { answerLink } from '../shared/answer-link'
 
-const md = new MarkdownIt({ html: false, breaks: true, linkify: false }).disable([
-  'image',
-  'link',
-  'autolink',
-])
+const md = new MarkdownIt({ html: false, breaks: true })
+// Plain web URLs are useful in transcripts, but filenames and email addresses
+// shouldn't be mistaken for sites. Image tokens are only rendered as alt text.
+md.linkify.set({ fuzzyLink: false, fuzzyEmail: false })
+md.validateLink = (value) => !!answerLink(value)
 type Tokens = ReturnType<typeof md.parse>
 
 // Write only on a user click. Older embedded browsers may lack the asynchronous clipboard API.
@@ -50,7 +51,7 @@ export function CopyButton({
   label = '复制回复',
   caption = false,
 }: {
-  text: string
+  text: string | ((button: HTMLButtonElement) => string)
   label?: string
   caption?: boolean
 }) {
@@ -67,7 +68,8 @@ export function CopyButton({
       data-result={result}
       disabled={!text}
       onClick={async (e) => {
-        const ok = await writeText(text, e.currentTarget)
+        const value = typeof text === 'string' ? text : text(e.currentTarget)
+        const ok = !!value && (await writeText(value, e.currentTarget))
         window.clearTimeout(timer.current)
         set(ok ? 'done' : 'failed')
         timer.current = window.setTimeout(() => set(''), 1800)
@@ -182,11 +184,63 @@ function CodeBlock({ text, info }: { text: string; info: string }) {
   )
 }
 
+// Copy visible labels and values for a spreadsheet, without Markdown syntax.
+// "复制回复" still copies the original source, including every destination.
+function copyTable(button: HTMLButtonElement) {
+  const table = button.closest('table')
+  if (!table) return ''
+  return Array.from(table.rows, (row) =>
+    Array.from(row.cells, (cell) => {
+      const value = (cell.textContent || '').replace(/[\r\n\t]+/g, ' ').trim()
+      return /^[=＠@＝]|^[-+＋－](?!\d)/.test(value) ? "'" + value : value
+    }).join('\t')
+  ).join('\n')
+}
+
+function replyLink(url: string | null, body: ReactNode, key: number) {
+  const href = answerLink(url)
+  if (!href) return body
+  return (
+    <a
+      key={key}
+      className="answerLink"
+      href={href}
+      title={href}
+      target="_blank"
+      rel="noopener noreferrer nofollow"
+      referrerPolicy="no-referrer"
+    >
+      {body}
+    </a>
+  )
+}
+
+// Leave code, link labels, HTML examples and explicit Markdown destinations
+// alone. Mask CJK sentence boundaries without shifting linkifier offsets.
+function textLinks(text: string): ReactNode {
+  if (!/https?:\/\//i.test(text)) return text
+  const searchable = text.replace(
+    /<[^<>\n]*>|[。！？；，、：「」『』【】（）《》]|[\u3400-\u9fff](?=https?:\/\/)/gi,
+    (token) => ' '.repeat(token.length)
+  )
+  const parts: ReactNode[] = []
+  let start = 0
+  for (const hit of md.linkify.match(searchable) || []) {
+    if (text.slice(hit.index - 2, hit.index) === '](') continue
+    const raw = text.slice(hit.index, hit.lastIndex)
+    parts.push(text.slice(start, hit.index), replyLink(raw, raw, hit.index))
+    start = hit.lastIndex
+  }
+  if (!start) return text
+  parts.push(text.slice(start))
+  return parts
+}
+
 // Keep the parser's block boundaries, including fences inside lists and quotations.
 // All reply text and language labels are rendered as text, never as injected markup.
 function renderTokens(tokens: Tokens): ReactNode[] {
   let cursor = 0
-  function children(): ReactNode[] {
+  function children(inLink = false): ReactNode[] {
     const nodes: ReactNode[] = []
     while (cursor < tokens.length) {
       const key = cursor
@@ -194,9 +248,22 @@ function renderTokens(tokens: Tokens): ReactNode[] {
       if (token.hidden) continue
       if (token.nesting === -1) break
       if (token.nesting === 1) {
-        const start = token.attrGet('start')
-        const align = token.attrGet('style')?.match(/^text-align:(left|center|right)$/)?.[1]
-        nodes.push(createElement(token.tag, { key, start: start ?? undefined, align }, children()))
+        const body = children(inLink || token.type === 'link_open')
+        if (token.type === 'link_open') {
+          nodes.push(replyLink(token.attrGet('href'), body.length ? body : token.attrGet('href'), key))
+        } else if (token.type === 'table_open') {
+          nodes.push(
+            <div key={key} className="answerTable" role="region" aria-label="回复表格" tabIndex={0}>
+              <table>{body}</table>
+            </div>
+          )
+        } else {
+          const start = token.attrGet('start') ?? undefined
+          const align = token.attrGet('style')?.match(/^text-align:(left|center|right)$/)?.[1]
+          if (token.type === 'th_open' && tokens[cursor]?.type === 'tr_close')
+            body.push(<CopyButton key="copy" text={copyTable} label="复制表格" />)
+          nodes.push(createElement(token.tag, { key, start, 'data-align': align }, body))
+        }
       } else if (token.type === 'inline') nodes.push(renderTokens(token.children ?? []))
       else if (token.type === 'code_block' || token.type === 'fence') {
         // Drop the fence's line separator only; preserve indentation, spaces and blank lines.
@@ -204,7 +271,8 @@ function renderTokens(tokens: Tokens): ReactNode[] {
       } else if (token.type === 'code_inline') nodes.push(<code key={key}>{token.content}</code>)
       else if (token.type === 'softbreak' || token.type === 'hardbreak') nodes.push(<br key={key} />)
       else if (token.type === 'hr') nodes.push(<hr key={key} />)
-      else nodes.push(token.content)
+      else if (token.type === 'image') nodes.push(token.content || '图片')
+      else nodes.push(inLink ? token.content : textLinks(token.content))
     }
     return nodes
   }
@@ -213,6 +281,16 @@ function renderTokens(tokens: Tokens): ReactNode[] {
 const Markdown = memo(function Markdown({ text }: { text: string }) {
   return <div className="prose">{renderTokens(md.parse(text, {}))}</div>
 })
+
+export function NativeUpdates({ messages }: { messages: string[] }) {
+  const [expanded, setExpanded] = useState(false)
+  return (
+    <details className="nativeUpdates" onToggle={(e) => setExpanded(e.currentTarget.open)}>
+      <summary>执行进度 · {messages.length}</summary>
+      {expanded && messages.map((message, i) => <Markdown key={i} text={message} />)}
+    </details>
+  )
+}
 
 export function ModelAnswer({ text, children }: { text: string; children?: ReactNode }) {
   return (

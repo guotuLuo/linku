@@ -258,10 +258,11 @@
   margin: 4px 0 10px;
 }
 .nativeUpdates summary { width: fit-content; cursor: pointer; }
-.nativeUpdates p {
+.nativeUpdates .prose {
   border-inline-start: 1px solid var(--line);
+  color: var(--text);
   margin: 0;
   padding: 5px 12px;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
+  font-size: 13px;
+  line-height: 1.7;
 }

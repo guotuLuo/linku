@@ -3937,6 +3937,7 @@ async function start({
     res.setHeader('Cache-Control', 'no-store')
     res.setHeader('X-Content-Type-Options', 'nosniff')
     res.setHeader('Referrer-Policy', 'no-referrer')
+    res.setHeader('X-DNS-Prefetch-Control', 'off')
     res.setHeader(
       'Content-Security-Policy',
       "default-src 'self'; connect-src 'self'; img-src 'self' data:; frame-ancestors 'none'; object-src 'none'; form-action 'none'; base-uri 'none'"

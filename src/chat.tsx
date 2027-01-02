@@ -20,7 +20,7 @@ import { TerminalSquare, FileDiff } from 'lucide-react'
 import { ImportHistory } from './import-history'
 import { Queue, BranchActions, Mentions, Outline, useDraft, useQueueDraft } from './sessions'
 import { ArchiveRestore, ListPlus, CornerDownLeft } from 'lucide-react'
-import { CopyButton, ModelAnswer } from './answer'
+import { CopyButton, ModelAnswer, NativeUpdates } from './answer'
 import { Attachments, largePaste, pastedText, readUploads } from './attachments'
 import {
   Plus,
@@ -241,12 +241,7 @@ function Exchange({
         <Plan steps={p.steps} live={p.status === 'busy'} />
         {p.imported && <small>来自本机客户端</small>}
         {p.compacted && <small>上下文已压缩</small>}
-        {!!p.updates?.length && (
-          <details className="nativeUpdates">
-            <summary>执行进度 · {p.updates.length}</summary>
-            {p.updates.map((message, i) => <p key={i}>{message}</p>)}
-          </details>
-        )}
+        {!!p.updates?.length && <NativeUpdates messages={p.updates} />}
         <ToolLog pair={p} />
         {p.status === 'busy' && job?.partial && <ModelAnswer text={job.partial} />}
         {p.status === 'busy' ? (

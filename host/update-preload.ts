@@ -21,6 +21,19 @@ const bridge: UpdateBridge = {
 }
 contextBridge.exposeInMainWorld('linkuUpdates', bridge)
 
+// Only real mouse / keyboard actions on reply links get the native handoff.
+// Do not expose a general purpose open(url) method to the renderer.
+function activateLink(event: MouseEvent) {
+  if (!event.isTrusted || event.defaultPrevented || !(event.target instanceof Element)) return
+  if (event.button !== (event.type === 'auxclick' ? 1 : 0)) return
+  const link = event.target.closest<HTMLAnchorElement>('.prose a.answerLink[href]')
+  if (!link) return
+  event.preventDefault()
+  ipcRenderer.send('linku:answer-link', link.getAttribute('href'))
+}
+document.addEventListener('click', activateLink)
+document.addEventListener('auxclick', activateLink)
+
 // Paint the cover before the first document frame. A restored window,
 // a renderer reload or a second window on macOS is not a cold start.
 if (process.argv.includes('--linku-cold-start') &&
